@@ -45,15 +45,61 @@
 - **按配方真实品质规则综合得分（`mean_utility`）与多档收藏品分层**：除严格二元最高目标达标率外，套件按 4 类目标真实游戏规则计分（30 道 HQ 配方查 FF14 官方非线性 HQ 概率表；11 道多档收藏品与 7 道宇宙探索按 2/3 档阶梯得分；8 道硬门槛高难低于 `min_quality` 归 0）。在该口径下，`icexiv craft-rl-v1 (Pure RL)` 达全集 **97.5%** / 高难 **93.6%**，反超 4 线程 `CraftZero 192`（**96.6% / 93.1%**）；`Artisan Standard`（`87.8% → 96.3%`）与 `Raphael-RS Optimal`（`55.1% → 68.9%`）在非满品高概率或保底档对局中的真实质量也更直观呈现；18 道多档收藏品/宇宙探索上，`icexiv craft-rl-v1 (PUCT 20ms)` 保底率 **99.8%**、金档率 **98.3%**（`SH-Det 50ms` 保底率 **99.7%**、金档率 **98.6%**），`Artisan Expert` 在其覆盖的 6 道多档题上取得 **88.7% 金档 / 100.0% 保底 / 95.9% 规则分**（详见图 9 与 [overall_summary.csv](results/tables/overall_summary.csv)）。
 - **静默失效与能力边界**：`BestCraft DP` 在 7.x 共 20 道配方中有 **10 道**（4 道常规 + 6 道高难）产出不含进展动作的 0 进展宏（显式标为 `broken`），其余 **10 道** 触及 15s 单宏求解时限超时（完工率均为 0%）；`RURI C# Search` 在全部 19 道高难上因非法动作 0 进展终止（标为 `broken`）。动作空间方面，`icexiv-craft`（`craft-rl-v1.icxv`）已完整覆盖全部 38 个技能（含 `FinalAppraisal`、`TrainedEye`、`MaterialMiracle` 与 `StellarSteadyHand`）；本基准仅在完美状态下评测纯求解器，不覆盖游戏内实时 OCR 或状态追踪误差。
 
-![2.0-7.55 目标达标率双轨道时间轴](viz/charts/fig1_hero_timeline_target_success.png)
+### 评测结果图表（全套 9 张）
 
-![高难多指标 Pareto 前沿与 19 题步数分布](viz/charts/fig7_multi_metric_pareto.png)
+#### 1. 2.0–7.55 双轨目标达标率时间轴
+
+上轨为 37 道常规与秘籍配方（按 7 个版本段汇总），下轨为 19 道高难与宇宙探索专家配方，直观展示各求解器跨版本覆盖范围、达标率与断崖位置。
+
+![2.0-7.55 双轨目标达标率时间轴](viz/charts/fig1_hero_timeline_target_success.png)
+
+#### 2. 全量 20 求解器 × 56 配方三态全景矩阵
+
+逐配方呈现全部 20 个求解器的有效支持达标率、静默失效（`B` 标记）与明确不支持状态，右侧并列汇总有效覆盖题数、品质规则得分、高难均值与峰值内存。
+
+![全量 20 求解器 × 56 配方三态全景矩阵](viz/charts/fig2_all_solvers_faceted_timeline.png)
+
+#### 3. 五大高难区完工率、平均品质比与最终达标率拆解
+
+按 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城、7.x 宇宙探索与 7.55 损毁的水道 5 个高难分区，拆解完工率、平均品质比与最终达标率，区分“高完工低品质”与真实达标。
+
+![五大高难区完工率、平均品质比与最终达标率拆解](viz/charts/fig3_completion_and_quality_timeline.png)
+
+#### 4. 11 分区数值热力图与高难达标率–峰值内存 Pareto 前沿
+
+左侧给出全量 20 个求解器在 11 个互不重叠分区上的数值达标率；右侧以对数横轴对照 19 道高难达标率（含 95% CI 误差棒）与峰值内存占用。
+
+![11 分区数值热力图与高难达标率-峰值内存 Pareto 前沿](viz/charts/fig6_zone_heatmap_and_pareto.png)
+
+#### 5. 按配方真实品质规则综合得分（`mean_utility`）与多档收藏品分层
+
+对比严格二元达标率与按游戏内真实规则计分（HQ 非线性概率表、2/3 档收藏品与宇宙探索阶梯得分、硬门槛归零），并拆解 18 道多档题的金档率、保底率与 4 类目标分项表现。
+
+![按配方真实品质规则综合得分与多档收藏品分层](viz/charts/fig9_objective_scoring_and_tiers.png)
+
+#### 6. 高难多维成本 Pareto 前沿与 19 题步数分布
+
+分别从峰值内存、单局等效 CPU 核时、有效高难平均步数三个成本维度绘制高难达标率前沿，并展示头部求解器在 19 道高难配方上的步数盒须分布。
+
+![高难多维成本 Pareto 前沿与 19 题步数分布](viz/charts/fig7_multi_metric_pareto.png)
+
+#### 7. 球色模型敏感性对照与 7.55 水道 200 局高精测试
+
+左侧检验默认校准球色（含 2-turn Robust HMM）切换为社区标准球色（无 HMM）后 9 个核心求解器的排序稳定性；右侧展示 `dt_7_55_aqueduct_5star` 200 局配对测试的 Wilson 95% CI 与精确配对 McNemar 检验结果。
 
 ![球色模型敏感性对照与 7.55 水道 200 局高精测试](viz/charts/fig8_sensitivity_and_waterway.png)
 
-![11 分区热力图与高难效果 vs 峰值内存散点图](viz/charts/fig6_zone_heatmap_and_pareto.png)
+#### 8. 11 版本里程碑峰值内存 RSS 时间轴
 
-![按配方真实品质规则综合得分与多档收藏品分层](viz/charts/fig9_objective_scoring_and_tiers.png)
+以对数纵轴追踪代表求解器跨 2.x–7.55 共 11 个版本与高难里程碑的进程峰值内存（RSS），呈现轻量神经模型与大型 DP 预计算表的量级差异。
+
+![11 版本里程碑峰值内存 RSS 时间轴](viz/charts/fig4_memory_rss_timeline.png)
+
+#### 9. 11 版本里程碑求解延迟与单局等效 CPU 核时时间轴
+
+上图对照在线求解器的单步延迟（ms/步）与静态宏求解器的整宏耗时（ms/宏），下图对照各版本里程碑的单局等效 CPU 核时（ms/局）。
+
+![11 版本里程碑求解延迟与单局等效 CPU 核时时间轴](viz/charts/fig5_latency_and_cpu_timeline.png)
 
 ## 仓库目录结构
 
