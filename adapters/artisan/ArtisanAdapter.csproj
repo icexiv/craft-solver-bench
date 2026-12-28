@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>preview</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>ArtisanAdapter</AssemblyName>
+    <RootNamespace>ArtisanAdapter</RootNamespace>
+    <NoWarn>CS8618;CS8600;CS8601;CS8602;CS8604;CS0169;CS0414;CS0649</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Adapter & minimal headless host stubs -->
+    <Compile Include="Stubs.cs" />
+    <Compile Include="Protocol.cs" />
+    <Compile Include="Program.cs" />
+
+    <!-- Verbatim upstream Artisan solver & simulator source files (read-only, zero upstream edits) -->
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/CraftData/Condition.cs" Link="Upstream/CraftData/Condition.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/ISolver.cs" Link="Upstream/ISolver.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/State.cs" Link="Upstream/State.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Calculations.cs" Link="Upstream/Calculations.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Simulator.cs" Link="Upstream/Simulator.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/SolverThreads.cs" Link="Upstream/SolverThreads.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/SolverUtils.cs" Link="Upstream/SolverUtils.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/ExpertSolver.cs" Link="Upstream/Solvers/ExpertSolver.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/ExpertSolverLookahead.cs" Link="Upstream/Solvers/ExpertSolverLookahead.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/ExpertSolverProfiles.cs" Link="Upstream/Solvers/ExpertSolverProfiles.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/ExpertSolverSettings.cs" Link="Upstream/Solvers/ExpertSolverSettings.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/StandardSolver.cs" Link="Upstream/Solvers/StandardSolver.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/StandardSolverLookahead.cs" Link="Upstream/Solvers/StandardSolverLookahead.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/StandardSolverPlanner.cs" Link="Upstream/Solvers/StandardSolverPlanner.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/CraftingLogic/Solvers/ProgressOnlySolver.cs" Link="Upstream/Solvers/ProgressOnlySolver.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/RawInformation/Character/Buffs.cs" Link="Upstream/Character/Buffs.cs" />
+    <Compile Include="../../solvers/artisan/repo/Artisan/RawInformation/Character/Skills.cs" Link="Upstream/Character/Skills.cs" />
+  </ItemGroup>
+</Project>

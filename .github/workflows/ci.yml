@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate dataset
+        run: python3 dataset/validate_dataset.py
+
+      - name: Validate solvers/manifest.json
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(Path("solvers/manifest.json").read_text(encoding="utf-8"))
+          assert data.get("schema_version") == 1, "unexpected schema_version"
+          repos = data.get("repos")
+          weights = data.get("weights")
+          assert isinstance(repos, list) and len(repos) > 0, "repos must be non-empty list"
+          assert isinstance(weights, list) and len(weights) > 0, "weights must be non-empty list"
+          seen_ids = set()
+          for r in repos:
+              for key in ("id", "url", "path", "commit", "branch", "license"):
+                  assert key in r and r[key], f"repo missing {key}: {r}"
+              assert r["id"] not in seen_ids, f"duplicate repo id: {r['id']}"
+              seen_ids.add(r["id"])
+              assert not r["url"].endswith(".git"), f"URL should not end with .git: {r['url']}"
+          for w in weights:
+              for key in ("id", "solver", "path", "url", "sha256", "size_bytes", "license"):
+                  assert key in w and w[key], f"weight missing {key}: {w}"
+          print(f"manifest.json OK: {len(repos)} repos, {len(weights)} weights")
+          PY
+          ./scripts/setup_solvers.sh --list
+
+      - name: Syntax check all tracked shell scripts
+        run: |
+          mapfile -t sh_files < <(git ls-files '*.sh')
+          for f in "${sh_files[@]}"; do
+            bash -n "$f"
+          done
+          echo "bash -n passed for ${#sh_files[@]} shell scripts"
+
+      - name: Compile check all tracked Python scripts
+        run: |
+          mapfile -t py_files < <(git ls-files '*.py')
+          python3 -m py_compile "${py_files[@]}"
+          echo "py_compile passed for ${#py_files[@]} Python scripts"

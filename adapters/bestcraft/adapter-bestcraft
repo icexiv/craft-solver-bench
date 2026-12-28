@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BIN="$DIR/target/release/adapter-bestcraft"
+if [ ! -x "$BIN" ]; then
+  "$DIR/build.sh"
+fi
+exec "$BIN" "$@"

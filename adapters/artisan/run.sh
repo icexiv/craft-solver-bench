@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CACHE_DIR="${XDG_CACHE_HOME:-/tmp}/craft-solver-bench/artisan"
+export DOTNET_CLI_HOME="$CACHE_DIR/dotnet"
+export NUGET_PACKAGES="$CACHE_DIR/nuget/packages"
+export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export DOTNET_NOLOGO=1
+
+mkdir -p "$DOTNET_CLI_HOME" "$NUGET_PACKAGES"
+
+DLL="$ROOT_DIR/bin/Release/net10.0/ArtisanAdapter.dll"
+
+if [ ! -f "$DLL" ]; then
+  "$ROOT_DIR/build.sh"
+fi
+
+if [ -n "${DOTNET_BIN:-}" ] && [ -x "${DOTNET_BIN}" ]; then
+  exec "$DOTNET_BIN" "$DLL" "$@"
+elif command -v dotnet >/dev/null 2>&1; then
+  exec dotnet "$DLL" "$@"
+elif command -v nix >/dev/null 2>&1; then
+  exec nix shell nixpkgs#dotnet-sdk_10 --command dotnet "$DLL" "$@"
+else
+  echo "ERROR: .NET 10 SDK (dotnet) not found in PATH. Install .NET 10 SDK or set DOTNET_BIN=/path/to/dotnet." >&2
+  exit 1
+fi

@@ -1,0 +1,379 @@
+use anyhow::{Context, Result, anyhow};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crate::protocol::{
+    EpisodeEndReq, EpisodeEndResp, EpisodeStartReq, EpisodeStartResp, HelloReq, HelloResp,
+    PROTOCOL_VERSION, ProtocolCase, ShutdownReq, ShutdownResp, SolveMacroReq, SolveMacroResp,
+    StepReq, StepResp,
+};
+
+#[derive(Debug)]
+pub enum RpcError {
+    Timeout(String),
+    ProcessExited(String),
+    Protocol(String),
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Timeout(s) => write!(f, "timeout: {s}"),
+            Self::ProcessExited(s) => write!(f, "process exited: {s}"),
+            Self::Protocol(s) => write!(f, "protocol error: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for RpcError {}
+
+pub struct SolverConfig {
+    pub cmd: String,
+    pub threads: usize,
+    pub budget_ms: u64,
+    pub max_sims: Option<u64>,
+    pub seed: u64,
+    pub solver_args: Value,
+    pub hello_timeout_ms: u64,
+}
+
+/// Manages an NDJSON v1 solver adapter child process with strict timeouts and process-group cleanup.
+pub struct SolverClient {
+    child: Child,
+    pid: u32,
+    cleaned_up: bool,
+    stdin: BufWriter<ChildStdin>,
+    stdout_rx: Receiver<std::io::Result<String>>,
+    _stdout_thread: JoinHandle<()>,
+    _stderr_thread: JoinHandle<()>,
+    stderr_tail: Arc<Mutex<Vec<String>>>,
+    pub hello: HelloResp,
+}
+
+impl SolverClient {
+    pub fn spawn_and_hello(cfg: &SolverConfig) -> Result<Self> {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(&cfg.cmd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        // Put child in its own process group so timeouts/shutdown kill the whole subtree cleanly.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setpgid(0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+
+        let mut child = command
+            .spawn()
+            .with_context(|| format!("failed to spawn solver command: {}", cfg.cmd))?;
+        let pid = child.id();
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow!("failed to open child stdin"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("failed to open child stdout"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow!("failed to open child stderr"))?;
+
+        let (tx, rx) = mpsc::channel::<std::io::Result<String>>();
+        let stdout_thread = thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break, // EOF
+                    Ok(_) => {
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+
+        let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let stderr_tail_clone = Arc::clone(&stderr_tail);
+        let stderr_thread = thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let trimmed = line.trim_end().to_string();
+                        if !trimmed.is_empty()
+                            && let Ok(mut buf) = stderr_tail_clone.lock()
+                        {
+                            if buf.len() >= 32 {
+                                buf.remove(0);
+                            }
+                            buf.push(trimmed);
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut client = Self {
+            child,
+            pid,
+            cleaned_up: false,
+            stdin: BufWriter::new(stdin),
+            stdout_rx: rx,
+            _stdout_thread: stdout_thread,
+            _stderr_thread: stderr_thread,
+            stderr_tail,
+            hello: HelloResp {
+                ok: false,
+                solver_id: String::new(),
+                solver_name: String::new(),
+                mode: crate::protocol::SolverMode::Step,
+                device: "cpu".to_string(),
+                supported_actions: Vec::new(),
+                version: String::new(),
+                error: None,
+            },
+        };
+
+        let hello_req = HelloReq {
+            op: "hello",
+            protocol_version: PROTOCOL_VERSION,
+            threads: cfg.threads,
+            budget_ms: cfg.budget_ms,
+            max_sims: cfg.max_sims,
+            seed: cfg.seed,
+            solver_args: cfg.solver_args.clone(),
+        };
+
+        let resp: HelloResp = client
+            .rpc(&hello_req, Duration::from_millis(cfg.hello_timeout_ms))
+            .map_err(|e| {
+                let tail = client.recent_stderr();
+                client.kill_tree();
+                anyhow!("hello handshake failed: {e}; stderr tail: {tail}")
+            })?;
+
+        if !resp.ok {
+            let err_msg = resp
+                .error
+                .clone()
+                .unwrap_or_else(|| "hello returned ok=false".to_string());
+            client.kill_tree();
+            return Err(anyhow!("solver rejected hello: {err_msg}"));
+        }
+
+        client.hello = resp;
+        Ok(client)
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn recent_stderr(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .map(|b| b.join(" | "))
+            .unwrap_or_default()
+    }
+
+    fn send_json<T: Serialize>(&mut self, msg: &T) -> std::result::Result<(), RpcError> {
+        let line = serde_json::to_string(msg)
+            .map_err(|e| RpcError::Protocol(format!("serialize failed: {e}")))?;
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| self.stdin.write_all(b"\n"))
+            .and_then(|_| self.stdin.flush())
+            .map_err(|e| RpcError::ProcessExited(format!("stdin write failed: {e}")))
+    }
+
+    fn recv_json<R: DeserializeOwned>(
+        &mut self,
+        timeout: Duration,
+    ) -> std::result::Result<R, RpcError> {
+        match self.stdout_rx.recv_timeout(timeout) {
+            Ok(Ok(line)) => {
+                let trimmed = line.trim();
+                serde_json::from_str::<R>(trimmed).map_err(|e| {
+                    RpcError::Protocol(format!("invalid JSON line '{trimmed}': {e}"))
+                })
+            }
+            Ok(Err(io_err)) => Err(RpcError::ProcessExited(format!(
+                "stdout read error: {io_err}"
+            ))),
+            Err(RecvTimeoutError::Timeout) => Err(RpcError::Timeout(format!(
+                "exceeded {} ms",
+                timeout.as_millis()
+            ))),
+            Err(RecvTimeoutError::Disconnected) => Err(RpcError::ProcessExited(format!(
+                "stdout EOF (stderr: {})",
+                self.recent_stderr()
+            ))),
+        }
+    }
+
+    fn rpc<T: Serialize, R: DeserializeOwned>(
+        &mut self,
+        req: &T,
+        timeout: Duration,
+    ) -> std::result::Result<R, RpcError> {
+        self.send_json(req)?;
+        self.recv_json(timeout)
+    }
+
+    pub fn solve_macro(
+        &mut self,
+        req_id: u64,
+        case: &ProtocolCase,
+        budget_ms: u64,
+        timeout_ms: u64,
+    ) -> std::result::Result<SolveMacroResp, RpcError> {
+        let req = SolveMacroReq {
+            op: "solve_macro",
+            req_id,
+            case,
+            budget_ms,
+        };
+        let resp: SolveMacroResp = self.rpc(&req, Duration::from_millis(timeout_ms))?;
+        if resp.req_id != Some(req_id) {
+            return Err(RpcError::Protocol(format!(
+                "mismatched req_id: expected {req_id}, got {:?}",
+                resp.req_id
+            )));
+        }
+        Ok(resp)
+    }
+
+    pub fn episode_start(
+        &mut self,
+        req_id: u64,
+        episode_id: &str,
+        case: &ProtocolCase,
+        episode_seed: u64,
+        timeout_ms: u64,
+    ) -> std::result::Result<EpisodeStartResp, RpcError> {
+        let req = EpisodeStartReq {
+            op: "episode_start",
+            req_id,
+            episode_id,
+            case,
+            episode_seed,
+        };
+        let resp: EpisodeStartResp = self.rpc(&req, Duration::from_millis(timeout_ms))?;
+        if resp.req_id != Some(req_id) {
+            return Err(RpcError::Protocol(format!(
+                "mismatched req_id: expected {req_id}, got {:?}",
+                resp.req_id
+            )));
+        }
+        Ok(resp)
+    }
+
+    pub fn step(
+        &mut self,
+        req: &StepReq<'_>,
+        timeout_ms: u64,
+    ) -> std::result::Result<StepResp, RpcError> {
+        let resp: StepResp = self.rpc(req, Duration::from_millis(timeout_ms))?;
+        if resp.req_id != Some(req.req_id) {
+            return Err(RpcError::Protocol(format!(
+                "mismatched req_id: expected {}, got {:?}",
+                req.req_id, resp.req_id
+            )));
+        }
+        Ok(resp)
+    }
+
+    pub fn episode_end(
+        &mut self,
+        req_id: u64,
+        episode_id: &str,
+        outcome: &str,
+        final_progress: u32,
+        final_quality: u32,
+        timeout_ms: u64,
+    ) -> std::result::Result<EpisodeEndResp, RpcError> {
+        let req = EpisodeEndReq {
+            op: "episode_end",
+            req_id,
+            episode_id,
+            outcome,
+            final_progress,
+            final_quality,
+        };
+        let resp: EpisodeEndResp = self.rpc(&req, Duration::from_millis(timeout_ms))?;
+        if resp.req_id != Some(req_id) {
+            return Err(RpcError::Protocol(format!(
+                "mismatched req_id in episode_end: expected {req_id}, got {:?}",
+                resp.req_id
+            )));
+        }
+        if !resp.ok {
+            return Err(RpcError::Protocol(format!(
+                "episode_end returned ok=false (error={:?})",
+                resp.error
+            )));
+        }
+        Ok(resp)
+    }
+
+    pub fn shutdown(mut self) {
+        let req = ShutdownReq { op: "shutdown" };
+        let _ = self.rpc::<_, ShutdownResp>(&req, Duration::from_millis(2000));
+        // Give the process a short grace window to exit cleanly.
+        for _ in 0..20 {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        // Always sweep the child's process group with SIGKILL so no detached
+        // grandchild processes survive even after the lead `sh` process exits.
+        self.kill_tree();
+    }
+
+    pub fn kill_tree(&mut self) {
+        self.cleaned_up = true;
+        let pgid = self.pid as libc::pid_t;
+        if pgid > 0 {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for SolverClient {
+    fn drop(&mut self) {
+        if !self.cleaned_up {
+            self.kill_tree();
+        }
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "bench-runner-differential-tests"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Optional differential verification tests against upstream craft-sim and raphael-sim (requires setup_solvers.sh)"
+
+[workspace]
+
+[dependencies]
+bench-runner = { path = ".." }
+craft-sim = { path = "../../solvers/icexiv-craft/repo/crates/craft-sim" }
+raphael-sim = { path = "../../solvers/raphael-rs/repo/raphael-sim" }

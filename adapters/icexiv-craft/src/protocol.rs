@@ -1,0 +1,441 @@
+use std::collections::HashMap;
+
+use craft_sim::{CraftCondition, ExpertAction, ExpertCombo};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum IncomingMessage {
+    Hello(HelloRequest),
+    EpisodeStart(Box<EpisodeStartRequest>),
+    Step(StepRequest),
+    EpisodeEnd(EpisodeEndRequest),
+    Shutdown(ShutdownRequest),
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HelloRequest {
+    #[serde(default)]
+    pub req_id: Option<Value>,
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: u32,
+    #[serde(default)]
+    pub threads: Option<usize>,
+    #[serde(default)]
+    pub budget_ms: Option<u64>,
+    #[serde(default)]
+    pub max_sims: Option<u32>,
+    #[serde(default)]
+    pub seed: Option<u64>,
+    #[serde(default)]
+    pub solver_args: HashMap<String, Value>,
+}
+
+const fn default_protocol_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EpisodeStartRequest {
+    pub req_id: Value,
+    pub episode_id: String,
+    pub case: CaseSpec,
+    #[serde(default)]
+    pub episode_seed: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StepRequest {
+    pub req_id: Value,
+    pub episode_id: String,
+    #[serde(default)]
+    pub budget_ms: Option<u64>,
+    #[serde(default)]
+    pub max_sims: Option<u32>,
+    pub state: StepStateInput,
+    #[serde(default)]
+    pub legal_actions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EpisodeEndRequest {
+    pub req_id: Value,
+    pub episode_id: String,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub final_progress: Option<u32>,
+    #[serde(default)]
+    pub final_quality: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ShutdownRequest {
+    #[serde(default)]
+    pub req_id: Option<Value>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct CaseSpec {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub recipe_id: Option<u32>,
+    #[serde(default)]
+    pub name_zh: Option<String>,
+    #[serde(default)]
+    pub name_en: Option<String>,
+    #[serde(default)]
+    pub patch: Option<String>,
+    #[serde(default)]
+    pub expansion: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    pub recipe: RecipeInput,
+    pub crafter: CrafterInput,
+    #[serde(default)]
+    pub max_steps: Option<u16>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DutyActionInput {
+    #[serde(default)]
+    pub action_id: u32,
+    #[serde(default)]
+    pub name_en: Option<String>,
+    #[serde(default)]
+    pub charges: u8,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum GradeThresholdsInput {
+    Array(Vec<u32>),
+    Object {
+        #[serde(default)]
+        quality_tiers: Option<Vec<u32>>,
+        #[serde(default)]
+        min_quality: Option<u32>,
+        #[serde(default)]
+        target_quality: Option<u32>,
+    },
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecipeInput {
+    #[serde(default)]
+    pub job: Option<String>,
+    #[serde(default, alias = "rlvl")]
+    pub recipe_level: u16,
+    #[serde(default)]
+    pub class_job_level: u8,
+    #[serde(default)]
+    pub stars: u8,
+    #[serde(alias = "difficulty")]
+    pub max_progress: u32,
+    #[serde(default)]
+    pub max_quality: u32,
+    #[serde(default)]
+    pub target_quality: Option<u32>,
+    #[serde(default)]
+    pub min_quality: Option<u32>,
+    #[serde(default)]
+    pub required_quality: Option<u32>,
+    #[serde(default)]
+    pub grade_thresholds: Option<GradeThresholdsInput>,
+    #[serde(default)]
+    pub initial_quality: u32,
+    #[serde(alias = "durability")]
+    pub max_durability: u16,
+    #[serde(default = "default_divider")]
+    pub progress_divider: u32,
+    #[serde(default = "default_divider")]
+    pub quality_divider: u32,
+    #[serde(default = "default_modifier")]
+    pub progress_modifier: u32,
+    #[serde(default = "default_modifier")]
+    pub quality_modifier: u32,
+    #[serde(default)]
+    pub required_craftsmanship: u16,
+    #[serde(default)]
+    pub is_expert: bool,
+    #[serde(default, alias = "always_collectable")]
+    pub is_collectable: bool,
+    #[serde(default)]
+    pub is_cosmic: bool,
+    #[serde(default)]
+    pub can_hq: Option<bool>,
+    #[serde(default)]
+    pub conditions_flag: Option<u16>,
+    #[serde(default, alias = "condition_transition_model")]
+    pub condition_model: Option<String>,
+    #[serde(default)]
+    pub condition_probs: HashMap<String, f32>,
+    #[serde(default)]
+    pub stellar_steady_hand_charges: u8,
+    #[serde(default)]
+    pub material_miracle_charges: u8,
+    #[serde(default)]
+    pub duty_actions: Vec<DutyActionInput>,
+}
+
+const fn default_divider() -> u32 {
+    100
+}
+
+const fn default_modifier() -> u32 {
+    100
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct CrafterInput {
+    #[serde(default)]
+    pub profile_name: Option<String>,
+    pub level: u8,
+    pub craftsmanship: u16,
+    pub control: u16,
+    #[serde(alias = "cp")]
+    pub max_cp: u16,
+    #[serde(default)]
+    pub manipulation: Option<bool>,
+    #[serde(default)]
+    pub specialist: bool,
+    #[serde(default)]
+    pub splendorous_good_bonus: bool,
+    #[serde(default)]
+    pub base_progress: Option<u32>,
+    #[serde(default)]
+    pub base_quality: Option<u32>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct StepStateInput {
+    pub step: u16,
+    pub durability: u16,
+    pub progress: u32,
+    pub quality: u32,
+    pub cp: u16,
+    pub condition: String,
+    #[serde(default)]
+    pub sturdy_streak: u8,
+    #[serde(default)]
+    pub steady_hand_left: u8,
+    #[serde(default)]
+    pub steady_hand_charges: u8,
+    #[serde(default)]
+    pub material_miracle_left: u8,
+    #[serde(default)]
+    pub material_miracle_charges: u8,
+    #[serde(default)]
+    pub previous_action: Option<String>,
+    #[serde(default)]
+    pub buffs: StepBuffsInput,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StepBuffsInput {
+    #[serde(default)]
+    pub inner_quiet: u8,
+    #[serde(default)]
+    pub waste_not: u8,
+    #[serde(default)]
+    pub innovation: u8,
+    #[serde(default)]
+    pub veneration: u8,
+    #[serde(default)]
+    pub great_strides: u8,
+    #[serde(default)]
+    pub muscle_memory: u8,
+    #[serde(default)]
+    pub manipulation: u8,
+    #[serde(default)]
+    pub final_appraisal: u8,
+    #[serde(default)]
+    pub combo: Option<String>,
+    #[serde(default)]
+    pub expedience: bool,
+    #[serde(default)]
+    pub trained_perfection_available: bool,
+    #[serde(default)]
+    pub trained_perfection_active: bool,
+    #[serde(default)]
+    pub heart_and_soul_available: bool,
+    #[serde(default)]
+    pub heart_and_soul_active: bool,
+    #[serde(default)]
+    pub quick_innovation_available: bool,
+    #[serde(default)]
+    pub careful_observation_charges: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HelloResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub req_id: Option<Value>,
+    pub ok: bool,
+    pub solver_id: String,
+    pub solver_name: String,
+    pub mode: &'static str,
+    pub device: &'static str,
+    pub supported_actions: Vec<&'static str>,
+    pub version: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EpisodeStartResponse {
+    pub req_id: Value,
+    pub ok: bool,
+    pub supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepare_wall_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StepResponse {
+    pub req_id: Value,
+    pub ok: bool,
+    pub action: String,
+    pub solve_wall_us: u64,
+    pub iterations: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SimpleOkResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub req_id: Option<Value>,
+    pub ok: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ErrorResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub req_id: Option<Value>,
+    pub ok: bool,
+    pub error: String,
+}
+
+fn normalize_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+pub fn parse_condition(raw: &str) -> Option<CraftCondition> {
+    match normalize_token(raw).as_str() {
+        "normal" => Some(CraftCondition::Normal),
+        "good" => Some(CraftCondition::Good),
+        "excellent" => Some(CraftCondition::Excellent),
+        "poor" => Some(CraftCondition::Poor),
+        "centered" => Some(CraftCondition::Centered),
+        "sturdy" => Some(CraftCondition::Sturdy),
+        "pliant" => Some(CraftCondition::Pliant),
+        "malleable" => Some(CraftCondition::Malleable),
+        "primed" => Some(CraftCondition::Primed),
+        "goodomen" => Some(CraftCondition::GoodOmen),
+        _ => None,
+    }
+}
+
+pub fn parse_combo(raw: Option<&str>, previous_action: Option<&str>) -> ExpertCombo {
+    if let Some(c) = raw {
+        return match normalize_token(c).as_str() {
+            "basictouch" => ExpertCombo::BasicTouch,
+            "standardtouch" | "observe" | "observed" => ExpertCombo::StandardTouch,
+            _ => ExpertCombo::None,
+        };
+    }
+    if let Some(prev) = previous_action {
+        return match parse_action_name(prev) {
+            Some(ExpertAction::BasicTouch) => ExpertCombo::BasicTouch,
+            Some(ExpertAction::Observe) => ExpertCombo::StandardTouch,
+            _ => ExpertCombo::None,
+        };
+    }
+    ExpertCombo::None
+}
+
+pub fn parse_action_name(raw: &str) -> Option<ExpertAction> {
+    match normalize_token(raw).as_str() {
+        "musclememory" => Some(ExpertAction::MuscleMemory),
+        "reflect" => Some(ExpertAction::Reflect),
+        "basicsynthesis" | "basicsynthesis2" => Some(ExpertAction::BasicSynthesis),
+        "carefulsynthesis" | "carefulsynthesis2" => Some(ExpertAction::CarefulSynthesis),
+        "groundwork" | "groundwork2" => Some(ExpertAction::Groundwork),
+        "rapidsynthesis" | "rapidsynthesis2" => Some(ExpertAction::RapidSynthesis),
+        "intensivesynthesis" => Some(ExpertAction::IntensiveSynthesis),
+        "prudentsynthesis" => Some(ExpertAction::PrudentSynthesis),
+        "basictouch" => Some(ExpertAction::BasicTouch),
+        "standardtouch" => Some(ExpertAction::StandardTouch),
+        "advancedtouch" => Some(ExpertAction::AdvancedTouch),
+        "prudenttouch" => Some(ExpertAction::PrudentTouch),
+        "preparatorytouch" => Some(ExpertAction::PreparatoryTouch),
+        "hastytouch" => Some(ExpertAction::HastyTouch),
+        "daringtouch" => Some(ExpertAction::DaringTouch),
+        "precisetouch" => Some(ExpertAction::PreciseTouch),
+        "refinedtouch" => Some(ExpertAction::RefinedTouch),
+        "byregotsblessing" => Some(ExpertAction::ByregotsBlessing),
+        "trainedfinesse" => Some(ExpertAction::TrainedFinesse),
+        "delicatesynthesis" => Some(ExpertAction::DelicateSynthesis),
+        "veneration" => Some(ExpertAction::Veneration),
+        "innovation" => Some(ExpertAction::Innovation),
+        "greatstrides" => Some(ExpertAction::GreatStrides),
+        "manipulation" => Some(ExpertAction::Manipulation),
+        "wastenot" => Some(ExpertAction::WasteNot),
+        "wastenot2" | "wastenotii" => Some(ExpertAction::WasteNot2),
+        "mastermend" | "mastersmend" => Some(ExpertAction::MasterMend),
+        "immaculatemend" => Some(ExpertAction::ImmaculateMend),
+        "observe" => Some(ExpertAction::Observe),
+        "tricksofthetrade" => Some(ExpertAction::TricksOfTheTrade),
+        "heartandsoul" => Some(ExpertAction::HeartAndSoul),
+        "carefulobservation" => Some(ExpertAction::CarefulObservation),
+        "trainedperfection" => Some(ExpertAction::TrainedPerfection),
+        "quickinnovation" => Some(ExpertAction::QuickInnovation),
+        "stellarsteadyhand" => Some(ExpertAction::StellarSteadyHand),
+        "finalappraisal" => Some(ExpertAction::FinalAppraisal),
+        "trainedeye" => Some(ExpertAction::TrainedEye),
+        "materialmiracle" => Some(ExpertAction::MaterialMiracle),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_rl::action_canonical_name;
+    use craft_sim::EXPERT_ACTION_COUNT;
+
+    #[test]
+    fn roundtrips_all_38_canonical_actions() {
+        assert_eq!(ExpertAction::ALL.len(), 38);
+        assert_eq!(EXPERT_ACTION_COUNT, 38);
+        for &act in ExpertAction::ALL {
+            let name = action_canonical_name(act);
+            assert_eq!(
+                parse_action_name(name),
+                Some(act),
+                "failed roundtrip for {name}"
+            );
+        }
+        assert_eq!(
+            parse_action_name("FinalAppraisal"),
+            Some(ExpertAction::FinalAppraisal)
+        );
+        assert_eq!(
+            parse_action_name("TrainedEye"),
+            Some(ExpertAction::TrainedEye)
+        );
+        assert_eq!(
+            parse_action_name("MaterialMiracle"),
+            Some(ExpertAction::MaterialMiracle)
+        );
+    }
+}

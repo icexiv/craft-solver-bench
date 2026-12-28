@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY_BIN="$DIR/../../solvers/ruri-craft/.venv/bin/python"
+if [ ! -x "$PY_BIN" ]; then
+  PY_BIN="$(command -v python3)"
+fi
+if [ -z "${DOTNET_BIN:-}" ] && ! command -v dotnet >/dev/null 2>&1 && command -v nix >/dev/null 2>&1; then
+  exec nix shell nixpkgs#dotnet-sdk_10 --command "$PY_BIN" "$DIR/adapter_cs_search.py" "$@"
+fi
+exec "$PY_BIN" "$DIR/adapter_cs_search.py" "$@"

@@ -1,0 +1,184 @@
+# craft-solver-bench
+
+面向《最终幻想 14》（FFXIV）的离线生产求解算法基准测试套件，覆盖 **2.0（ARR, Lv50）到 7.55（DT, Lv100）共 56 道互异配方** 与 **20 个求解器配置**（来自 11 个开源/社区项目）。
+
+所有求解器通过统一的 NDJSON（`stdin`/`stdout`）适配器协议接入同一套 Rust 评测模拟器（`runner/`），在相同的同期毕业属性档位（`era_bis`）、统一局数（**30 普通 / 50 高难**）、统一步数上限（**`max_steps = 250`**，全集累计触顶 0 次）和域分离随机流（`sha256_domain_separated_v2`；默认公开跑分使用固定公开 salt `"ICEXIVV2"` 以保证跨求解器同随机流可复现，仅作协议层防无意耦合，盲测需显式传入 `--random-env-salt` 或私有 `--env-salt`）下运行，并记录完工率、目标达标率、平均品质比、步数、单步/求宏延迟、峰值内存 RSS 与等效 CPU 核时。除默认球色口径（含 7.55 水道两回合强结实 `Robust` HMM）外，套件还包含 **社区标准球色（无 HMM）敏感性对照** 与 **7.55 水道 200 局高精对照**。
+
+- 完整评测报告：[REPORT.md](REPORT.md)
+- 配方数据集与数据来源说明：[dataset/DATASET_REPORT.md](dataset/DATASET_REPORT.md)
+- 适配器通信协议说明：[protocol/SPEC.md](protocol/SPEC.md)
+- 交互式离线看板（单文件，可直接浏览器打开）：[viz/dashboard.html](viz/dashboard.html)
+- 结构化汇总与统计表：[overall_summary.csv](results/tables/overall_summary.csv) ｜ [by_zone_target_success.csv](results/tables/by_zone_target_success.csv) ｜ [per_recipe_matrix.csv](results/tables/per_recipe_matrix.csv) ｜ [statistical_tests.csv](results/tables/statistical_tests.csv) ｜ [orb_sensitivity.csv](results/tables/orb_sensitivity.csv)
+
+## 核心评测结果
+
+测试集按 `is_expert` 与版本划分为互不重叠的 **11 个分区**（**37 道常规/秘籍配方**：2.x 5 / 3.x 6 / 4.x 5 / 5.x 4 / 6.x 6 / 7.x 11；**19 道高难专家配方**：5.x 天穹街 3 / 5.51 辉煌工具 3 / 6.x 莫雯水城 4 / 7.x 宇宙探索 8 / 7.55 水道代表配方 `dt_7_55_aqueduct_5star` 1，裁衣/锻铁/炼金三职业数值一致）。“有效 / 失效 / 不支持”列显式区分正常支持（`supported`）、静默失效（`broken`，如返回 0 进展宏或全部对局非法动作 0 进展）与明确不支持（`unsupported`）。
+
+| 求解器 | 模式 | 有效 / 失效 / 不支持 | 完工率 | 目标达标率 | 规则得分 | 高难 (19道) | 高难均步数 | 峰值 RSS (最大) | 平均延迟 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **icexiv craft-rl-v1 (SH-Det 50ms)** | `step` | 56 / 0 / 0 | 99.9% | **98.0%** | 98.7% | **95.8%** | 43.7 | 10.2 MiB | 33 ms/步 |
+| **icexiv craft-rl-v1 (SH-Det 20ms)** | `step` | 56 / 0 / 0 | 99.9% | **97.6%** | 98.4% | **94.9%** | 43.9 | 7.9 MiB | 13 ms/步 |
+| **icexiv craft-rl-v1 (PUCT 20ms)** | `step` | 56 / 0 / 0 | 99.9% | **97.6%** | 98.3% | **94.7%** | 43.1 | 7.8 MiB | 7.7 ms/步 |
+| **CraftZero 192** | `step` | 56 / 0 / 0 | 100.0% | **95.8%** | 96.6% | **92.7%** | 42.2 | 3.28 GiB | 18 ms/步 |
+| **icexiv craft-rl-v1 (Pure RL)** | `step` | 56 / 0 / 0 | 99.9% | **95.2%** | 97.5% | **91.6%** | 42.7 | 5.4 MiB | 0.03 ms/步 |
+| **icexiv Heuristic 20ms** | `step` | 56 / 0 / 0 | 100.0% | **85.6%** | 90.7% | **69.4%** | 40.9 | 24.3 MiB | 20 ms/步 |
+| **Raphael-RS Backload** | `macro` | 56 / 0 / 0 | 96.4% | **54.2%** | 68.7% | 11.1% | 25.6 | 1.79 GiB | 2.31 s/宏 |
+| **Raphael-RS Optimal** | `macro` | 56 / 0 / 0 | 96.2% | **55.1%** | 68.9% | 9.7% | 23.8 | 1.77 GiB | 3.37 s/宏 |
+| **Craftimizer Step 50ms** | `step` | 56 / 0 / 0 | 92.3% | **42.2%** | 58.8% | 7.5% | 28.4 | 150.8 MiB | 70 ms/步 |
+| **Craftimizer Macro** | `macro` | 56 / 0 / 0 | 96.4% | **45.4%** | 61.9% | 5.4% | 21.1 | 247.9 MiB | 2.39 s/宏 |
+| **RURI G1 ONNX** | `step` | 56 / 0 / 0 | 3.2% | **0.3%** | 1.1% | 0.2% | 21.2 | 64.4 MiB | 0.13 ms/步 |
+| **BestCraft DP** | `macro` | 46 / 10 / 0 | 55.4% | **35.9%** | 45.8% | 0.0% | 12.4 | 976.9 MiB | 7.52 s/宏 |
+| **RURI C# Search** | `step` | 37 / 19 / 0 | 65.5% | **29.9%** | 45.9% | 0.0% | — | 150.9 MiB | 133 ms/步 |
+| **Artisan Standard** | `step` | 37 / 0 / 19 | 99.5% | **87.8%** | 96.3% | — | — | 162.8 MiB | 2.3 ms/步 |
+| **Artisan Expert** | `step` | 13 / 0 / 43 | 99.8% | **63.4%** | 66.7% | 63.4% (13/19) | 55.3 | 104.5 MiB | 1.3 ms/步 |
+| **AdvancedTouch (<=6.4)** | `macro` | 30 / 2 / 24 | 80.6% | **52.5%** | 61.9% | 0.0% (7/19) | 11.0 | 29.1 MiB | 625 ms/宏 |
+| **Crafty MCTS** | `macro` | 37 / 0 / 19 | 100.0% | **48.3%** | 74.2% | — | — | 22.0 MiB | 836 ms/宏 |
+| **FCO (<=5.21)** | `macro` | 8 / 11 / 37 | 5.3% | **5.3%** | 5.3% | — | — | 85.6 MiB | 192 ms/宏 |
+| **Teamcraft (<=6.0)** | `macro` | 12 / 9 / 35 | 11.4% | **3.3%** | 6.4% | — | — | 85.2 MiB | 422 ms/宏 |
+| **FFxivPythonCraft (5.3-5.4)** | `step` | 2 / 0 / 54 | 0.0% | **0.0%** | 0.0% | 0.0% (2/19) | 10.2 | 31.5 MiB | 10 ms/步 |
+
+### 主要实测结论
+
+- **头部表现与多重比较检验**：`icexiv-craft` 锁定提交 `9977753` 与官方 `model-v1` 权重（模型 ID `craft-rl-v1`，文件 `craft-rl-v1.icxv`，509.8 KiB FP16，完整 38 动作；`icexiv Heuristic 20ms` 为不使用神经网络权重的纯启发式 MCTS 对照）。在 `max_steps=250`、统一 30/50 局口径下，按配方配对自助法（`B=4000`）并按范围（高难 8 组 / 全集 8 组）执行 Holm-Bonferroni 校正：全集 56 题上，`icexiv craft-rl-v1 (SH-Det 50ms)`（**98.0%**，差值 `+2.2pp`，`p_holm = 0.0040`）、`icexiv craft-rl-v1 (SH-Det 20ms)`（**97.6%**，`+1.8pp`，`p_holm = 0.0060`）与 `icexiv craft-rl-v1 (PUCT 20ms)`（**97.6%**，`+1.7pp`，`p_holm = 0.0100`）均在校正后显著高于 `CraftZero 192`（**95.8%**）；高难 19 题上，`icexiv craft-rl-v1 (SH-Det 50ms)`（**95.8%**，差值 `+3.1pp`，名义 95% CI `[+0.95, +5.47]pp`，`p_holm = 0.0210`）与 `icexiv craft-rl-v1 (SH-Det 20ms)`（**94.9%**，差值 `+2.2pp`，名义 95% CI `[+0.63, +3.68]pp`，`p_holm = 0.0450`）均在校正后显著高于 `CraftZero 192`（**92.7%**），`icexiv craft-rl-v1 (PUCT 20ms)`（**94.7%**，差值 `+2.0pp`，名义 95% CI `[-0.21, +4.21]pp`，`p_holm = 0.4249`）统计不可分辨；三档 `icexiv craft-rl-v1` 搜索之间两两统计不可分辨。零搜索 `icexiv craft-rl-v1 (Pure RL)`（全集 **95.2%** / 高难 **91.6%**，0.03 ms/步，5.4 MiB）与 `CraftZero 192` 在全集和高难上均统计不可分辨（`p_holm = 0.9163 / 0.6898`），叠加树搜索的 `SH-Det 50ms` 可再带来全集 `+2.8pp`（`p_holm = 0.0040`）与高难 `+4.2pp`（`p_holm = 0.0040`）的显著增益。资源开销方面，`SH-Det 50ms`、`SH-Det 20ms` 与 `PUCT 20ms` 峰值内存分别仅 `10.2 MiB`、`7.9 MiB` 与 `7.8 MiB`（`CraftZero 192` 为 `3.28 GiB`），详见 [statistical_tests.csv](results/tables/statistical_tests.csv)。
+- **7.55 水道 200 局高精对照（精确配对 McNemar）**：在 `dt_7_55_aqueduct_5star` 上使用同一组 200 个配对种子（累计 0 次触顶），`dataset`（含 2-turn HMM）/ `community`（无 HMM）达标率分别为：`icexiv craft-rl-v1 (SH-Det 20ms)` **99.0% / 99.5%**、`icexiv craft-rl-v1 (PUCT 20ms)` **98.5% / 97.0%**、`icexiv craft-rl-v1 (SH-Det 50ms)` **97.5% / 99.0%**、`CraftZero 192` **94.5% / 93.5%**、`icexiv craft-rl-v1 (Pure RL)` **92.5% / 95.0%**、`Artisan Expert` **33.5% / 23.0%**。基于逐局向量的精确配对 McNemar 检验与配对差值自助法 95% CI 显示：`dataset` 下 `icexiv craft-rl-v1 (SH-Det 20ms)` 相对 `CraftZero 192` 高 `+4.5pp`（配对 95% CI `[+1.50, +8.00]pp`，分歧局 10/1，`p = 0.0117`），`community` 下 `icexiv craft-rl-v1 (SH-Det 20ms)` 相对 `CraftZero 192` 高 `+6.0pp`（配对 95% CI `[+3.00, +9.50]pp`，分歧局 12/0，`p = 0.0005`），均达 α=0.05 显著。
+- **球色模型敏感性**：将默认 `cn_live_755` + 2-turn Robust HMM 替换为 `community`（社区标准球色 · 无 HMM，同时清除 `flag=1523` 配方中的 Robust 位变为 `flag=499`）后，9 个核心求解器中全部 8 个高难支持者无名次倒挂（社区球色下 `icexiv craft-rl-v1 (SH-Det 50ms)` 为 `95.9%`，`SH-Det 20ms` 与 `PUCT 20ms` 并列 `95.3%`，`CraftZero 192` 为 `92.8%`，`Pure RL` 为 `91.5%`），所有神经求解器高难变化均在 `[-0.1, +0.5]pp` 以内且全部统计不显著（8 求解器平均绝对变化 `0.7pp`，仅无权重 `icexiv Heuristic 20ms` 下降 `-3.5pp`）；常规配方上因社区球色高红/彩球率更高，`Artisan Standard` 从 `87.8%` 升至 `95.8%`（详见 [orb_sensitivity.csv](results/tables/orb_sensitivity.csv)）。
+- **按配方真实品质规则综合得分（`mean_utility`）与多档收藏品分层**：除严格二元最高目标达标率外，套件按 4 类目标真实游戏规则计分（30 道 HQ 配方查 FF14 官方非线性 HQ 概率表；11 道多档收藏品与 7 道宇宙探索按 2/3 档阶梯得分；8 道硬门槛高难低于 `min_quality` 归 0）。在该口径下，`icexiv craft-rl-v1 (Pure RL)` 达全集 **97.5%** / 高难 **93.6%**，反超 4 线程 `CraftZero 192`（**96.6% / 93.1%**）；`Artisan Standard`（`87.8% → 96.3%`）与 `Raphael-RS Optimal`（`55.1% → 68.9%`）在非满品高概率或保底档对局中的真实质量也更直观呈现；18 道多档收藏品/宇宙探索上，`icexiv craft-rl-v1 (PUCT 20ms)` 保底率 **99.8%**、金档率 **98.3%**（`SH-Det 50ms` 保底率 **99.7%**、金档率 **98.6%**），`Artisan Expert` 在其覆盖的 6 道多档题上取得 **88.7% 金档 / 100.0% 保底 / 95.9% 规则分**（详见图 9 与 [overall_summary.csv](results/tables/overall_summary.csv)）。
+- **静默失效与能力边界**：`BestCraft DP` 在 7.x 共 20 道配方中有 **10 道**（4 道常规 + 6 道高难）产出不含进展动作的 0 进展宏（显式标为 `broken`），其余 **10 道** 触及 15s 单宏求解时限超时（完工率均为 0%）；`RURI C# Search` 在全部 19 道高难上因非法动作 0 进展终止（标为 `broken`）。动作空间方面，`icexiv-craft`（`craft-rl-v1.icxv`）已完整覆盖全部 38 个技能（含 `FinalAppraisal`、`TrainedEye`、`MaterialMiracle` 与 `StellarSteadyHand`）；本基准仅在完美状态下评测纯求解器，不覆盖游戏内实时 OCR 或状态追踪误差。
+
+![2.0-7.55 目标达标率双轨道时间轴](viz/charts/fig1_hero_timeline_target_success.png)
+
+![高难多指标 Pareto 前沿与 19 题步数分布](viz/charts/fig7_multi_metric_pareto.png)
+
+![球色模型敏感性对照与 7.55 水道 200 局高精测试](viz/charts/fig8_sensitivity_and_waterway.png)
+
+![11 分区热力图与高难效果 vs 峰值内存散点图](viz/charts/fig6_zone_heatmap_and_pareto.png)
+
+![按配方真实品质规则综合得分与多档收藏品分层](viz/charts/fig9_objective_scoring_and_tiers.png)
+
+## 仓库目录结构
+
+```text
+.
+├── dataset/        # 56 道互异配方数据集 JSON、XIVAPI v2 离线校验快照、构建与校验脚本
+├── protocol/       # 统一 NDJSON v1 适配器协议说明
+├── runner/         # Rust 基准测试驱动、模拟器、SHA-256 域分离随机流与 /proc 资源监控
+├── adapters/       # 各求解器的 NDJSON v1 适配器代码与冒烟脚本
+├── solvers/        # 上游仓库与权重清单（manifest.json）、各求解器调研笔记与独立冒烟脚本
+├── scripts/        # 上游拉取（setup_solvers.sh）、一键构建（build_adapters.sh）、批量评测（run_benchmark_suite.py）与结果脱敏（sanitize_results.py）
+├── results/tables/ # 汇总、分区、逐配方、统计显著性与球色敏感性 CSV 数据表
+└── viz/            # 图表/报告/看板生成脚本（generate_all.py）、9 张 SVG/PNG 图表与离线看板
+```
+
+上游求解器源码仓库、预训练模型权重和单求解器原始结果 JSON（`results/final/*.json`、`results/sensitivity_community/*.json`、`results/waterway_200ep/*.json`）不直接提交到本仓库；上游版本通过 [solvers/manifest.json](solvers/manifest.json) 精确锁定到 commit SHA 和文件 SHA-256，可按需本地拉取并重跑。
+
+## 快速复现
+
+### 1. 校验数据集
+
+仅依赖 Python 3 标准库，无需拉取上游仓库即可运行基础校验：
+
+```bash
+python3 dataset/validate_dataset.py
+```
+
+### 2. 拉取上游求解器源码与模型权重
+
+```bash
+# 查看清单中的全部上游仓库、锁定 commit 与权重校验和
+./scripts/setup_solvers.sh --list
+
+# 拉取全部默认上游仓库（含 solvers/icexiv-craft/repo）与模型权重，绝不覆盖本地已有目录
+./scripts/setup_solvers.sh
+```
+
+若本地已有 `icexiv-craft` 检出目录，可设置环境变量 `ICEXIV_CRAFT_DIR=/path/to/icexiv-craft` 让脚本自动在 `solvers/icexiv-craft/repo` 建立符号链接，而无需重复克隆。
+
+### 3. 构建 `bench-runner` 与全部适配器
+
+使用 Nix 时，可在仓库根目录执行 `nix develop`（基础 Rust / Python / `librsvg` 环境）或 `nix develop .#full`（额外包含 .NET 10 SDK、Bun、GCC）：
+
+```bash
+# 查看全部构建目标
+./scripts/build_adapters.sh --list
+
+# 一键构建 bench-runner 与全部适配器（也可用 --only runner,icexiv-craft,... 按需构建）
+./scripts/build_adapters.sh --all
+```
+
+各求解器适配器按语言分别依赖对应工具链：
+- **Rust**：`runner`、`icexiv-craft`、`craftzero`、`raphael-rs`、`bestcraft`（通过 `adapters/bestcraft/build.sh` 设置 `RUSTC_BOOTSTRAP=1`）、`crafty`
+- **.NET 10 SDK**：`artisan`、`craftimizer`、`ruri-cs-search`
+- **Bun**：`fco`、`teamcraft`
+- **Python 3 + `onnxruntime` + `numpy`**：`ruri-g1-onnx`（依赖见 [adapters/ruri-craft/requirements.txt](adapters/ruri-craft/requirements.txt)）
+- **C++ 编译器（GCC/g++）**：`advancedtouch`
+
+如需运行 `bench-runner` 单元测试与对拍测试（需已拉取 `raphael-rs` 和 `icexiv-craft`）：
+
+```bash
+cd runner
+# NixOS 下若遇到 GLIBC_PRIVATE 链接错误，先清掉包装层注入的链接器环境变量：
+unset NIX_LDFLAGS NIX_CFLAGS_LINK NIX_CFLAGS_COMPILE
+cargo test
+```
+
+每个适配器目录下都配有对应的 `test_adapter.sh`（历史求解器在 `adapters/legacy/test_adapters.sh`）。
+
+### 4. 运行评测、重新出图与结果脱敏
+
+构建完成后按顺序执行三套基准（不要并行启动多个 `run_benchmark_suite.py`，避免延迟与内存争抢），再重新生成图表、表格、报告和看板：
+
+```bash
+# 1) 主基准（20 求解器 × 56 配方，30 普通 / 50 高难，max_steps=250，dataset 球色）-> results/final/
+python3 scripts/run_benchmark_suite.py --suite main
+
+# 2) 社区球色敏感性对照（9 求解器 × 56 配方，community 球色 · 无 HMM）-> results/sensitivity_community/
+python3 scripts/run_benchmark_suite.py --suite community
+
+# 3) 7.55 水道 200 局高精对照（6 求解器 × dataset/community 两轮）-> results/waterway_200ep/
+python3 scripts/run_benchmark_suite.py --suite waterway200
+
+# 从三套结果 JSON 生成 9 张 SVG/PNG 图表、5 份 CSV、REPORT.md、viz/dashboard.html 和本地 viz/report.html
+python3 viz/generate_all.py
+```
+
+如需将本地生成的原始结果 JSON 归档或对外分享，可先运行脱敏脚本剥离 `meta.solver_cmd`、`meta.dataset_path` 中的本机绝对路径和 `meta.hardware.hostname`（不改动任何测量数据）：
+
+```bash
+# 默认 dry-run 预览将修改的文件；确认无误后加 --in-place 写回
+python3 scripts/sanitize_results.py
+python3 scripts/sanitize_results.py --in-place
+```
+
+## 许可证说明
+
+本仓库采用 **核心 MIT + AGPL-3.0 绑定目录单独标注** 的方式：
+
+- **默认协议（MIT）**：除下方明确列出的 AGPL-3.0 目录外，本仓库其余全部文件（`runner/`、`protocol/`、`dataset/`、`viz/`、`scripts/` 及其他适配器）均采用根目录 [LICENSE](LICENSE) 中的 **MIT License**。
+- **AGPL-3.0 目录**：以下目录在编译期静态链接了上游 AGPL-3.0 Rust crate，分别附带完整 GNU AGPL-3.0 协议文本：
+  - `adapters/craftzero/`（[LICENSE](adapters/craftzero/LICENSE)）
+  - `adapters/bestcraft/`（[LICENSE](adapters/bestcraft/LICENSE)）
+  - `solvers/bestcraft/harness/`（[LICENSE](solvers/bestcraft/harness/LICENSE)）
+
+上游求解器仓库与模型权重各自遵循原项目协议（详见 [solvers/manifest.json](solvers/manifest.json)）：
+
+| 上游项目 | 协议 | 说明 |
+| :--- | :--- | :--- |
+| `Loskh/CraftZero` | 代码 AGPL-3.0；权重 CC BY-NC-SA 4.0 | 权重含非商业条款，不入库，仅由脚本按官方 Release 下载 |
+| `Tnze/ffxiv-best-craft` | AGPL-3.0 | 适配器静态链接其 `src-libs` |
+| `PunishXIV/Artisan` | BSD-3-Clause | 适配器直接编译上游 C# 求解源码 |
+| `WorkingRobot/Craftimizer` | MIT | C# `ProjectReference` 引用 |
+| `KonaeAkira/raphael-rs` | Apache-2.0 | Rust crate 依赖 |
+| `KanoNoUta/ruri-crafting-{framework,model}` | Apache-2.0 | ONNX 推理与 C# 子进程桥接 |
+| `icexiv/icexiv-craft` | MIT | Rust crate 依赖 |
+| `alostsock/crafty` | MIT | Rust crate 依赖 |
+| `Vikingeets/advancedtouch` | BSD-3-Clause | 子进程调用本地编译后的二进制 |
+| `ffxiv-teamcraft/{crafting-solver,simulator}` | MIT | Bun 运行期调用 |
+| `doxxx/ffxiv-craft-opt-web` | Zlib | Bun `vm` 沙箱运行 `worker.js` |
+| `nyaoouo/FFxivPythonCraft` | 上游未提供 LICENSE | 仅运行期动态 import 本地用户自行 clone 的仓库，本仓不含上游代码 |
+
+## 数据来源与非官方声明
+
+`dataset/recipes_2x_to_7x.json` 中的配方数值整理自 [XIVAPI v2](https://v2.xivapi.com/)、[GarlandTools](https://www.garlandtools.org/) 与社区公开实测的状态球分布，不含任何游戏二进制文件、图标、贴图或音频资源。
+
+FINAL FANTASY is a registered trademark of Square Enix Holdings Co., Ltd.  
+FINAL FANTASY XIV © SQUARE ENIX. 本项目为独立非官方基准测试工具，与 Square Enix 无任何隶属或背书关系。

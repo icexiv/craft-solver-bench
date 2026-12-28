@@ -1,0 +1,1176 @@
+#!/usr/bin/env python3
+"""
+Orchestrate the FFXIV 2.x -> 7.55 crafting solver benchmark suites.
+
+Supports three reproducible suites:
+  - main        : All 20 solvers x 56 distinct recipes, unified 30 normal / 50 expert
+                  episodes, max_steps=250, orb_model=dataset, v2 env-salt -> results/final/
+  - community   : 9 core solvers x 56 recipes, 30 normal / 50 expert, max_steps=250,
+                  orb_model=community (no 2-turn Robust HMM) -> results/sensitivity_community/
+  - waterway200 : Top 6 solvers x dt_7_55_aqueduct_5star (200 expert episodes, max_steps=250),
+                  both dataset (HMM) and community (no HMM) rounds -> results/waterway_200ep/
+
+Adapts CPU/RAM wave concurrency and shard counts automatically to the host (configurable via
+--max-cores, --max-ram-gib, --raphael-memory-limit-mib) so latency and Peak RSS measurements
+remain uncontended without OOM, runs preflight executable checks, and merges shards preserving
+all per-recipe and summary fields (including effective_status, broken_reason, max_steps_hits,
+episode_target_success, runner_mean_step_ms, CPU/RSS/latency).
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+BASE = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
+RUNNER = BASE / "runner/target/release/bench-runner"
+DATASET = BASE / "dataset/recipes_2x_to_7x.json"
+
+DEFAULT_MAX_STEPS = 250
+DEFAULT_ENV_SALT = 0x4943455849565632  # 5279139433698186802, ASCII "ICEXIVV2" (matches runner DEFAULT_ENV_SALT)
+WATERWAY_RECIPE_ID = "dt_7_55_aqueduct_5star"
+
+with open(DATASET, "r", encoding="utf-8") as _f:
+    DS: dict[str, Any] = json.load(_f)
+
+ALL_RECIPES: list[dict[str, Any]] = DS["recipes"]
+ALL_IDS: list[str] = [r["id"] for r in ALL_RECIPES]
+RECIPE_INDEX: dict[str, int] = {rid: idx for idx, rid in enumerate(ALL_IDS)}
+RECIPE_BY_ID: dict[str, dict[str, Any]] = {r["id"]: r for r in ALL_RECIPES}
+
+COMMUNITY_SOLVERS: tuple[str, ...] = (
+    "craftzero-192",
+    "icexiv-puct-20ms",
+    "icexiv-sh-det-50ms",
+    "icexiv-sh-det-20ms",
+    "icexiv-pure-rl",
+    "icexiv-heuristic-20ms",
+    "artisan-expert",
+    "artisan-standard",
+    "raphael-optimal",
+)
+
+WATERWAY200_SOLVERS: tuple[str, ...] = (
+    "craftzero-192",
+    "icexiv-puct-20ms",
+    "icexiv-sh-det-50ms",
+    "icexiv-sh-det-20ms",
+    "icexiv-pure-rl",
+    "artisan-expert",
+)
+
+
+def default_max_cores() -> int:
+    return max(1, min(os.cpu_count() or 4, 24))
+
+
+def detect_host_ram_gib() -> float:
+    """Read /proc/meminfo MemAvailable (fallback MemTotal) in GiB; defaults to 16.0 GiB."""
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        vals_kb: dict[str, int] = {}
+        try:
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].rstrip(":") in ("MemAvailable", "MemTotal"):
+                    vals_kb[parts[0].rstrip(":")] = int(parts[1])
+        except OSError:
+            pass
+        kb = vals_kb.get("MemAvailable") or vals_kb.get("MemTotal")
+        if kb and kb > 0:
+            return round(kb / (1024.0 * 1024.0), 2)
+    return 16.0
+
+
+def qpath(rel: str) -> str:
+    return shlex.quote(str(BASE / rel))
+
+
+@dataclass(frozen=True)
+class SolverSpec:
+    solver_id: str
+    solver_label: str
+    solver_cmd: str
+    wave: str
+    budget_ms: int = 50
+    macro_budget_ms: int = 15000
+    threads: int = 4
+    isolate_per_recipe: bool = False
+    prepare_timeout_ms: int = 90000
+    step_timeout_grace_ms: int = 2000
+    max_sims: int | None = None
+    n_shards: int = 1
+    shard_workers: int = 1
+
+
+def build_solver_catalog(
+    *,
+    max_cores: int = 24,
+    max_ram_gib: float = 24.0,
+    raphael_memory_limit_mib: int | None = None,
+) -> dict[str, SolverSpec]:
+    raphael_threads = max(1, min(4, max_cores))
+    craftzero_threads = max(1, min(4, max_cores))
+    craftimizer_macro_threads = max(1, min(4, max_cores))
+    craftimizer_step_threads = max(1, min(2, max_cores))
+
+    if raphael_memory_limit_mib is not None:
+        raphael_backload_mib = max(256, raphael_memory_limit_mib)
+        raphael_optimal_mib = max(256, raphael_memory_limit_mib)
+    else:
+        raphael_backload_mib = min(6144, max(1024, int(max_ram_gib * 1024 * 0.35)))
+        raphael_optimal_mib = min(8192, max(1024, int(max_ram_gib * 1024 * 0.50)))
+
+    specs = [
+        # Wave A: Fast & Low-RAM solvers (9)
+        SolverSpec(
+            solver_id="icexiv-pure-rl",
+            solver_label="icexiv craft-rl-v1 (Pure RL)",
+            solver_cmd=(
+                f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
+                f"--engine pure-rl --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+            ),
+            wave="A",
+            budget_ms=10,
+            threads=1,
+        ),
+        SolverSpec(
+            solver_id="ruri-g1-onnx",
+            solver_label="RURI-Craft G1 (ONNX)",
+            solver_cmd=qpath("adapters/ruri-craft/ruri-g1-onnx"),
+            wave="A",
+            budget_ms=10,
+            threads=1,
+        ),
+        SolverSpec(
+            solver_id="artisan-expert",
+            solver_label="Artisan (ExpertSolver)",
+            solver_cmd=f"{qpath('adapters/artisan/run.sh')} --solver expert",
+            wave="A",
+            budget_ms=200,
+            threads=max(1, min(4, max_cores)),
+        ),
+        SolverSpec(
+            solver_id="artisan-standard",
+            solver_label="Artisan (StandardSolver)",
+            solver_cmd=f"{qpath('adapters/artisan/run.sh')} --solver standard",
+            wave="A",
+            budget_ms=500,
+            threads=max(1, min(4, max_cores)),
+        ),
+        SolverSpec(
+            solver_id="ffxiv-python-craft",
+            solver_label="FFxivPythonCraft (5.3-5.4 ACT)",
+            solver_cmd=qpath("adapters/legacy/ffxiv-python-craft/run.sh"),
+            wave="A",
+            budget_ms=500,
+            threads=1,
+        ),
+        SolverSpec(
+            solver_id="fco",
+            solver_label="FCO (<=5.21 Classic GA)",
+            solver_cmd=qpath("adapters/legacy/fco/run.sh"),
+            wave="A",
+            macro_budget_ms=10000,
+            threads=1,
+        ),
+        SolverSpec(
+            solver_id="teamcraft",
+            solver_label="Teamcraft (<=6.0 GA)",
+            solver_cmd=qpath("adapters/legacy/teamcraft/run.sh"),
+            wave="A",
+            macro_budget_ms=10000,
+            threads=1,
+        ),
+        SolverSpec(
+            solver_id="advancedtouch",
+            solver_label="AdvancedTouch (<=6.4 GA)",
+            solver_cmd=qpath("adapters/legacy/advancedtouch/run.sh"),
+            wave="A",
+            macro_budget_ms=12000,
+            threads=max(1, min(4, max_cores)),
+        ),
+        SolverSpec(
+            solver_id="crafty",
+            solver_label="Crafty (7.5 Det. MCTS)",
+            solver_cmd=qpath("adapters/legacy/crafty/run.sh"),
+            wave="A",
+            macro_budget_ms=10000,
+            threads=max(1, min(4, max_cores)),
+            isolate_per_recipe=True,
+        ),
+        # Wave B1: Isolated static macro solvers
+        SolverSpec(
+            solver_id="raphael-backload",
+            solver_label="Raphael-RS (Backload)",
+            solver_cmd=(
+                f"{qpath('adapters/raphael-rs/target/release/adapter-raphael')} "
+                f"--backload --threads {raphael_threads} --memory-limit-mib {raphael_backload_mib}"
+            ),
+            wave="B1",
+            macro_budget_ms=20000,
+            threads=raphael_threads,
+            isolate_per_recipe=True,
+        ),
+        SolverSpec(
+            solver_id="bestcraft-dp",
+            solver_label="BestCraft (Reflect DP)",
+            solver_cmd=f"{qpath('adapters/bestcraft/adapter-bestcraft')} --mode reflect-dp",
+            wave="B1",
+            macro_budget_ms=15000,
+            threads=1,
+            isolate_per_recipe=True,
+        ),
+        SolverSpec(
+            solver_id="craftimizer-macro",
+            solver_label="Craftimizer (StepwiseGenetic)",
+            solver_cmd=(
+                f"{qpath('adapters/craftimizer/run.sh')} "
+                f"--mode macro --threads {craftimizer_macro_threads} --max-steps 60"
+            ),
+            wave="B1",
+            macro_budget_ms=15000,
+            threads=craftimizer_macro_threads,
+            isolate_per_recipe=True,
+        ),
+        # Wave B2: Raphael Exact Optimal solo (zero RAM contention)
+        SolverSpec(
+            solver_id="raphael-optimal",
+            solver_label="Raphael-RS (Exact Optimal)",
+            solver_cmd=(
+                f"{qpath('adapters/raphael-rs/target/release/adapter-raphael')} "
+                f"--threads {raphael_threads} --memory-limit-mib {raphael_optimal_mib}"
+            ),
+            wave="B2",
+            macro_budget_ms=20000,
+            threads=raphael_threads,
+            isolate_per_recipe=True,
+        ),
+        # Wave C1: Low-RAM sharded search pair 1
+        SolverSpec(
+            solver_id="icexiv-sh-det-20ms",
+            solver_label="icexiv craft-rl-v1 (SH-Det 20ms)",
+            solver_cmd=(
+                f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
+                f"--engine sh-det --budget-ms 20 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+            ),
+            wave="C1",
+            budget_ms=20,
+            threads=1,
+            n_shards=12,
+            shard_workers=12,
+        ),
+        SolverSpec(
+            solver_id="icexiv-heuristic-20ms",
+            solver_label="icexiv-craft (Heuristic MCTS 20ms)",
+            solver_cmd=f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} --engine heuristic --budget-ms 20",
+            wave="C1",
+            budget_ms=20,
+            threads=1,
+            n_shards=12,
+            shard_workers=12,
+        ),
+        # Wave C2: Low-RAM sharded search pair 2
+        SolverSpec(
+            solver_id="icexiv-sh-det-50ms",
+            solver_label="icexiv craft-rl-v1 (SH-Det 50ms)",
+            solver_cmd=(
+                f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
+                f"--engine sh-det --budget-ms 50 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+            ),
+            wave="C2",
+            budget_ms=50,
+            threads=1,
+            n_shards=12,
+            shard_workers=12,
+        ),
+        SolverSpec(
+            solver_id="icexiv-puct-20ms",
+            solver_label="icexiv craft-rl-v1 (PUCT 20ms)",
+            solver_cmd=(
+                f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
+                f"--engine puct --budget-ms 20 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+            ),
+            wave="C2",
+            budget_ms=20,
+            threads=1,
+            n_shards=12,
+            shard_workers=12,
+        ),
+        # Wave C3: Medium-RAM (~160 MiB/shard) sharded search pair
+        SolverSpec(
+            solver_id="craftimizer-step-50ms",
+            solver_label="Craftimizer (NextActionForked 50ms)",
+            solver_cmd=(
+                f"{qpath('adapters/craftimizer/run.sh')} "
+                f"--mode step --budget-ms 50 --threads {craftimizer_step_threads} --max-steps 60"
+            ),
+            wave="C3",
+            budget_ms=50,
+            threads=craftimizer_step_threads,
+            n_shards=8,
+            shard_workers=8,
+        ),
+        SolverSpec(
+            solver_id="ruri-cs-search",
+            solver_label="RURI-Craft (C# Search 150ms)",
+            solver_cmd=f"{qpath('adapters/ruri-craft/ruri-cs-search')} --budget-ms 150 --force-budget-ms",
+            wave="C3",
+            budget_ms=150,
+            threads=1,
+            n_shards=8,
+            shard_workers=8,
+        ),
+        # Wave D: CraftZero 192 (~3.25 GiB peak RSS / shard)
+        SolverSpec(
+            solver_id="craftzero-192",
+            solver_label="CraftZero (ResNet-MLP+Gumbel 192)",
+            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192 --threads {craftzero_threads}",
+            wave="D",
+            budget_ms=5000,
+            threads=craftzero_threads,
+            prepare_timeout_ms=120000,
+            step_timeout_grace_ms=10000,
+            n_shards=3,
+            shard_workers=3,
+        ),
+    ]
+    return {s.solver_id: s for s in specs}
+
+
+SOLVER_CATALOG: dict[str, SolverSpec] = build_solver_catalog()
+
+
+def make_shards(recipe_ids: list[str], n: int) -> list[list[str]]:
+    """Split recipe_ids into n balanced shards (equal expert & late-era high-CP distribution)."""
+    n = max(1, min(n, len(recipe_ids)))
+    if n == 1:
+        return [list(recipe_ids)]
+
+    experts = [rid for rid in recipe_ids if RECIPE_BY_ID[rid].get("is_expert")]
+    normals = [rid for rid in recipe_ids if not RECIPE_BY_ID[rid].get("is_expert")]
+    # Reverse so heaviest late-7.x recipes are distributed first in snake order
+    experts.reverse()
+    normals.reverse()
+
+    shards: list[list[str]] = [[] for _ in range(n)]
+    for idx, rid in enumerate(experts):
+        cycle, pos = divmod(idx, n)
+        bucket = pos if cycle % 2 == 0 else (n - 1 - pos)
+        shards[bucket].append(rid)
+
+    expert_counts = [len(s) for s in shards]
+    for rid in normals:
+        bucket = min(range(n), key=lambda i: (len(shards[i]), expert_counts[i], i))
+        shards[bucket].append(rid)
+
+    return [sorted(s, key=lambda r: RECIPE_INDEX[r]) for s in shards if s]
+
+
+def build_runner_cmd(
+    spec: SolverSpec,
+    out_path: Path,
+    *,
+    episodes_normal: int,
+    episodes_expert: int,
+    max_steps: int,
+    orb_model_override: str,
+    env_salt: int,
+    profile: str = "era_bis",
+    only_recipes: list[str] | None = None,
+) -> list[str]:
+    cmd = [
+        str(RUNNER),
+        "--dataset", str(DATASET),
+        "--profile", profile,
+        "--solver-id", spec.solver_id,
+        "--solver-label", spec.solver_label,
+        "--solver-cmd", spec.solver_cmd,
+        "--episodes-normal", str(episodes_normal),
+        "--episodes-expert", str(episodes_expert),
+        "--max-steps", str(max_steps),
+        "--orb-model-override", orb_model_override,
+        "--budget-ms", str(spec.budget_ms),
+        "--macro-budget-ms", str(spec.macro_budget_ms),
+        "--threads", str(spec.threads),
+        "--prepare-timeout-ms", str(spec.prepare_timeout_ms),
+        "--step-timeout-grace-ms", str(spec.step_timeout_grace_ms),
+        "--out", str(out_path),
+    ]
+    if env_salt != DEFAULT_ENV_SALT:
+        cmd.extend(["--env-salt", f"0x{env_salt:016x}"])
+    if spec.isolate_per_recipe:
+        cmd.append("--isolate-per-recipe")
+    if only_recipes:
+        cmd.extend(["--only-recipes", ",".join(only_recipes)])
+    if spec.max_sims is not None:
+        cmd.extend(["--max-sims", str(spec.max_sims)])
+    return cmd
+
+
+def run_runner(cmd: list[str], job_key: str, log_path: Path) -> tuple[str, int, float]:
+    t0 = time.monotonic()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "w", encoding="utf-8") as lf:
+        lf.write(f"# CMD: {shlex.join(cmd)}\n")
+        lf.flush()
+        proc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT)
+    dt = time.monotonic() - t0
+    return job_key, proc.returncode, dt
+
+
+def _row_effective_status(r: dict[str, Any]) -> str:
+    es = r.get("effective_status")
+    if isinstance(es, str) and es:
+        return es
+    if not r.get("supported"):
+        return "unsupported"
+    if r.get("broken_reason"):
+        return "broken"
+    return "supported"
+
+
+def _row_is_broken(r: dict[str, Any]) -> bool:
+    es = _row_effective_status(r).lower()
+    return es == "broken" or bool(r.get("broken_reason"))
+
+
+def _row_is_effective_supported(r: dict[str, Any]) -> bool:
+    return bool(r.get("supported")) and not _row_is_broken(r)
+
+
+def recompute_group_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Recompute GroupSummary matching runner/src/evaluator.rs (preserving optional extended fields)."""
+    has_runner_step_ms = any("runner_mean_step_ms" in r for r in rows)
+
+    recipe_count = len(rows)
+    if recipe_count == 0:
+        empty: dict[str, Any] = {
+            "recipe_count": 0,
+            "supported_count": 0,
+            "unsupported_count": 0,
+            "recipes_effective_supported": 0,
+            "recipes_broken": 0,
+            "support_rate": 0.0,
+            "mean_completion_rate": 0.0,
+            "mean_in_game_success_rate": 0.0,
+            "mean_target_success_rate": 0.0,
+            "mean_any_tier_rate": 0.0,
+            "mean_quality_ratio": 0.0,
+            "mean_hq_prob": 0.0,
+            "mean_hq_prob_can_hq": 0.0,
+            "mean_utility": 0.0,
+            "mean_steps": 0.0,
+            "mean_prepare_ms": 0.0,
+            "mean_episode_wall_ms": 0.0,
+            "mean_step_ms": 0.0,
+            "max_peak_rss_mib": 0.0,
+            "mean_peak_rss_mib": 0.0,
+            "total_cpu_core_ms": 0.0,
+            "mean_cpu_pct": 0.0,
+            "max_threads": 0,
+            "total_illegal_count": 0,
+            "total_timeout_count": 0,
+            "total_max_steps_hits": 0,
+        }
+        if has_runner_step_ms:
+            empty["runner_mean_step_ms"] = 0.0
+        return empty
+
+    sup = [r for r in rows if r.get("supported")]
+    eff_sup = [r for r in rows if _row_is_effective_supported(r)]
+    broken = [r for r in rows if _row_is_broken(r)]
+
+    supported_count = len(sup)
+    unsupported_count = recipe_count - supported_count
+    recipes_effective_supported = len(eff_sup)
+    recipes_broken = len(broken)
+
+    max_peak_rss_mib = max((float(r.get("peak_rss_mib") or 0.0) for r in rows), default=0.0)
+    total_cpu_core_ms = sum(float(r.get("cpu_core_ms_per_recipe") or 0.0) for r in rows)
+    max_threads = max((int(r.get("max_threads") or 0) for r in rows), default=0)
+    total_illegal_count = sum(int(r.get("illegal_count") or 0) for r in rows)
+    total_timeout_count = sum(int(r.get("timeout_count") or 0) for r in rows)
+    total_max_steps_hits = sum(int(r.get("max_steps_hits") or 0) for r in rows)
+
+    def avg_over(subset: list[dict[str, Any]], key: str) -> float:
+        if not subset:
+            return 0.0
+        vals = [float(r[key]) for r in subset if r.get(key) is not None]
+        return sum(vals) / len(subset) if vals else 0.0
+
+    can_hq_sup = [r for r in sup if r.get("can_hq")]
+    mean_hq_prob_can_hq = (
+        sum(float(r.get("mean_hq_prob") or 0.0) for r in can_hq_sup) / len(can_hq_sup)
+        if can_hq_sup
+        else 0.0
+    )
+
+    out: dict[str, Any] = {
+        "recipe_count": recipe_count,
+        "supported_count": supported_count,
+        "unsupported_count": unsupported_count,
+        "recipes_effective_supported": recipes_effective_supported,
+        "recipes_broken": recipes_broken,
+        "support_rate": supported_count / recipe_count,
+        "mean_completion_rate": avg_over(sup, "completion_rate"),
+        "mean_in_game_success_rate": avg_over(sup, "in_game_success_rate"),
+        "mean_target_success_rate": avg_over(sup, "target_success_rate"),
+        "mean_any_tier_rate": avg_over(sup, "any_tier_rate"),
+        "mean_quality_ratio": avg_over(sup, "mean_quality_ratio"),
+        "mean_hq_prob": avg_over(sup, "mean_hq_prob"),
+        "mean_hq_prob_can_hq": mean_hq_prob_can_hq,
+        "mean_utility": avg_over(sup, "mean_utility"),
+        "mean_steps": avg_over(sup, "mean_steps"),
+        "mean_prepare_ms": avg_over(sup, "prepare_ms"),
+        "mean_episode_wall_ms": avg_over(sup, "episode_wall_ms_mean"),
+        "mean_step_ms": avg_over(sup, "step_ms_mean"),
+        "max_peak_rss_mib": max_peak_rss_mib,
+        "mean_peak_rss_mib": avg_over(sup, "peak_rss_mib"),
+        "total_cpu_core_ms": total_cpu_core_ms,
+        "mean_cpu_pct": avg_over(sup, "cpu_pct"),
+        "max_threads": max_threads,
+        "total_illegal_count": total_illegal_count,
+        "total_timeout_count": total_timeout_count,
+        "total_max_steps_hits": total_max_steps_hits,
+    }
+    if has_runner_step_ms:
+        out["runner_mean_step_ms"] = avg_over(sup, "runner_mean_step_ms")
+    return out
+
+
+def merge_shards(
+    job_key: str,
+    shard_paths: list[Path],
+    out_path: Path,
+    expected_ids: list[str],
+) -> None:
+    """Merge per-shard runner outputs while preserving every per_recipe field verbatim."""
+    datas = [json.loads(p.read_text(encoding="utf-8")) for p in shard_paths]
+    all_rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for d in datas:
+        for row in d["per_recipe"]:
+            rid = row["id"]
+            if rid in seen:
+                raise RuntimeError(f"{job_key}: duplicate recipe '{rid}' across shards")
+            seen.add(rid)
+            # Keep every field emitted by bench-runner (e.g. episode_target_success, runner_mean_step_ms)
+            all_rows.append(dict(row))
+
+    all_rows.sort(key=lambda r: RECIPE_INDEX[r["id"]])
+    if len(all_rows) != len(expected_ids) or seen != set(expected_ids):
+        missing = sorted(set(expected_ids) - seen)
+        extra = sorted(seen - set(expected_ids))
+        raise RuntimeError(
+            f"{job_key}: shard merge mismatch (got {len(all_rows)}/{len(expected_ids)}, "
+            f"missing={missing}, extra={extra})"
+        )
+
+    meta = dict(datas[0]["meta"])
+    meta["sharded_count"] = len(datas)
+    meta["total_wall_ms"] = sum(float(d["meta"].get("total_wall_ms") or 0.0) for d in datas)
+    meta["global_peak_rss_mib"] = max(
+        (float(d["meta"].get("global_peak_rss_mib") or 0.0) for d in datas),
+        default=0.0,
+    )
+    meta["total_cpu_core_ms"] = sum(float(d["meta"].get("total_cpu_core_ms") or 0.0) for d in datas)
+    meta["total_cpu_core_hours"] = meta["total_cpu_core_ms"] / 3_600_000.0
+    meta["only_recipes"] = None if expected_ids == ALL_IDS else list(expected_ids)
+
+    by_exp: dict[str, list[dict[str, Any]]] = {}
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    by_zone: dict[str, list[dict[str, Any]]] = {}
+    for r in all_rows:
+        by_exp.setdefault(r["expansion"], []).append(r)
+        by_cat.setdefault(r["category"], []).append(r)
+        if r.get("highlight_zone"):
+            by_zone.setdefault(r["highlight_zone"], []).append(r)
+
+    overall_stats = recompute_group_stats(all_rows)
+    merged = {
+        "meta": meta,
+        "summary": {
+            "recipes_effective_supported": overall_stats["recipes_effective_supported"],
+            "recipes_broken": overall_stats["recipes_broken"],
+            "overall": overall_stats,
+            "by_expansion": {k: recompute_group_stats(v) for k, v in sorted(by_exp.items())},
+            "by_category": {k: recompute_group_stats(v) for k, v in sorted(by_cat.items())},
+            "by_highlight_zone": {k: recompute_group_stats(v) for k, v in sorted(by_zone.items())},
+        },
+        "per_recipe": all_rows,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, out_path)
+
+
+def format_done_line(job_key: str, dt: float, out_path: Path) -> str:
+    d = json.loads(out_path.read_text(encoding="utf-8"))
+    ov = recompute_group_stats(d["per_recipe"])
+    broken_str = f" broken={ov['recipes_broken']}" if ov["recipes_broken"] else ""
+    ms_hits_str = f" max_steps_hits={ov['total_max_steps_hits']}" if ov["total_max_steps_hits"] else ""
+    return (
+        f"[DONE] {job_key} in {dt:.1f}s | sup={ov['supported_count']}/{ov['recipe_count']} "
+        f"(eff={ov['recipes_effective_supported']}{broken_str}) | comp={ov['mean_completion_rate'] * 100:.1f}% "
+        f"| tgt={ov['mean_target_success_rate'] * 100:.1f}% "
+        f"| rss_max={ov['max_peak_rss_mib']:.1f}MiB{ms_hits_str}"
+    )
+
+
+@dataclass(frozen=True)
+class PlannedJob:
+    job_key: str
+    spec: SolverSpec
+    out_path: Path
+    orb_model_override: str
+    recipe_ids: list[str]
+    n_shards: int
+    shard_workers: int
+
+
+def preflight_check_executables(waves: list[tuple[str, int, list[PlannedJob]]]) -> None:
+    """Verify bench-runner and every selected solver entrypoint exist and are executable."""
+    missing: list[str] = []
+    if not (RUNNER.is_file() and os.access(RUNNER, os.X_OK)):
+        missing.append(f"bench-runner: {RUNNER}")
+
+    checked_bins: set[str] = set()
+    for _, _, jobs in waves:
+        for job in jobs:
+            argv = shlex.split(job.spec.solver_cmd)
+            if not argv:
+                missing.append(f"{job.spec.solver_id}: empty solver_cmd")
+                continue
+            exe = argv[0]
+            if exe in checked_bins:
+                continue
+            checked_bins.add(exe)
+            p = Path(exe)
+            if not (p.is_file() and os.access(p, os.X_OK)):
+                missing.append(f"{job.spec.solver_id}: {exe}")
+
+    if missing:
+        lines = "\n  - ".join(missing)
+        raise SystemExit(
+            f"ERROR: missing or non-executable benchmark binaries:\n  - {lines}\n"
+            f"Run `./scripts/setup_solvers.sh` and `./scripts/build_adapters.sh` first."
+        )
+
+
+def execute_single_job(
+    job: PlannedJob,
+    *,
+    shard_dir: Path,
+    log_dir: Path,
+    episodes_normal: int,
+    episodes_expert: int,
+    max_steps: int,
+    env_salt: int,
+    profile: str,
+    force: bool,
+    dry_run: bool,
+) -> None:
+    if job.out_path.exists() and not force:
+        print(f"[SKIP] {job.job_key} -> {job.out_path} (already exists; pass --force to rerun)", flush=True)
+        return
+
+    n_shards = max(1, min(job.n_shards, len(job.recipe_ids)))
+    is_subset = job.recipe_ids != ALL_IDS
+
+    if n_shards == 1:
+        cmd = build_runner_cmd(
+            job.spec,
+            job.out_path,
+            episodes_normal=episodes_normal,
+            episodes_expert=episodes_expert,
+            max_steps=max_steps,
+            orb_model_override=job.orb_model_override,
+            env_salt=env_salt,
+            profile=profile,
+            only_recipes=job.recipe_ids if is_subset else None,
+        )
+        if dry_run:
+            print(f"  [DRY-RUN] {job.job_key} (1 proc, threads={job.spec.threads}, recipes={len(job.recipe_ids)})", flush=True)
+            print(f"    {shlex.join(cmd)}", flush=True)
+            return
+
+        print(f"[START] {job.job_key} (recipes={len(job.recipe_ids)}, orb={job.orb_model_override})", flush=True)
+        log_path = log_dir / f"{job.job_key}.log"
+        _, rc, dt = run_runner(cmd, job.job_key, log_path)
+        if rc != 0:
+            raise RuntimeError(f"Job '{job.job_key}' failed with rc={rc} (see {log_path})")
+        print(format_done_line(job.job_key, dt, job.out_path), flush=True)
+        return
+
+    shards = make_shards(job.recipe_ids, n_shards)
+    shard_paths = [shard_dir / f"{job.job_key}_s{i}.json" for i in range(len(shards))]
+    shard_workers = max(1, min(job.shard_workers, len(shards)))
+
+    if dry_run:
+        sizes = [len(s) for s in shards]
+        exp_sizes = [sum(1 for r in s if RECIPE_BY_ID[r].get("is_expert")) for s in shards]
+        print(
+            f"  [DRY-RUN SHARDED] {job.job_key} ({len(shards)} shards, shard_workers={shard_workers}, "
+            f"threads/shard={job.spec.threads}, recipes/shard={sizes}, experts/shard={exp_sizes}) -> {job.out_path}",
+            flush=True,
+        )
+        sample_cmd = build_runner_cmd(
+            job.spec,
+            shard_paths[0],
+            episodes_normal=episodes_normal,
+            episodes_expert=episodes_expert,
+            max_steps=max_steps,
+            orb_model_override=job.orb_model_override,
+            env_salt=env_salt,
+            profile=profile,
+            only_recipes=shards[0],
+        )
+        print(f"    [shard 0/{len(shards)}] {shlex.join(sample_cmd)}", flush=True)
+        return
+
+    shard_dir.mkdir(parents=True, exist_ok=True)
+    print(
+        f"[START SHARDED] {job.job_key} ({len(shards)} shards, concurrency={shard_workers}, "
+        f"threads/shard={job.spec.threads}, orb={job.orb_model_override})",
+        flush=True,
+    )
+    t0 = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=shard_workers) as ex:
+        futs: dict[concurrent.futures.Future[tuple[str, int, float]], tuple[int, Path]] = {}
+        for i, ids in enumerate(shards):
+            sp = shard_paths[i]
+            lp = log_dir / f"{job.job_key}_s{i}.log"
+            cmd = build_runner_cmd(
+                job.spec,
+                sp,
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=max_steps,
+                orb_model_override=job.orb_model_override,
+                env_salt=env_salt,
+                profile=profile,
+                only_recipes=ids,
+            )
+            fut = ex.submit(run_runner, cmd, f"{job.job_key}#s{i}", lp)
+            futs[fut] = (i, lp)
+
+        failures: list[str] = []
+        for fut in concurrent.futures.as_completed(futs):
+            shard_idx, lp = futs[fut]
+            sid, rc, dt = fut.result()
+            if rc != 0:
+                failures.append(f"{sid} rc={rc} ({lp})")
+
+    if failures:
+        raise RuntimeError(f"Sharded job '{job.job_key}' failed: {'; '.join(failures)}")
+
+    merge_shards(job.job_key, shard_paths, job.out_path, job.recipe_ids)
+    print(format_done_line(job.job_key, time.monotonic() - t0, job.out_path), flush=True)
+
+
+def run_wave_jobs(
+    wave_name: str,
+    jobs: list[PlannedJob],
+    max_concurrent_jobs: int,
+    **kwargs: Any,
+) -> None:
+    if not jobs:
+        return
+    dry_run = kwargs["dry_run"]
+    print(f"\n=== {wave_name} ({len(jobs)} job(s), max_concurrent_jobs={max_concurrent_jobs}) ===", flush=True)
+    if dry_run or max_concurrent_jobs <= 1 or len(jobs) == 1:
+        for job in jobs:
+            execute_single_job(job, **kwargs)
+        return
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_concurrent_jobs) as ex:
+        fut_map = {ex.submit(execute_single_job, job, **kwargs): job.job_key for job in jobs}
+        errors: list[str] = []
+        for fut in concurrent.futures.as_completed(fut_map):
+            jkey = fut_map[fut]
+            try:
+                fut.result()
+            except Exception as exc:
+                errors.append(f"{jkey}: {exc}")
+        if errors:
+            raise RuntimeError(f"Wave '{wave_name}' failed:\n  " + "\n  ".join(errors))
+
+
+def _scale_wave_jobs(
+    wave_code: str,
+    jobs: list[PlannedJob],
+    *,
+    max_cores: int,
+    max_ram_gib: float,
+) -> tuple[int, list[PlannedJob]]:
+    """Compute safe (wave_concurrency, scaled_jobs) respecting --max-cores and --max-ram-gib."""
+    if not jobs:
+        return 1, []
+
+    if wave_code == "A":
+        by_cpu = max(1, max_cores // 4) if max_cores >= 8 else max(1, max_cores // 2)
+        by_ram = max(1, int(max_ram_gib // 1.0))
+        conc = max(1, min(6, len(jobs), by_cpu, by_ram))
+        return conc, jobs
+
+    if wave_code == "B1":
+        conc = 2 if (len(jobs) >= 2 and max_cores >= 8 and max_ram_gib >= 12.0) else 1
+        return conc, jobs
+
+    if wave_code == "B2":
+        return 1, jobs
+
+    if wave_code in ("C1", "C2"):
+        conc = 2 if (len(jobs) >= 2 and max_cores >= 8) else 1
+        cores_per_job = max(1, max_cores // conc)
+        scaled = [
+            replace(
+                j,
+                n_shards=max(1, min(j.n_shards, cores_per_job)),
+                shard_workers=max(1, min(j.shard_workers, cores_per_job)),
+            )
+            for j in jobs
+        ]
+        return conc, scaled
+
+    if wave_code == "C3":
+        if max_cores >= 24 and max_ram_gib >= 6.0 and len(jobs) >= 2:
+            return 2, jobs
+        conc = 2 if (len(jobs) >= 2 and max_cores >= 6 and max_ram_gib >= 4.0) else 1
+        cores_per_job = max(1, max_cores // conc)
+        ram_per_job = max(0.5, (max_ram_gib * 0.75) / conc)
+        scaled = []
+        for j in jobs:
+            by_cpu = max(1, cores_per_job // max(1, j.spec.threads))
+            by_ram = max(1, int(ram_per_job / 0.35))
+            n = max(1, min(j.n_shards, by_cpu, by_ram))
+            scaled.append(replace(j, n_shards=n, shard_workers=n))
+        return conc, scaled
+
+    if wave_code == "D":
+        # CraftZero peak RSS is ~3.25 GiB per shard; reserve ~5.5 GiB headroom per shard
+        by_ram = max(1, int(max_ram_gib // 5.5))
+        scaled = []
+        for j in jobs:
+            by_cpu = max(1, max_cores // max(1, j.spec.threads))
+            n = max(1, min(j.n_shards, by_cpu, by_ram))
+            scaled.append(replace(j, n_shards=n, shard_workers=n))
+        return 1, scaled
+
+    return 1, jobs
+
+
+def build_suite_waves(
+    suite: str,
+    only_filter: set[str] | None,
+    orb_filter: str | None,
+    *,
+    max_cores: int,
+    max_ram_gib: float,
+    raphael_memory_limit_mib: int | None,
+) -> tuple[Path, Path, Path, list[tuple[str, int, list[PlannedJob]]]]:
+    """Return (out_dir, shard_dir, log_dir, waves) where each wave is (name, concurrency, jobs)."""
+    catalog = build_solver_catalog(
+        max_cores=max_cores,
+        max_ram_gib=max_ram_gib,
+        raphael_memory_limit_mib=raphael_memory_limit_mib,
+    )
+
+    if suite == "main":
+        out_dir = BASE / "results/final"
+        shard_dir = BASE / "results/shards/main"
+        log_dir = BASE / "results/logs/main"
+        allowed = set(catalog.keys())
+        orb_model = orb_filter or "dataset"
+        recipe_ids = ALL_IDS
+    elif suite == "community":
+        out_dir = BASE / "results/sensitivity_community"
+        shard_dir = BASE / "results/shards/community"
+        log_dir = BASE / "results/logs/community"
+        allowed = set(COMMUNITY_SOLVERS)
+        orb_model = orb_filter or "community"
+        recipe_ids = ALL_IDS
+    elif suite == "waterway200":
+        out_dir = BASE / "results/waterway_200ep"
+        shard_dir = BASE / "results/shards/waterway200"
+        log_dir = BASE / "results/logs/waterway200"
+        if WATERWAY_RECIPE_ID not in RECIPE_BY_ID:
+            raise RuntimeError(f"Expected waterway recipe '{WATERWAY_RECIPE_ID}' in {DATASET}")
+        orb_models = [orb_filter] if orb_filter else ["dataset", "community"]
+
+        if only_filter:
+            valid_tokens = set(WATERWAY200_SOLVERS) | {
+                f"{sid}__{om}" for sid in WATERWAY200_SOLVERS for om in ("dataset", "community")
+            }
+            unknown = sorted(only_filter - valid_tokens)
+            if unknown:
+                raise SystemExit(
+                    f"Unknown --only solver(s) for suite 'waterway200': {', '.join(unknown)}. "
+                    f"Valid: {', '.join(WATERWAY200_SOLVERS)} (or <id>__dataset / <id>__community)"
+                )
+
+        fast_jobs: list[PlannedJob] = []
+        cz_jobs: list[PlannedJob] = []
+        for om in orb_models:
+            for sid in WATERWAY200_SOLVERS:
+                jkey = f"{sid}__{om}"
+                if only_filter and (sid not in only_filter and jkey not in only_filter):
+                    continue
+                spec = catalog[sid]
+                job = PlannedJob(
+                    job_key=jkey,
+                    spec=spec,
+                    out_path=out_dir / f"{jkey}.json",
+                    orb_model_override=om,
+                    recipe_ids=[WATERWAY_RECIPE_ID],
+                    n_shards=1,
+                    shard_workers=1,
+                )
+                if sid == "craftzero-192":
+                    cz_jobs.append(job)
+                else:
+                    fast_jobs.append(job)
+
+        w1_conc = max(1, min(6, len(fast_jobs) or 1, max(1, max_cores // 2)))
+        w2_conc = 2 if (len(cz_jobs) >= 2 and max_cores >= 8 and max_ram_gib >= 10.0) else 1
+        waves = [
+            ("Wave W1: Waterway 200ep Low-RAM Top Solvers (dataset + community)", w1_conc, fast_jobs),
+            ("Wave W2: Waterway 200ep CraftZero 192 (dataset + community)", w2_conc, cz_jobs),
+        ]
+        return out_dir, shard_dir, log_dir, waves
+    else:
+        raise SystemExit(f"Unsupported suite: {suite}")
+
+    if only_filter:
+        unknown = sorted(only_filter - allowed)
+        if unknown:
+            raise SystemExit(
+                f"Unknown --only solver(s) for suite '{suite}': {', '.join(unknown)}. "
+                f"Valid: {', '.join(sorted(allowed))}"
+            )
+        selected = allowed & only_filter
+    else:
+        selected = allowed
+
+    def make_jobs_for_wave(wave_code: str) -> tuple[int, list[PlannedJob]]:
+        jobs: list[PlannedJob] = []
+        for spec in catalog.values():
+            if spec.wave == wave_code and spec.solver_id in selected:
+                jobs.append(
+                    PlannedJob(
+                        job_key=spec.solver_id,
+                        spec=spec,
+                        out_path=out_dir / f"{spec.solver_id}.json",
+                        orb_model_override=orb_model,
+                        recipe_ids=recipe_ids,
+                        n_shards=spec.n_shards,
+                        shard_workers=spec.shard_workers,
+                    )
+                )
+        return _scale_wave_jobs(wave_code, jobs, max_cores=max_cores, max_ram_gib=max_ram_gib)
+
+    wave_defs = [
+        ("A", "Wave A: Fast & Legacy Solvers"),
+        ("B1", "Wave B1: Isolated Static Macro Solvers"),
+        ("B2", "Wave B2: Raphael Exact Optimal (solo, isolated RSS)"),
+        ("C1", "Wave C1: Sharded Low-RAM Search Pair 1"),
+        ("C2", "Wave C2: Sharded Low-RAM Search Pair 2"),
+        ("C3", "Wave C3: Sharded Medium-RAM Search Pair"),
+        ("D", "Wave D: CraftZero 192"),
+    ]
+    waves: list[tuple[str, int, list[PlannedJob]]] = []
+    for code, title in wave_defs:
+        conc, wjobs = make_jobs_for_wave(code)
+        waves.append((title, conc, wjobs))
+    return out_dir, shard_dir, log_dir, waves
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Orchestrate the FFXIV 2.x -> 7.55 crafting solver benchmark suites.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "--suite",
+        choices=("main", "community", "waterway200"),
+        default="main",
+        help="Benchmark suite to run: main (20 solvers, dataset orbs -> results/final), "
+        "community (9 core solvers, community orbs -> results/sensitivity_community), "
+        "waterway200 (top 6 solvers x 200ep on dt_7_55_aqueduct_5star, dataset + community -> results/waterway_200ep).",
+    )
+    parser.add_argument(
+        "--only",
+        type=str,
+        default=None,
+        help="Comma-separated solver IDs to run selectively (e.g. craftzero-192,icexiv-puct-20ms; "
+        "in waterway200 also accepts <solver_id>__dataset or <solver_id>__community).",
+    )
+    parser.add_argument(
+        "--orb-model",
+        choices=("dataset", "community"),
+        default=None,
+        help="Optional orb model override filter (defaults to dataset for main, community for community, both for waterway200).",
+    )
+    parser.add_argument(
+        "--episodes-normal",
+        type=int,
+        default=30,
+        help="Unified episodes per non-expert recipe.",
+    )
+    parser.add_argument(
+        "--episodes-expert",
+        type=int,
+        default=None,
+        help="Unified episodes per expert recipe (defaults to 50 for main/community, 200 for waterway200).",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=DEFAULT_MAX_STEPS,
+        help="Maximum step limit per episode passed to bench-runner.",
+    )
+    parser.add_argument(
+        "--env-salt",
+        type=lambda s: int(s, 0),
+        default=DEFAULT_ENV_SALT,
+        help="Runner v2 RNG domain-separation salt in decimal or 0x hex (default 0x4943455849565632 = 5279139433698186802).",
+    )
+    parser.add_argument(
+        "--profile",
+        type=str,
+        default="era_bis",
+        help="Player stat profile group or key.",
+    )
+    parser.add_argument(
+        "--max-cores",
+        type=int,
+        default=default_max_cores(),
+        help="Maximum logical CPU cores budget used to scale wave concurrency and shard counts.",
+    )
+    parser.add_argument(
+        "--max-ram-gib",
+        type=float,
+        default=detect_host_ram_gib(),
+        help="Available RAM budget in GiB used to scale heavy-memory waves and Raphael limits.",
+    )
+    parser.add_argument(
+        "--raphael-memory-limit-mib",
+        type=int,
+        default=None,
+        help="Explicit --memory-limit-mib override passed to raphael-backload and raphael-optimal.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing output JSON files instead of skipping them.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the planned waves, shard layouts, and bench-runner commands without executing.",
+    )
+    parser.add_argument(
+        "--list-solvers",
+        action="store_true",
+        help="List all solver IDs included in the selected --suite and exit.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    if args.max_cores < 1:
+        raise SystemExit("--max-cores must be >= 1")
+    if args.max_ram_gib <= 0:
+        raise SystemExit("--max-ram-gib must be > 0")
+
+    if args.list_solvers:
+        if args.suite == "main":
+            ids = list(SOLVER_CATALOG.keys())
+        elif args.suite == "community":
+            ids = list(COMMUNITY_SOLVERS)
+        else:
+            ids = list(WATERWAY200_SOLVERS)
+        print(f"Suite '{args.suite}' ({len(ids)} solvers): {', '.join(ids)}")
+        return 0
+
+    only_filter = (
+        {tok.strip() for tok in args.only.split(",") if tok.strip()}
+        if args.only
+        else None
+    )
+    episodes_expert = (
+        args.episodes_expert
+        if args.episodes_expert is not None
+        else (200 if args.suite == "waterway200" else 50)
+    )
+
+    out_dir, shard_dir, log_dir, waves = build_suite_waves(
+        args.suite,
+        only_filter,
+        args.orb_model,
+        max_cores=args.max_cores,
+        max_ram_gib=args.max_ram_gib,
+        raphael_memory_limit_mib=args.raphael_memory_limit_mib,
+    )
+    total_jobs = sum(len(jobs) for _, _, jobs in waves)
+    if total_jobs == 0:
+        print(f"No jobs selected for suite '{args.suite}' (only={args.only}).", flush=True)
+        return 0
+
+    print(
+        f"=== Suite '{args.suite}' | jobs={total_jobs} | recipes={len(ALL_IDS)} "
+        f"| episodes={args.episodes_normal}/{episodes_expert} | max_steps={args.max_steps} "
+        f"| budget={args.max_cores}C/{args.max_ram_gib:.1f}GiB "
+        f"| env_salt={args.env_salt} (0x{args.env_salt:016x}) | out={out_dir} "
+        f"{'| DRY-RUN' if args.dry_run else ''} ===",
+        flush=True,
+    )
+
+    if not args.dry_run:
+        preflight_check_executables(waves)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shard_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)
+
+    t0 = time.monotonic()
+    for wave_name, concurrency, jobs in waves:
+        run_wave_jobs(
+            wave_name,
+            jobs,
+            max_concurrent_jobs=concurrency,
+            shard_dir=shard_dir,
+            log_dir=log_dir,
+            episodes_normal=args.episodes_normal,
+            episodes_expert=episodes_expert,
+            max_steps=args.max_steps,
+            env_salt=args.env_salt,
+            profile=args.profile,
+            force=args.force,
+            dry_run=args.dry_run,
+        )
+
+    if args.dry_run:
+        print(f"\n=== DRY-RUN COMPLETE ({total_jobs} jobs planned for suite '{args.suite}') ===", flush=True)
+    else:
+        print(
+            f"\n=== SUITE '{args.suite}' COMPLETE ({total_jobs} jobs in {time.monotonic() - t0:.1f}s) ===",
+            flush=True,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

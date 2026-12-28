@@ -1,0 +1,486 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HardwareInfo {
+    pub cpu_model: String,
+    pub cpu_logical_cores: usize,
+    pub mem_total_mib: f64,
+    pub hostname: String,
+    pub kernel: String,
+}
+
+impl HardwareInfo {
+    pub fn collect() -> Self {
+        let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+        let cpu_model = cpuinfo
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                if k.trim() == "model name" {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+
+        let cpu_logical_cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+
+        let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        let mem_total_kib = meminfo
+            .lines()
+            .find_map(|line| {
+                let rest = line.strip_prefix("MemTotal:")?;
+                rest.split_whitespace().next()?.parse::<u64>().ok()
+            })
+            .unwrap_or(0);
+
+        let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
+            .unwrap_or_else(|_| "unknown".to_string())
+            .trim()
+            .to_string();
+
+        let kernel = fs::read_to_string("/proc/version")
+            .unwrap_or_else(|_| "linux".to_string())
+            .lines()
+            .next()
+            .unwrap_or("linux")
+            .trim()
+            .to_string();
+
+        Self {
+            cpu_model,
+            cpu_logical_cores,
+            mem_total_mib: mem_total_kib as f64 / 1024.0,
+            hostname,
+            kernel,
+        }
+    }
+}
+
+/// Instantaneous OS snapshot of a process tree rooted at `root_pid`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TreeSnapshot {
+    pub alive: bool,
+    pub process_count: usize,
+    pub total_rss_kib: u64,
+    pub total_hwm_kib: u64,
+    pub total_threads: u32,
+    /// `sum(utime + stime + cutime + cstime)` across all live processes in the subtree.
+    /// Monotonically non-decreasing even as short-lived children exit and are reaped into `cutime/cstime`.
+    pub total_cpu_ticks: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ProcStatEntry {
+    ppid: u32,
+    utime: u64,
+    stime: u64,
+    cutime: u64,
+    cstime: u64,
+}
+
+fn parse_proc_stat(content: &str) -> Option<ProcStatEntry> {
+    // Format: `<pid> (<comm>) <state> <ppid> ...`
+    // `<comm>` may contain spaces and parentheses; locate the LAST `')'`.
+    let rparen = content.rfind(')')?;
+    let after = content.get(rparen + 2..)?;
+    let mut fields = after.split_whitespace();
+    let _state = fields.next()?; // field 3
+    let ppid: u32 = fields.next()?.parse().ok()?; // field 4
+    // Skip fields 5..=13 (9 fields: pgrp, session, tty_nr, tpgid, flags, minflt, cminflt, majflt, cmajflt)
+    for _ in 0..9 {
+        fields.next()?;
+    }
+    let utime: u64 = fields.next()?.parse().ok()?; // field 14
+    let stime: u64 = fields.next()?.parse().ok()?; // field 15
+    let cutime: u64 = fields.next()?.parse::<i64>().ok()?.max(0) as u64; // field 16
+    let cstime: u64 = fields.next()?.parse::<i64>().ok()?.max(0) as u64; // field 17
+    Some(ProcStatEntry {
+        ppid,
+        utime,
+        stime,
+        cutime,
+        cstime,
+    })
+}
+
+fn parse_proc_status(content: &str) -> (u64, u64, u32) {
+    let mut rss_kib = 0u64;
+    let mut hwm_kib = 0u64;
+    let mut threads = 0u32;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:")
+            && let Some(val) = rest.split_whitespace().next().and_then(|s| s.parse().ok())
+        {
+            rss_kib = val;
+        } else if let Some(rest) = line.strip_prefix("VmHWM:")
+            && let Some(val) = rest.split_whitespace().next().and_then(|s| s.parse().ok())
+        {
+            hwm_kib = val;
+        } else if let Some(rest) = line.strip_prefix("Threads:")
+            && let Some(val) = rest.split_whitespace().next().and_then(|s| s.parse().ok())
+        {
+            threads = val;
+        }
+    }
+    (rss_kib, hwm_kib, threads)
+}
+
+/// System clock ticks per second (`CLK_TCK`, typically 100 on Linux).
+pub fn clock_ticks_per_sec() -> f64 {
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if hz > 0 { hz as f64 } else { 100.0 }
+}
+
+/// Snapshot the entire live process tree rooted at `root_pid` by reading `/proc`.
+pub fn sample_process_tree(root_pid: u32) -> TreeSnapshot {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return TreeSnapshot::default();
+    };
+
+    let mut stats: HashMap<u32, ProcStatEntry> = HashMap::new();
+    let mut children_map: HashMap<u32, Vec<u32>> = HashMap::new();
+
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(pid) = name_str.parse::<u32>() else {
+            continue;
+        };
+        let stat_path = format!("/proc/{pid}/stat");
+        if let Ok(content) = fs::read_to_string(stat_path)
+            && let Some(parsed) = parse_proc_stat(&content)
+        {
+            children_map.entry(parsed.ppid).or_default().push(pid);
+            stats.insert(pid, parsed);
+        }
+    }
+
+    if !stats.contains_key(&root_pid) {
+        return TreeSnapshot::default();
+    }
+
+    let mut visited: HashSet<u32> = HashSet::new();
+    let mut queue: VecDeque<u32> = VecDeque::new();
+    visited.insert(root_pid);
+    queue.push_back(root_pid);
+
+    let mut snap = TreeSnapshot {
+        alive: true,
+        ..TreeSnapshot::default()
+    };
+
+    while let Some(pid) = queue.pop_front() {
+        snap.process_count += 1;
+        if let Some(st) = stats.get(&pid) {
+            snap.total_cpu_ticks = snap
+                .total_cpu_ticks
+                .saturating_add(st.utime)
+                .saturating_add(st.stime)
+                .saturating_add(st.cutime)
+                .saturating_add(st.cstime);
+        }
+        let status_path = format!("/proc/{pid}/status");
+        if let Ok(content) = fs::read_to_string(status_path) {
+            let (rss, hwm, threads) = parse_proc_status(&content);
+            snap.total_rss_kib = snap.total_rss_kib.saturating_add(rss);
+            snap.total_hwm_kib = snap.total_hwm_kib.saturating_add(hwm);
+            snap.total_threads = snap.total_threads.saturating_add(threads);
+        }
+        if let Some(kids) = children_map.get(&pid) {
+            for &kid in kids {
+                if visited.insert(kid) {
+                    queue.push_back(kid);
+                }
+            }
+        }
+    }
+
+    snap
+}
+
+/// Resource metrics aggregated over one recipe evaluation window.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct WindowResourceStats {
+    pub wall_ms: f64,
+    pub peak_rss_mib: f64,
+    pub global_hwm_mib: f64,
+    pub cpu_core_ms: f64,
+    pub cpu_pct: f64,
+    pub max_threads: u32,
+    pub samples: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SamplerAccum {
+    peak_rss_kib: u64,
+    peak_hwm_kib: u64,
+    max_threads: u32,
+    retired_cpu_ticks: u64,
+    current_start_cpu_ticks: u64,
+    current_max_cpu_ticks: u64,
+    current_last_cpu_ticks: u64,
+    current_retired: bool,
+    samples: usize,
+}
+
+impl SamplerAccum {
+    fn record(&mut self, snap: TreeSnapshot) {
+        if !snap.alive {
+            return;
+        }
+        self.samples += 1;
+        self.peak_rss_kib = self.peak_rss_kib.max(snap.total_rss_kib);
+        self.peak_hwm_kib = self.peak_hwm_kib.max(snap.total_hwm_kib);
+        self.max_threads = self.max_threads.max(snap.total_threads);
+        self.current_max_cpu_ticks = self.current_max_cpu_ticks.max(snap.total_cpu_ticks);
+        self.current_last_cpu_ticks = snap.total_cpu_ticks;
+    }
+
+    fn retire_current(&mut self) {
+        if self.current_retired {
+            return;
+        }
+        let end_ticks = self.current_max_cpu_ticks.max(self.current_last_cpu_ticks);
+        let delta = end_ticks.saturating_sub(self.current_start_cpu_ticks);
+        self.retired_cpu_ticks = self.retired_cpu_ticks.saturating_add(delta);
+        self.current_start_cpu_ticks = 0;
+        self.current_max_cpu_ticks = 0;
+        self.current_last_cpu_ticks = 0;
+        self.current_retired = true;
+    }
+
+    fn total_delta_ticks(&self) -> u64 {
+        if self.current_retired {
+            self.retired_cpu_ticks
+        } else {
+            let end_ticks = self.current_max_cpu_ticks.max(self.current_last_cpu_ticks);
+            self.retired_cpu_ticks
+                .saturating_add(end_ticks.saturating_sub(self.current_start_cpu_ticks))
+        }
+    }
+}
+
+struct SharedMonitorState {
+    stop: bool,
+    accum: SamplerAccum,
+}
+
+/// Background `/proc` tree monitor scoped to a single recipe evaluation window.
+/// Supports dynamic PID updates on mid-recipe respawn (preserving prior process CPU ticks)
+/// and instant wakeup via `Condvar` so `wall_ms` is never inflated by polling sleep intervals.
+pub struct ProcWindowMonitor {
+    root_pid: Arc<AtomicU32>,
+    isolated_process: bool,
+    start_instant: Instant,
+    shared: Arc<(Mutex<SharedMonitorState>, Condvar)>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl ProcWindowMonitor {
+    /// Start monitoring `root_pid` at `interval_ms` (default 15ms), anchored at `Instant::now()`.
+    /// When `isolated_process` is `true`, `peak_rss_mib` includes kernel `VmHWM` to capture sub-15ms spikes.
+    /// When `isolated_process` is `false` (persistent solver), `peak_rss_mib` uses windowed `VmRSS` so
+    /// earlier recipes' `VmHWM` does not mask later recipes.
+    pub fn start(root_pid: u32, interval_ms: u64, isolated_process: bool) -> Self {
+        Self::start_at(root_pid, interval_ms, isolated_process, Instant::now())
+    }
+
+    /// Start monitoring `root_pid` with an explicit window start instant (`window_start`).
+    /// For `isolated_process == true`, pass the instant captured right before process spawn so
+    /// `cpu_core_ms` (from tick 0) and `wall_ms` (from `window_start`) cover the exact same window.
+    pub fn start_at(
+        root_pid: u32,
+        interval_ms: u64,
+        isolated_process: bool,
+        window_start: Instant,
+    ) -> Self {
+        let initial = sample_process_tree(root_pid);
+        let start_cpu_ticks = if isolated_process {
+            0
+        } else {
+            initial.total_cpu_ticks
+        };
+        let mut init_accum = SamplerAccum {
+            current_start_cpu_ticks: start_cpu_ticks,
+            ..SamplerAccum::default()
+        };
+        init_accum.record(initial);
+
+        let root_pid_atomic = Arc::new(AtomicU32::new(root_pid));
+        let root_pid_clone = Arc::clone(&root_pid_atomic);
+        let shared = Arc::new((
+            Mutex::new(SharedMonitorState {
+                stop: false,
+                accum: init_accum,
+            }),
+            Condvar::new(),
+        ));
+        let shared_clone = Arc::clone(&shared);
+        let interval = Duration::from_millis(interval_ms.max(1));
+
+        let handle = thread::spawn(move || {
+            let (lock, cvar) = &*shared_clone;
+            loop {
+                {
+                    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.stop {
+                        break;
+                    }
+                    let (guard, _) = cvar
+                        .wait_timeout(guard, interval)
+                        .unwrap_or_else(|e| e.into_inner());
+                    if guard.stop {
+                        break;
+                    }
+                }
+                let pid = root_pid_clone.load(Ordering::Acquire);
+                if pid == 0 {
+                    continue;
+                }
+                let snap = sample_process_tree(pid);
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if !guard.stop
+                    && !guard.accum.current_retired
+                    && root_pid_clone.load(Ordering::Acquire) == pid
+                {
+                    guard.accum.record(snap);
+                }
+            }
+        });
+
+        Self {
+            root_pid: root_pid_atomic,
+            isolated_process,
+            start_instant: window_start,
+            shared,
+            handle: Some(handle),
+        }
+    }
+
+    /// Snapshot and bank the current process's accumulated CPU ticks before killing it on respawn.
+    pub fn retire_current_process(&self) {
+        let pid = self.root_pid.load(Ordering::Acquire);
+        let snap = if pid != 0 {
+            sample_process_tree(pid)
+        } else {
+            TreeSnapshot::default()
+        };
+        let (lock, _) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.accum.current_retired && self.root_pid.load(Ordering::Acquire) == pid {
+            guard.accum.record(snap);
+        }
+        guard.accum.retire_current();
+        self.root_pid.store(0, Ordering::Release);
+    }
+
+    /// Update the monitored root PID after a mid-recipe process respawn, preserving CPU ticks
+    /// already consumed by previous process(es) in this recipe window.
+    pub fn set_root_pid(&self, new_pid: u32) {
+        let prev_pid = self.root_pid.load(Ordering::Acquire);
+        let prev_snap = if prev_pid != 0 && prev_pid != new_pid {
+            sample_process_tree(prev_pid)
+        } else {
+            TreeSnapshot::default()
+        };
+        let new_snap = if new_pid != 0 {
+            sample_process_tree(new_pid)
+        } else {
+            TreeSnapshot::default()
+        };
+        let (lock, _) = &*self.shared;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if prev_pid != 0 && prev_pid != new_pid && !guard.accum.current_retired {
+            guard.accum.record(prev_snap);
+            guard.accum.retire_current();
+        }
+        self.root_pid.store(new_pid, Ordering::Release);
+        guard.accum.current_start_cpu_ticks = 0;
+        guard.accum.current_max_cpu_ticks = 0;
+        guard.accum.current_last_cpu_ticks = 0;
+        guard.accum.current_retired = false;
+        guard.accum.record(new_snap);
+    }
+
+    /// Stop monitoring and return the window's final resource measurements.
+    pub fn finish(mut self) -> WindowResourceStats {
+        // Capture wall_ms BEFORE signaling stop or joining the polling thread so polling
+        // teardown latency never inflates wall_ms.
+        let wall_ms = self.start_instant.elapsed().as_secs_f64() * 1000.0;
+        let pid = self.root_pid.load(Ordering::Acquire);
+        let final_snap = if pid != 0 {
+            sample_process_tree(pid)
+        } else {
+            TreeSnapshot::default()
+        };
+
+        let (lock, cvar) = &*self.shared;
+        {
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if !guard.accum.current_retired && pid != 0 {
+                guard.accum.record(final_snap);
+            }
+            guard.stop = true;
+            cvar.notify_all();
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+
+        let accum = lock.lock().unwrap_or_else(|e| e.into_inner()).accum;
+        let delta_ticks = accum.total_delta_ticks();
+        let clk_tck = clock_ticks_per_sec();
+        let cpu_core_ms = (delta_ticks as f64) * 1000.0 / clk_tck;
+        let cpu_pct = if wall_ms > 0.001 {
+            (cpu_core_ms / wall_ms) * 100.0
+        } else {
+            0.0
+        };
+
+        let effective_rss_kib = if self.isolated_process {
+            accum.peak_rss_kib.max(accum.peak_hwm_kib)
+        } else {
+            accum.peak_rss_kib
+        };
+        let global_hwm_kib = accum.peak_rss_kib.max(accum.peak_hwm_kib);
+
+        WindowResourceStats {
+            wall_ms,
+            peak_rss_mib: effective_rss_kib as f64 / 1024.0,
+            global_hwm_mib: global_hwm_kib as f64 / 1024.0,
+            cpu_core_ms,
+            cpu_pct,
+            max_threads: accum.max_threads,
+            samples: accum.samples,
+        }
+    }
+}
+
+impl Drop for ProcWindowMonitor {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.shared;
+        {
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.stop = true;
+            cvar.notify_all();
+        }
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}

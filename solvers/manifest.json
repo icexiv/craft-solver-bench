@@ -1,0 +1,209 @@
+{
+  "schema_version": 1,
+  "description": "Pinned upstream solver repositories and model weight artifacts used by craft-solver-bench.",
+  "repos": [
+    {
+      "id": "icexiv-craft",
+      "url": "https://github.com/icexiv/icexiv-craft",
+      "path": "solvers/icexiv-craft/repo",
+      "env_var": "ICEXIV_CRAFT_DIR",
+      "commit": "9977753e6710c9970d6804544ae0773bc838452f",
+      "branch": "main",
+      "license": "MIT",
+      "adapter": "adapters/icexiv-craft",
+      "coupling": "Rust Cargo path dependency on crates/craft-sim and crates/craft-rl (also runner dev-dependency)"
+    },
+    {
+      "id": "artisan",
+      "url": "https://github.com/PunishXIV/Artisan",
+      "path": "solvers/artisan/repo",
+      "commit": "516afcbaa5dd7434f029cf68791183c49da6e1aa",
+      "branch": "main",
+      "license": "BSD-3-Clause",
+      "adapter": "adapters/artisan",
+      "coupling": "C# source file Compile Include in ArtisanAdapter.csproj"
+    },
+    {
+      "id": "bestcraft",
+      "url": "https://github.com/Tnze/ffxiv-best-craft",
+      "path": "solvers/bestcraft/repo",
+      "commit": "28a119f886995e0bf2dffe65d6faa81c41cb6b27",
+      "branch": "main",
+      "license": "AGPL-3.0-or-later",
+      "adapter": "adapters/bestcraft",
+      "coupling": "Rust Cargo path dependency on src-libs (compile-time static link)"
+    },
+    {
+      "id": "craftimizer",
+      "url": "https://github.com/WorkingRobot/Craftimizer",
+      "path": "solvers/craftimizer/repo",
+      "commit": "47241ad87fd2bbea133ca9a0ad9ffaaf2a5692f8",
+      "branch": "main",
+      "license": "MIT",
+      "adapter": "adapters/craftimizer",
+      "coupling": "C# ProjectReference to Craftimizer.Simulator and Craftimizer.Solver"
+    },
+    {
+      "id": "craftzero",
+      "url": "https://github.com/Loskh/CraftZero",
+      "path": "solvers/craftzero/repo",
+      "commit": "eed6694b764cfe85555805c29412af09a916f96e",
+      "branch": "main",
+      "license": "AGPL-3.0 (vendored raphael crates: Apache-2.0)",
+      "adapter": "adapters/craftzero",
+      "coupling": "Rust Cargo path dependency on craftzero-{core,nn,search} (compile-time static link)"
+    },
+    {
+      "id": "raphael-rs",
+      "url": "https://github.com/KonaeAkira/raphael-rs",
+      "path": "solvers/raphael-rs/repo",
+      "commit": "f3a22baf3e69b1aa3fc02d029b8e21ef7cdb43ce",
+      "branch": "preview",
+      "license": "Apache-2.0",
+      "adapter": "adapters/raphael-rs",
+      "coupling": "Rust Cargo path dependency on raphael-sim and raphael-solver (also runner dev-dependency)"
+    },
+    {
+      "id": "ruri-framework",
+      "url": "https://github.com/KanoNoUta/ruri-crafting-framework",
+      "path": "solvers/ruri-craft/framework-repo",
+      "commit": "6789d18a97cb46c4a400e1e6d6de5a893030eade",
+      "branch": "main",
+      "license": "Apache-2.0",
+      "adapter": "adapters/ruri-craft",
+      "coupling": "Subprocess bridge to compiled ModelBenchmark.dll (C#)"
+    },
+    {
+      "id": "ruri-model",
+      "url": "https://github.com/KanoNoUta/ruri-crafting-model",
+      "path": "solvers/ruri-craft/model-repo",
+      "commit": "49c311ffe54c46838080b7918e0f5c021f8b14e9",
+      "branch": "main",
+      "license": "Apache-2.0",
+      "adapter": "adapters/ruri-craft",
+      "coupling": "Runtime ONNX inference via onnxruntime (no source linking)"
+    },
+    {
+      "id": "advancedtouch",
+      "url": "https://github.com/Vikingeets/advancedtouch",
+      "path": "solvers/classic-and-legacy/advancedtouch/repo",
+      "commit": "550712ae2dd8ffe6124513ec9db7dfcc7cab008d",
+      "branch": "main",
+      "submodules": true,
+      "license": "BSD-3-Clause",
+      "adapter": "adapters/legacy/advancedtouch",
+      "coupling": "Subprocess invocation of compiled C++ binary"
+    },
+    {
+      "id": "crafty",
+      "url": "https://github.com/alostsock/crafty",
+      "path": "solvers/classic-and-legacy/crafty/repo",
+      "commit": "ea4652f252c5beba261f85658ced8e7129bb403a",
+      "branch": "main",
+      "license": "MIT",
+      "adapter": "adapters/legacy/crafty",
+      "coupling": "Rust Cargo path dependency on crafty crate"
+    },
+    {
+      "id": "fco-web",
+      "url": "https://github.com/doxxx/ffxiv-craft-opt-web",
+      "path": "solvers/classic-and-legacy/fco/ffxiv-craft-opt-web",
+      "commit": "5e2dc8f5846961856163c7a06ff9a8ed14a6f393",
+      "branch": "master",
+      "license": "Zlib",
+      "adapter": "adapters/legacy/fco",
+      "coupling": "Runtime load of app/js/solver/worker.js in Bun vm sandbox"
+    },
+    {
+      "id": "fco-solver",
+      "url": "https://github.com/doxxx/ffxiv-solver",
+      "path": "solvers/classic-and-legacy/fco/ffxiv-solver",
+      "commit": "4a3a91ce919626438a1eaff6386ce4565ca55eff",
+      "branch": "master",
+      "reference_only": true,
+      "license": "Unspecified (no LICENSE file in repo)",
+      "adapter": null,
+      "coupling": "Reference only (not invoked by adapter)"
+    },
+    {
+      "id": "ffxiv-crafting-mcts",
+      "url": "https://github.com/hantaoyin/ffxiv-crafting-mcts",
+      "path": "solvers/classic-and-legacy/ffxiv-crafting-mcts/repo",
+      "commit": "4eb479135fc36897221c0e8f316614e030c12d5a",
+      "branch": "master",
+      "reference_only": true,
+      "license": "Unspecified (no LICENSE file in repo)",
+      "adapter": null,
+      "coupling": "Reference only (not included in 20-solver benchmark)"
+    },
+    {
+      "id": "ffxiv-python-craft",
+      "url": "https://github.com/nyaoouo/FFxivPythonCraft",
+      "path": "solvers/classic-and-legacy/ffxiv-python-craft/repo",
+      "commit": "78c958d86547fac284c7ecfca62d7c48632ade5c",
+      "branch": "master",
+      "license": "Unspecified (no LICENSE file in repo)",
+      "adapter": "adapters/legacy/ffxiv-python-craft",
+      "coupling": "Runtime Python import via sys.path"
+    },
+    {
+      "id": "teamcraft-solver",
+      "url": "https://github.com/ffxiv-teamcraft/crafting-solver",
+      "path": "solvers/classic-and-legacy/teamcraft/crafting-solver",
+      "commit": "75327ab2d1a181af25423d080b8f4c105cd36264",
+      "branch": "master",
+      "license": "MIT",
+      "adapter": "adapters/legacy/teamcraft",
+      "coupling": "TypeScript import in Bun"
+    },
+    {
+      "id": "teamcraft-simulator",
+      "url": "https://github.com/ffxiv-teamcraft/simulator",
+      "path": "solvers/classic-and-legacy/teamcraft/simulator",
+      "commit": "74e167a05ba279526d2ddd457a048e234bedbad9",
+      "branch": "master",
+      "reference_only": true,
+      "license": "MIT",
+      "adapter": "adapters/legacy/teamcraft",
+      "coupling": "Reference clone (adapter uses npm @ffxiv-teamcraft/simulator@3.0.6)"
+    }
+  ],
+  "weights": [
+    {
+      "id": "icexiv-craft-rl-v1",
+      "solver": "icexiv-craft",
+      "path": "solvers/icexiv-craft/weights/craft-rl-v1.icxv",
+      "url": "https://github.com/icexiv/icexiv-craft/releases/download/model-v1/craft-rl-v1.icxv",
+      "sha256": "89c2706bff044cdb38f8a70aff5123ea63cb18fae8145d5271f05e482261bf3a",
+      "size_bytes": 522032,
+      "license": "MIT"
+    },
+    {
+      "id": "craftzero-exit44-soup",
+      "solver": "craftzero",
+      "path": "solvers/craftzero/weights/exit44_soup.safetensors",
+      "url": "https://github.com/Loskh/CraftZero/releases/download/v1.1.0/exit44_soup.safetensors",
+      "sha256": "98a499591031e8ea509fdd6dde1a6556e2fc12c9879144ad5c4a2ec7b8c7a918",
+      "size_bytes": 15060383,
+      "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "id": "ruri-craft-g1-onnx",
+      "solver": "ruri-craft",
+      "path": "solvers/ruri-craft/weights/ruri-craft-g1.onnx",
+      "url": "https://github.com/KanoNoUta/ruri-crafting-model/releases/download/v1.0.0-beta.1/ruri-craft-g1.onnx",
+      "sha256": "eac1b6dbe7f2963e57910200ae6692f1f969e04e9e1caf878195e74a472a02d3",
+      "size_bytes": 1815378,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "ruri-craft-g1-metadata",
+      "solver": "ruri-craft",
+      "path": "solvers/ruri-craft/weights/metadata.json",
+      "url": "https://github.com/KanoNoUta/ruri-crafting-model/releases/download/v1.0.0-beta.1/metadata.json",
+      "sha256": "3e1c794cf1e16bd35de50d2a1e8472fdf4ba3b533b4f87bd1db4d1e912361bec",
+      "size_bytes": 13909,
+      "license": "Apache-2.0"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "sims": 50,
+  "generations": 150,
+  "stepwise generations": 15,
+  "population": 100,
+  "max cache size": 50000,
+  "normal lock": false,
+  "threads": 4,
+  "use conditionals": true,
+  "selection pressure": 1.7
+}

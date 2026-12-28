@@ -1,0 +1,79 @@
+# Nix / direnv
+/.direnv/
+/result
+/result-*
+
+# Rust / Cargo build outputs
+**/target/
+
+# .NET build outputs and local SDK/NuGet caches
+**/bin/
+**/obj/
+**/.artifacts/
+**/.dotnet/
+**/.dotnet-home/
+**/.nuget/
+**/.xdg/
+
+# Python / JS / Bun environments and caches
+**/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+**/node_modules
+
+# Third-party upstream repositories (fetched via scripts/setup_solvers.sh)
+/solvers/*/repo
+/solvers/ruri-craft/framework-repo/
+/solvers/ruri-craft/model-repo/
+/solvers/classic-and-legacy/*/repo/
+/solvers/classic-and-legacy/*/build/
+/solvers/classic-and-legacy/fco/ffxiv-craft-opt-web/
+/solvers/classic-and-legacy/fco/ffxiv-solver/
+/solvers/classic-and-legacy/teamcraft/crafting-solver/
+/solvers/classic-and-legacy/teamcraft/simulator/
+
+# Downloaded model weights and checkpoints (fetched via scripts/setup_solvers.sh)
+/solvers/*/weights/
+*.icxv
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.ckpt
+
+# Raw per-solver benchmark result JSONs, shards, logs, and reproducible local visual outputs
+# (keep only published summary tables in results/tables/; regenerate via scripts/run_benchmark_suite.py and viz/generate_all.py)
+/results/*
+!/results/tables/
+/viz/report.html
+/viz/charts/*.svg
+
+# Local solver smoke outputs and logs
+/solvers/*/tmp/
+/solvers/*/out/
+/solvers/*/reports/
+/solvers/bestcraft/smoke_results.log
+*.log
+
+# Local environment secrets and temporary files
+.env
+.env.local
+*.tmp
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.iml
+.zed/
+*.swp
+*.swo
+*.swn
+*~

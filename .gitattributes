@@ -1,0 +1,6 @@
+* text=auto eol=lf
+
+viz/charts/*.png binary
+viz/dashboard.html linguist-generated=true
+results/tables/*.csv linguist-generated=true
+*.lock linguist-generated=true

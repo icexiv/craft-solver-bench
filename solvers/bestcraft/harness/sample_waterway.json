@@ -1,0 +1,17 @@
+{
+  "name": "waterway-776-lv99-workaround",
+  "recipe_level": 776,
+  "job_level": 100,
+  "max_progress": 11250,
+  "max_quality": 31520,
+  "max_durability": 60,
+  "base_progress": 325.0,
+  "base_quality": 300.0,
+  "crafter_level": 99,
+  "craftsmanship": 5620,
+  "control": 5300,
+  "max_cp": 650,
+  "initial_quality": 0,
+  "conditions_flag": 1523,
+  "stellar_steady_hand_charges": 0
+}
