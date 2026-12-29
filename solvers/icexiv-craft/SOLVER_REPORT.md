@@ -86,5 +86,5 @@
 ## 四、统一评测协议与数据集引用
 
 - 统一评测协议规范：[protocol/SPEC.md](../../protocol/SPEC.md)
-- 57 题 2.x–7.x 数据集说明：[dataset/DATASET_REPORT.md](../../dataset/DATASET_REPORT.md)
+- 45 题 2.x–7.x 数据集说明：[dataset/DATASET_REPORT.md](../../dataset/DATASET_REPORT.md)
 - 综合评测报告：[REPORT.md](../../REPORT.md)

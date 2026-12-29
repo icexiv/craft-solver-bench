@@ -1084,6 +1084,7 @@ fn test_orb_model_override_dataset_vs_community() {
 
     let mut std_overridden = 0usize;
     let mut flag1523_overridden = 0usize;
+    let mut unchanged_non1523 = 0usize;
 
     for (idx, r) in ds.recipes.iter().enumerate() {
         let c_ds = ds.resolve_recipe(idx, r, &opts_dataset).unwrap();
@@ -1146,7 +1147,8 @@ fn test_orb_model_override_dataset_vs_community() {
                 );
             }
             // Non-1523 community expert recipes remain unchanged
-            "shb_5_21_ishgard_p2_expert" | "ew_6_51_splendorous_shishi_odoshi" => {
+            "shb_5_21_ishgard_p2_expert" | "ew_6_51_splendorous_vi_expert" => {
+                unchanged_non1523 += 1;
                 assert_eq!(c_cm.orb_override_applied, None);
                 assert_eq!(c_ds.recipe_spec.condition_model, c_cm.recipe_spec.condition_model);
             }
@@ -1167,6 +1169,10 @@ fn test_orb_model_override_dataset_vs_community() {
     assert_eq!(
         flag1523_overridden, 1,
         "expected only cn_live_755 Waterway flag=1523 recipe to be overridden to community row 16 weights"
+    );
+    assert_eq!(
+        unchanged_non1523, 2,
+        "expected both shb_5_21_ishgard_p2_expert and ew_6_51_splendorous_vi_expert to match"
     );
 
     // Pre-QA Lv50 crafter on a cn_live_755 standard recipe under community override gets 76/20/4%

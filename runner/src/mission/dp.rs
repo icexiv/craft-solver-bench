@@ -13,8 +13,15 @@ use crate::mission::policy::{EffectiveMissionPolicy, allocate_craft_charges};
 use crate::mission::scoring::{
     BaseCompletionMode, ScoringRule, evaluate_standard_rank, score_item,
 };
-use crate::mission::sweep::{CosmicSweepCaseResult, CosmicSweepReport};
+use crate::mission::sweep::{
+    CosmicSweepCaseResult, CosmicSweepReport, sweep_max_charges_for_mission,
+};
 use crate::protocol::{MissionTimingParams, SolverMode};
+
+/// Exact discrete time tick for Bellman DP (`200ms` = 0.2s).
+/// Both `standard_live` (2.2s / 3.2s / 5.0s) and `ideal_gcd` (2.0s / 3.0s / 3.0s)
+/// are exact integer multiples of 200ms, eliminating per-craft rounding bias.
+pub const DP_TIME_TICK_MS: u64 = 200;
 
 /// Timing views simultaneously produced by a single offline DP pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -113,7 +120,12 @@ pub struct CosmicDpMeta {
     pub solver_version: String,
     pub profile: String,
     pub episodes_per_case: usize,
-    pub dp_time_resolution_sec: u32,
+    #[serde(default)]
+    pub force_specialist: bool,
+    #[serde(default)]
+    pub macro_shadow_policy: String,
+    pub dp_time_tick_ms: u32,
+    pub dp_time_resolution_sec: f64,
     pub sweep_total_wall_ms: f64,
     pub sweep_global_peak_rss_mib: f64,
     pub sweep_total_cpu_core_ms: f64,
@@ -208,7 +220,13 @@ struct CraftOutcomeBucket {
     max_quality_reached: bool,
     base_score: u32,
     charges_used: u8,
-    dur_sec: u32,
+    /// Duration in `200ms` ticks for the first craft of a mission (`craft_idx == 0`).
+    dur_ticks: u32,
+    /// Duration in `200ms` ticks for subsequent crafts (`craft_idx > 0`); under
+    /// `StandardLiveShadow`, includes `gcd_overrun_subsequent_sec` (prepare/macro overrun + shrunk Step 1 window).
+    subseq_dur_ticks: u32,
+    /// True for Macro 0-step timeout buckets (used by the H2 spin-abort guard).
+    zero_step_macro_timeout: bool,
     prob: f64,
 }
 
@@ -290,26 +308,30 @@ impl DpValue {
 /// Per-recipe table mapping `charge_cap -> compressed outcome buckets`.
 struct RecipeSweepTable {
     by_cap: BTreeMap<u8, Vec<CraftOutcomeBucket>>,
-    max_swept_cap: u8,
+    explicitly_unsupported: BTreeMap<u8, String>,
+    mission_c_max: u8,
     unsupported_reason: Option<String>,
 }
 
 impl RecipeSweepTable {
+    #[allow(clippy::too_many_arguments)]
     fn from_sweep_cases(
         recipe: &ResolvedMissionRecipe,
         profile_key: &str,
         duty_action: MissionDutyActionKind,
+        mission_c_max: u8,
+        solver_mode: SolverMode,
         sweep_cases: &[CosmicSweepCaseResult],
         scoring_rule: ScoringRule,
         timing_view: DpTimingView,
         timing_spec: &TimingModelSpec,
     ) -> Self {
         let mut by_cap: BTreeMap<u8, Vec<CraftOutcomeBucket>> = BTreeMap::new();
-        let mut max_swept_cap: u8 = 0;
+        let mut explicitly_unsupported: BTreeMap<u8, String> = BTreeMap::new();
         let mut unsupported_reason: Option<String> = None;
 
         let overhead_ms = timing_spec.craft_overhead_ms();
-        let overhead_sec_ceil = overhead_ms.div_ceil(1000).max(1) as u32;
+        let overhead_ticks = overhead_ms.div_ceil(DP_TIME_TICK_MS).max(1) as u32;
 
         for c in sweep_cases {
             if c.recipe_id != recipe.recipe_spec.recipe_id
@@ -320,66 +342,76 @@ impl RecipeSweepTable {
                 continue;
             }
             if !c.supported || c.episodes.is_empty() {
+                let reason = c
+                    .unsupported_reason
+                    .clone()
+                    .unwrap_or_else(|| "unsupported_in_sweep".to_string());
                 if unsupported_reason.is_none() {
-                    unsupported_reason = Some(
-                        c.unsupported_reason
-                            .clone()
-                            .unwrap_or_else(|| "unsupported_in_sweep".to_string()),
-                    );
+                    unsupported_reason = Some(reason.clone());
                 }
+                explicitly_unsupported.insert(c.charge_cap, reason);
                 continue;
             }
             let buckets = compress_episodes(
                 recipe,
                 c,
+                solver_mode,
                 scoring_rule,
                 timing_view,
                 overhead_ms,
-                overhead_sec_ceil,
+                overhead_ticks,
             );
-            if c.charge_cap > max_swept_cap {
-                max_swept_cap = c.charge_cap;
-            }
             by_cap.insert(c.charge_cap, buckets);
         }
 
         Self {
             by_cap,
-            max_swept_cap,
+            explicitly_unsupported,
+            mission_c_max,
             unsupported_reason,
         }
     }
 
-    /// Look up the empirical outcome distribution for requested allocation `alloc_c`,
-    /// clamping to `max_swept_cap` (or the largest available swept cap `<= alloc_c`).
-    fn get_clamped(&self, alloc_c: u8) -> Option<(u8, &[CraftOutcomeBucket])> {
-        let target = alloc_c.min(self.max_swept_cap);
+    /// Look up the empirical outcome distribution for a fixed-policy allocation `alloc_c`.
+    /// Clamping is permitted ONLY when `alloc_c > mission_c_max` (e.g., 3-stage recovered charges
+    /// exceeding the sweep cap); if `clamped <= mission_c_max` is unsupported/missing, returns `Err`.
+    fn get_strict(&self, alloc_c: u8) -> Result<(u8, &[CraftOutcomeBucket]), String> {
+        let target = alloc_c.min(self.mission_c_max);
         if let Some(v) = self.by_cap.get(&target) {
-            return Some((target, v.as_slice()));
+            return Ok((target, v.as_slice()));
         }
-        self.by_cap
-            .range(..=target)
-            .next_back()
-            .map(|(&cap, v)| (cap, v.as_slice()))
+        if let Some(reason) = self.explicitly_unsupported.get(&target) {
+            return Err(format!("unsupported_charge_cap_c{target}: {reason}"));
+        }
+        Err(format!(
+            "missing_sweep_charge_cap_c{target}{}",
+            self.unsupported_reason
+                .as_deref()
+                .map(|r| format!(": {r}"))
+                .unwrap_or_default()
+        ))
     }
 
     fn available_caps_up_to(&self, limit: u8) -> Vec<u8> {
-        let clamped = limit.min(self.max_swept_cap);
+        let clamped = limit.min(self.mission_c_max);
         self.by_cap.range(..=clamped).map(|(&k, _)| k).collect()
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compress_episodes(
     recipe: &ResolvedMissionRecipe,
     case: &CosmicSweepCaseResult,
+    solver_mode: SolverMode,
     scoring_rule: ScoringRule,
     timing_view: DpTimingView,
     overhead_ms: u64,
-    overhead_sec_ceil: u32,
+    overhead_ticks: u32,
 ) -> Vec<CraftOutcomeBucket> {
     let n = case.episodes.len() as f64;
-    // Key: (completed, max_quality_reached, base_score, charges_used, dur_sec)
-    let mut agg: BTreeMap<(bool, bool, u32, u8, u32), f64> = BTreeMap::new();
+    // Key: (completed, max_quality_reached, base_score, charges_used, dur_ticks, subseq_dur_ticks, zero_step_macro_timeout)
+    #[allow(clippy::type_complexity)]
+    let mut agg: BTreeMap<(bool, bool, u32, u8, u32, u32, bool), f64> = BTreeMap::new();
 
     for ep in &case.episodes {
         let base_sim_ms = match timing_view {
@@ -388,20 +420,40 @@ fn compress_episodes(
             }
             DpTimingView::IdealGcd => (ep.ideal_gcd_sim_sec * 1000.0).round().max(0.0) as u64,
         };
-        let overrun_ms = if timing_view.include_overrun() {
-            (ep.gcd_overrun_sec * 1000.0).ceil().max(0.0) as u64
+        let (overrun_first_ms, overrun_subseq_ms) = if timing_view.include_overrun() {
+            let first = (ep.gcd_overrun_sec * 1000.0).ceil().max(0.0) as u64;
+            let subseq_sec = ep.gcd_overrun_subsequent_sec.max(ep.gcd_overrun_sec);
+            let subseq = (subseq_sec * 1000.0).ceil().max(0.0) as u64;
+            (first, subseq)
         } else {
-            0
+            (0, 0)
         };
-        let total_ms = overhead_ms
+        let total_first_ms = overhead_ms
             .saturating_add(base_sim_ms)
-            .saturating_add(overrun_ms);
-        let dur_sec = (total_ms.div_ceil(1000) as u32).max(overhead_sec_ceil);
+            .saturating_add(overrun_first_ms);
+        let total_subseq_ms = overhead_ms
+            .saturating_add(base_sim_ms)
+            .saturating_add(overrun_subseq_ms);
+        let dur_ticks = (total_first_ms.div_ceil(DP_TIME_TICK_MS) as u32).max(overhead_ticks);
+        let subseq_dur_ticks =
+            (total_subseq_ms.div_ceil(DP_TIME_TICK_MS) as u32).max(overhead_ticks);
         let max_q = ep.completed && ep.quality >= recipe.recipe_spec.target_quality;
+        let zero_step_macro_timeout = solver_mode == SolverMode::Macro
+            && ep.outcome == "timeout"
+            && ep.steps == 0
+            && ep.charges_used == 0;
 
         if !ep.completed {
-            *agg.entry((false, false, 0, ep.charges_used, dur_sec))
-                .or_insert(0.0) += 1.0 / n;
+            *agg.entry((
+                false,
+                false,
+                0,
+                ep.charges_used,
+                dur_ticks,
+                subseq_dur_ticks,
+                zero_step_macro_timeout,
+            ))
+            .or_insert(0.0) += 1.0 / n;
             continue;
         }
 
@@ -418,8 +470,16 @@ fn compress_episodes(
                     recipe.refin_thresholds,
                     true,
                 );
-                *agg.entry((true, max_q, sc_hq, ep.charges_used, dur_sec))
-                    .or_insert(0.0) += p_hq / n;
+                *agg.entry((
+                    true,
+                    max_q,
+                    sc_hq,
+                    ep.charges_used,
+                    dur_ticks,
+                    subseq_dur_ticks,
+                    false,
+                ))
+                .or_insert(0.0) += p_hq / n;
             }
             if p_hq < 1.0 {
                 let sc_nq = score_item(
@@ -432,8 +492,16 @@ fn compress_episodes(
                     recipe.refin_thresholds,
                     false,
                 );
-                *agg.entry((true, max_q, sc_nq, ep.charges_used, dur_sec))
-                    .or_insert(0.0) += (1.0 - p_hq) / n;
+                *agg.entry((
+                    true,
+                    max_q,
+                    sc_nq,
+                    ep.charges_used,
+                    dur_ticks,
+                    subseq_dur_ticks,
+                    false,
+                ))
+                .or_insert(0.0) += (1.0 - p_hq) / n;
             }
         } else {
             let sc = if recipe.eval_in_mission {
@@ -450,22 +518,41 @@ fn compress_episodes(
             } else {
                 0
             };
-            *agg.entry((true, max_q, sc, ep.charges_used, dur_sec))
-                .or_insert(0.0) += 1.0 / n;
+            *agg.entry((
+                true,
+                max_q,
+                sc,
+                ep.charges_used,
+                dur_ticks,
+                subseq_dur_ticks,
+                false,
+            ))
+            .or_insert(0.0) += 1.0 / n;
         }
     }
 
     agg.into_iter()
         .map(
-            |((completed, max_quality_reached, base_score, charges_used, dur_sec), prob)| {
-                CraftOutcomeBucket {
+            |(
+                (
                     completed,
                     max_quality_reached,
                     base_score,
                     charges_used,
-                    dur_sec,
-                    prob,
-                }
+                    dur_ticks,
+                    subseq_dur_ticks,
+                    zero_step_macro_timeout,
+                ),
+                prob,
+            )| CraftOutcomeBucket {
+                completed,
+                max_quality_reached,
+                base_score,
+                charges_used,
+                dur_ticks,
+                subseq_dur_ticks,
+                zero_step_macro_timeout,
+                prob,
             },
         )
         .collect()
@@ -492,8 +579,8 @@ pub fn evaluate_cosmic_sweep_dp(
         let res_opts = MissionResolutionOptions {
             profile: sweep.meta.profile.clone(),
             max_steps: sweep.meta.max_steps.min(usize::from(u16::MAX)) as u16,
-            force_specialist: false,
-            condition_model_override: None,
+            force_specialist: sweep.meta.force_specialist,
+            condition_model_override: sweep.meta.condition_model_override.clone(),
             orb_model_override: sweep.meta.orb_model_override,
             timing_model: base_kind,
         };
@@ -511,6 +598,7 @@ pub fn evaluate_cosmic_sweep_dp(
                 }
             }
             let rm = ds.resolve_mission(m, &res_opts)?;
+            let c_max = sweep_max_charges_for_mission(m);
             let tables: Vec<RecipeSweepTable> = rm
                 .recipes
                 .iter()
@@ -519,6 +607,8 @@ pub fn evaluate_cosmic_sweep_dp(
                         r,
                         &rm.resolved_profile_key,
                         rm.entry.duty_action.action,
+                        c_max,
+                        sweep.meta.solver_mode,
                         &sweep.cases,
                         scoring_rule,
                         timing_view,
@@ -533,7 +623,8 @@ pub fn evaluate_cosmic_sweep_dp(
         for policy in DpPolicyKind::ALL {
             let mut per_mission = Vec::with_capacity(resolved_missions.len());
             for (rm, tables) in &resolved_missions {
-                let mres = eval_mission_dp(rm, tables, scoring_rule, &timing_spec, policy)?;
+                let mres =
+                    eval_mission_dp(rm, tables, scoring_rule, timing_view, &timing_spec, policy)?;
                 per_mission.push(mres);
             }
             let summary = summarize_dp_missions(&per_mission);
@@ -573,7 +664,14 @@ pub fn evaluate_cosmic_sweep_dp(
         solver_version: sweep.meta.solver_version.clone(),
         profile: sweep.meta.profile.clone(),
         episodes_per_case: sweep.meta.episodes_per_case,
-        dp_time_resolution_sec: 1,
+        force_specialist: sweep.meta.force_specialist,
+        macro_shadow_policy: if sweep.meta.macro_shadow_policy.is_empty() {
+            "subsequent_uncached_solve_overrun".to_string()
+        } else {
+            sweep.meta.macro_shadow_policy.clone()
+        },
+        dp_time_tick_ms: DP_TIME_TICK_MS as u32,
+        dp_time_resolution_sec: DP_TIME_TICK_MS as f64 / 1000.0,
         sweep_total_wall_ms: sweep.meta.total_wall_ms,
         sweep_global_peak_rss_mib: sweep.meta.global_peak_rss_mib,
         sweep_total_cpu_core_ms: sweep.meta.total_cpu_core_ms,
@@ -590,29 +688,40 @@ fn eval_mission_dp(
     mission: &ResolvedMission,
     tables: &[RecipeSweepTable],
     scoring_rule: ScoringRule,
+    timing_view: DpTimingView,
     timing_spec: &TimingModelSpec,
     policy: DpPolicyKind,
 ) -> Result<CosmicDpMissionResult> {
-    // Check that every recipe in this mission has at least c=0 supported in the sweep
+    // Strictly require c=0 to be supported for every recipe in this mission
     for (r, tbl) in mission.recipes.iter().zip(tables.iter()) {
-        if tbl.by_cap.is_empty() {
-            let reason = tbl.unsupported_reason.clone().unwrap_or_else(|| {
-                format!(
-                    "missing_sweep_case_for_recipe_{}",
-                    r.recipe_spec.recipe_id
-                )
-            });
+        if !tbl.by_cap.contains_key(&0) {
+            let reason = tbl
+                .explicitly_unsupported
+                .get(&0)
+                .cloned()
+                .or_else(|| tbl.unsupported_reason.clone())
+                .unwrap_or_else(|| {
+                    format!(
+                        "missing_sweep_c0_for_recipe_{}",
+                        r.recipe_spec.recipe_id
+                    )
+                });
             return Ok(unsupported_dp_mission(mission, scoring_rule, reason));
         }
     }
 
-    let overhead_sec = timing_spec.craft_overhead_ms().div_ceil(1000).max(1) as u32;
+    let overhead_ticks = timing_spec
+        .craft_overhead_ms()
+        .div_ceil(DP_TIME_TICK_MS)
+        .max(1) as u32;
     let init_charges = mission.entry.duty_action.total_charges;
-    let init_time = mission.entry.time_limit_sec;
+    let init_time_sec = mission.entry.time_limit_sec;
+    let init_time_ticks = (u64::from(init_time_sec) * 1000 / DP_TIME_TICK_MS) as u32;
+    let mut missing_cap_err: Option<String> = None;
 
     let (val, policy_hint) = match mission.entry.mission_type {
         MissionType::ScoreTimed3Stage => {
-            if init_time == 0 {
+            if init_time_sec == 0 {
                 return Err(anyhow!(
                     "timed_3stage mission '{}' has time_limit_sec == 0",
                     mission.entry.id
@@ -624,14 +733,19 @@ fn eval_mission_dp(
                 mission,
                 tbl,
                 policy,
-                overhead_sec,
+                timing_view,
+                overhead_ticks,
                 0,
-                init_time,
+                init_time_ticks,
                 0,
                 init_charges,
                 true,
                 &mut memo,
+                &mut missing_cap_err,
             );
+            if let Some(reason) = missing_cap_err {
+                return Ok(unsupported_dp_mission(mission, scoring_rule, reason));
+            }
             let mut hints = BTreeMap::new();
             if policy == DpPolicyKind::DpOptimal {
                 hints.insert("stage0_start".to_string(), v.best_c);
@@ -687,7 +801,7 @@ fn eval_mission_dp(
                 deliv_have: 0,
                 score: 0,
                 rem_charges: init_charges,
-                rem_time_sec: init_time,
+                rem_time_ticks: init_time_ticks,
                 is_first_craft: true,
             };
             let v = solve_standard(
@@ -697,10 +811,14 @@ fn eval_mission_dp(
                 final_idx,
                 deliv_req,
                 policy,
-                overhead_sec,
+                overhead_ticks,
                 init_key,
                 &mut memo,
+                &mut missing_cap_err,
             );
+            if let Some(reason) = missing_cap_err {
+                return Ok(unsupported_dp_mission(mission, scoring_rule, reason));
+            }
 
             let mut hints = BTreeMap::new();
             if policy == DpPolicyKind::DpOptimal {
@@ -716,7 +834,7 @@ fn eval_mission_dp(
 
     let is_timed3 = mission.entry.mission_type == MissionType::ScoreTimed3Stage;
     let total_charges_unlocked = f64::from(init_charges) + val.charges_unlocked_extra;
-    let total_time_unlocked = f64::from(init_time) + val.time_unlocked_extra;
+    let total_time_unlocked = f64::from(init_time_sec) + val.time_unlocked_extra;
     let charges_wasted = (total_charges_unlocked - val.charges_used).max(0.0);
 
     let (gold_rate, silver_or_better_rate, bronze_or_better_rate, silver_only, bronze_only, completion_rate, fail_rate) =
@@ -791,7 +909,7 @@ struct StdStateKey {
     deliv_have: u8,
     score: u32,
     rem_charges: u8,
-    rem_time_sec: u32,
+    rem_time_ticks: u32,
     is_first_craft: bool,
 }
 
@@ -803,10 +921,14 @@ fn solve_standard(
     final_idx: usize,
     deliv_req: u8,
     policy: DpPolicyKind,
-    overhead_sec: u32,
+    overhead_ticks: u32,
     state: StdStateKey,
     memo: &mut HashMap<StdStateKey, DpValue>,
+    missing_cap_err: &mut Option<String>,
 ) -> DpValue {
+    if missing_cap_err.is_some() {
+        return DpValue::default();
+    }
     if let Some(&cached) = memo.get(&state) {
         return cached;
     }
@@ -848,7 +970,7 @@ fn solve_standard(
 
     // Time limit pre-start check (matches `elapsed_ms + overhead_ms >= time_limit_ms`)
     let timed = mission.entry.time_limit_sec > 0;
-    if timed && state.rem_time_sec <= overhead_sec {
+    if timed && state.rem_time_ticks <= overhead_ticks {
         let v = terminal_value();
         memo.insert(state, v);
         return v;
@@ -933,14 +1055,20 @@ fn solve_standard(
                 state.rem_charges,
                 rem_crafts_est,
             );
-            vec![tbl.get_clamped(alloc).map(|(c, _)| c).unwrap_or(0)]
+            match tbl.get_strict(alloc) {
+                Ok((c, _)) => vec![c],
+                Err(reason) => {
+                    *missing_cap_err = Some(reason);
+                    return DpValue::default();
+                }
+            }
         }
     };
 
     let mut best: Option<DpValue> = None;
 
     for cap in candidate_caps {
-        let Some((eff_cap, buckets)) = tbl.get_clamped(cap) else {
+        let Ok((eff_cap, buckets)) = tbl.get_strict(cap) else {
             continue;
         };
         let mut acc = DpValue {
@@ -951,9 +1079,14 @@ fn solve_standard(
         for b in buckets {
             let used = b.charges_used.min(state.rem_charges);
             let next_charges = state.rem_charges.saturating_sub(used);
+            let dur_ticks = if state.is_first_craft {
+                b.dur_ticks
+            } else {
+                b.subseq_dur_ticks
+            };
 
-            // Timed mission deadline check: if dur_sec > rem_time_sec, craft aborts with 0 score and mission ends
-            if timed && b.dur_sec > state.rem_time_sec {
+            // Timed mission deadline check: if dur_ticks > rem_time_ticks, craft aborts with 0 score and mission ends
+            if timed && dur_ticks > state.rem_time_ticks {
                 let mut tval = terminal_value();
                 tval.crafts += 1.0;
                 tval.charges_used += f64::from(used);
@@ -961,8 +1094,8 @@ fn solve_standard(
                 continue;
             }
 
-            let next_time = if timed {
-                state.rem_time_sec - b.dur_sec
+            let next_time_ticks = if timed {
+                state.rem_time_ticks - dur_ticks
             } else {
                 0
             };
@@ -996,7 +1129,7 @@ fn solve_standard(
                 deliv_have: next_deliv,
                 score: next_score,
                 rem_charges: next_charges,
-                rem_time_sec: next_time,
+                rem_time_ticks: next_time_ticks,
                 is_first_craft: false,
             };
             let mut fut = solve_standard(
@@ -1006,10 +1139,14 @@ fn solve_standard(
                 final_idx,
                 deliv_req,
                 policy,
-                overhead_sec,
+                overhead_ticks,
                 next_state,
                 memo,
+                missing_cap_err,
             );
+            if missing_cap_err.is_some() {
+                return DpValue::default();
+            }
             fut.crafts += 1.0;
             fut.completed_crafts += add_comp;
             fut.max_quality_crafts += add_maxq;
@@ -1028,9 +1165,18 @@ fn solve_standard(
 }
 
 #[inline]
+fn terminal_timed3_value(stage: usize) -> DpValue {
+    DpValue {
+        stage1: if stage >= 1 { 1.0 } else { 0.0 },
+        stage2: if stage >= 2 { 1.0 } else { 0.0 },
+        ..DpValue::default()
+    }
+}
+
+#[inline]
 fn pack_timed3_key(
     stage: u8,
-    rem_time_sec: u32,
+    rem_time_ticks: u32,
     score_state: u32,
     rem_charges: u8,
     is_first_craft: bool,
@@ -1038,7 +1184,7 @@ fn pack_timed3_key(
     let fc = u64::from(is_first_craft);
     (fc << 63)
         | ((u64::from(stage) & 0x7) << 60)
-        | ((u64::from(rem_time_sec) & 0xFFFF) << 44)
+        | ((u64::from(rem_time_ticks) & 0xFFFF) << 44)
         | ((u64::from(score_state) & 0xFFFF_FFFF) << 12)
         | u64::from(rem_charges)
 }
@@ -1048,17 +1194,22 @@ fn solve_timed3(
     mission: &ResolvedMission,
     tbl: &RecipeSweepTable,
     policy: DpPolicyKind,
-    overhead_sec: u32,
+    timing_view: DpTimingView,
+    overhead_ticks: u32,
     stage: usize,
-    rem_time_sec: u32,
+    rem_time_ticks: u32,
     score_state: u32,
     rem_charges: u8,
     is_first_craft: bool,
     memo: &mut HashMap<u64, DpValue>,
+    missing_cap_err: &mut Option<String>,
 ) -> DpValue {
-    // Pre-start time check (matches `elapsed_ms + overhead_ms >= effective_time_limit_ms`)
-    if rem_time_sec <= overhead_sec {
+    if missing_cap_err.is_some() {
         return DpValue::default();
+    }
+    // Pre-start time check (matches `elapsed_ms + overhead_ms >= effective_time_limit_ms`)
+    if rem_time_ticks <= overhead_ticks {
+        return terminal_timed3_value(stage);
     }
 
     // In the final stage (no further threshold), future score is purely additive, so collapse score_state to 0
@@ -1069,10 +1220,11 @@ fn solve_timed3(
         .and_then(|s| s.threshold)
         .is_some();
     let canonical_score = if has_next_threshold { score_state } else { 0 };
-    let needs_first_bit = matches!(policy, DpPolicyKind::CapFirst | DpPolicyKind::CapSecond);
+    let needs_first_bit = timing_view.include_overrun()
+        || matches!(policy, DpPolicyKind::CapFirst | DpPolicyKind::CapSecond);
     let key = pack_timed3_key(
         stage as u8,
-        rem_time_sec,
+        rem_time_ticks,
         canonical_score,
         rem_charges,
         needs_first_bit && is_first_craft,
@@ -1100,14 +1252,20 @@ fn solve_timed3(
                 rem_charges,
                 u32::MAX,
             );
-            vec![tbl.get_clamped(alloc).map(|(c, _)| c).unwrap_or(0)]
+            match tbl.get_strict(alloc) {
+                Ok((c, _)) => vec![c],
+                Err(reason) => {
+                    *missing_cap_err = Some(reason);
+                    return DpValue::default();
+                }
+            }
         }
     };
 
     let mut best: Option<DpValue> = None;
 
     for cap in candidate_caps {
-        let Some((eff_cap, buckets)) = tbl.get_clamped(cap) else {
+        let Ok((eff_cap, buckets)) = tbl.get_strict(cap) else {
             continue;
         };
         let mut acc = DpValue {
@@ -1117,20 +1275,57 @@ fn solve_timed3(
 
         for b in buckets {
             let used = b.charges_used.min(rem_charges);
+            let dur_ticks = if is_first_craft {
+                b.dur_ticks
+            } else {
+                b.subseq_dur_ticks
+            };
 
             // Craft exceeds remaining mission time -> aborted mid-craft with 0 score, mission ends
-            if b.dur_sec > rem_time_sec {
-                let tval = DpValue {
-                    crafts: 1.0,
-                    charges_used: f64::from(used),
-                    ..DpValue::default()
-                };
+            if dur_ticks > rem_time_ticks {
+                let mut tval = terminal_timed3_value(stage);
+                tval.crafts = 1.0;
+                tval.charges_used = f64::from(used);
                 acc.add_scaled(b.prob, &tval);
                 continue;
             }
 
-            let mut next_time = rem_time_sec - b.dur_sec;
+            let mut next_time_ticks = rem_time_ticks - dur_ticks;
             let mut next_charges = rem_charges.saturating_sub(used);
+
+            // H2 Macro 0-step timeout spin-abort guard (mirrors MissionSimEngine::eval_mission):
+            // if a 0-step macro timeout leaves state unchanged and the next craft would hit the
+            // exact same timeout key (or all caps are 0-step timeouts under DpOptimal), abort now.
+            if b.zero_step_macro_timeout && next_charges == rem_charges {
+                let would_spin = match policy.to_effective_policy() {
+                    Some(eff_pol) => {
+                        let next_alloc = allocate_craft_charges(
+                            eff_pol,
+                            MissionType::ScoreTimed3Stage,
+                            RecipeRole::Repeatable,
+                            1,
+                            next_charges,
+                            u32::MAX,
+                        );
+                        next_alloc.min(tbl.mission_c_max) == eff_cap
+                    }
+                    None => tbl
+                        .available_caps_up_to(next_charges)
+                        .into_iter()
+                        .all(|c| {
+                            tbl.by_cap
+                                .get(&c)
+                                .is_some_and(|bs| bs.iter().all(|x| x.zero_step_macro_timeout))
+                        }),
+                };
+                if would_spin {
+                    let mut tval = terminal_timed3_value(stage);
+                    tval.crafts = 1.0;
+                    tval.charges_used = f64::from(used);
+                    acc.add_scaled(b.prob, &tval);
+                    continue;
+                }
+            }
 
             let awarded = if b.completed {
                 b.base_score.saturating_mul(cur_mult) / 100
@@ -1140,7 +1335,7 @@ fn solve_timed3(
 
             let mut next_stage = stage;
             let mut next_score_state = canonical_score.saturating_add(awarded);
-            let mut added_time: u32 = 0;
+            let mut added_time_sec: u32 = 0;
             let mut added_charges: u8 = 0;
 
             if b.completed && has_next_threshold {
@@ -1148,9 +1343,11 @@ fn solve_timed3(
                     if let Some(th) = st.threshold
                         && next_score_state >= th
                     {
-                        added_time = added_time.saturating_add(st.recover_time_sec);
+                        added_time_sec = added_time_sec.saturating_add(st.recover_time_sec);
                         added_charges = added_charges.saturating_add(st.recover_charges);
-                        next_time = next_time.saturating_add(st.recover_time_sec);
+                        let rec_ticks =
+                            (u64::from(st.recover_time_sec) * 1000 / DP_TIME_TICK_MS) as u32;
+                        next_time_ticks = next_time_ticks.saturating_add(rec_ticks);
                         next_charges = next_charges.saturating_add(st.recover_charges);
                         next_stage += 1;
                         continue;
@@ -1172,14 +1369,19 @@ fn solve_timed3(
                 mission,
                 tbl,
                 policy,
-                overhead_sec,
+                timing_view,
+                overhead_ticks,
                 next_stage,
-                next_time,
+                next_time_ticks,
                 next_score_state,
                 next_charges,
                 false,
                 memo,
+                missing_cap_err,
             );
+            if missing_cap_err.is_some() {
+                return DpValue::default();
+            }
 
             let branch = DpValue {
                 gold: 0.0,
@@ -1197,7 +1399,7 @@ fn solve_timed3(
                 } + fut.max_quality_crafts,
                 charges_used: f64::from(used) + fut.charges_used,
                 charges_unlocked_extra: f64::from(added_charges) + fut.charges_unlocked_extra,
-                time_unlocked_extra: f64::from(added_time) + fut.time_unlocked_extra,
+                time_unlocked_extra: f64::from(added_time_sec) + fut.time_unlocked_extra,
                 best_c: eff_cap,
             };
             acc.add_scaled(b.prob, &branch);
@@ -1208,7 +1410,7 @@ fn solve_timed3(
         }
     }
 
-    let result = best.unwrap_or_default();
+    let result = best.unwrap_or_else(|| terminal_timed3_value(stage));
     memo.insert(key, result);
     result
 }

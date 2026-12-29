@@ -3270,8 +3270,10 @@ fn test_cosmic_dp_optimality_shadow_clock_and_unclamped_charges() {
             standard_live_sim_sec: std_sec,
             ideal_gcd_sim_sec: ideal_sec,
             gcd_overrun_sec: overrun_sec,
+            gcd_overrun_subsequent_sec: overrun_sec,
             wall_ms: 10.0,
             prepare_wall_ms: 0.0,
+            reported_prepare_wall_ms: None,
             illegal_attempts: 0,
             timeouts: 0,
             max_steps_hit: false,
@@ -3347,6 +3349,9 @@ fn test_cosmic_dp_optimality_shadow_clock_and_unclamped_charges() {
             macro_budget_ms: 15000,
             threads: 1,
             isolate_per_case: false,
+            force_specialist: false,
+            condition_model_override: None,
+            macro_shadow_policy: "subsequent_uncached_solve_overrun".to_string(),
             only_missions: None,
             only_recipes: None,
             hardware: HardwareInfo::collect(),
@@ -3618,5 +3623,506 @@ for line in sys.stdin:
         rep.meta.solver_name.contains("pin=0;"),
         "expected child pinned to core 0, got {}",
         rep.meta.solver_name
+    );
+}
+
+#[test]
+fn test_blind_m1_standard_live_200ms_exact_parity_vs_online_engine() {
+    use bench_runner::mission::{CosmicSweepConfig, evaluate_cosmic_sweep_dp, run_cosmic_sweep};
+
+    // Craft takes 2 action steps under standard_live: 3.2s + 3.2s = 6.4s + 5.0s overhead = 11.4s.
+    // With time_limit_sec = 23:
+    //   Craft 0 finishes at 11.4s (rem 11.6s > 5.0s)
+    //   Craft 1 finishes at 22.8s <= 23.0s (rem 0.2s <= 5.0s -> stops)
+    // Old 1s div_ceil rounded 11.4s -> 12s per craft (24s > 23s -> Craft 1 aborted!).
+    // With 200ms ticks, 11.4s = 57 ticks, 23.0s = 115 ticks -> 2 * 57 = 114 <= 115 -> EXACT parity!
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["id"] = json!("m1_200ms_exact");
+    u1396["time_limit_sec"] = json!(23);
+    u1396["duty_action"]["total_charges"] = json!(1);
+    // Keep thresholds unreachable so we test pure 2-craft 22.8s <= 23.0s boundary
+    u1396["stages"][0]["threshold"] = json!(5000);
+    u1396["stages"][1]["threshold"] = json!(9000);
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+    ds["missions"] = json!([u1396]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("blind_m1_200ms", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py_2step = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "m1-2step", "solver_name": "M1 2-Step",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        act = "BasicTouch" if msg["state"]["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut m_cfg = base_mission_cfg(py_cmd(py_2step), "m1-2step");
+    m_cfg.mission_dataset_path = tmp_ds.clone();
+    m_cfg.episodes_mission = 2;
+    m_cfg.timing_model = TimingModelKind::StandardLive;
+    m_cfg.mission_policy = MissionPolicy::ZeroDuty;
+    m_cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let online = run_mission_benchmark(&m_cfg).expect("online m1 test failed");
+
+    let s_cfg = CosmicSweepConfig {
+        mission_dataset_path: tmp_ds.clone(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_2step),
+        solver_id: "m1-2step".to_string(),
+        solver_label: "M1 2-Step".to_string(),
+        episodes: 2,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 10000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 10000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: None,
+        only_recipes: None,
+        only_cases: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
+    };
+    let sweep = run_cosmic_sweep(&s_cfg).expect("sweep m1 test failed");
+    let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
+    let dp = evaluate_cosmic_sweep_dp(&loaded_ds, &sweep, Path::new("mem"), &tmp_ds, None)
+        .expect("dp m1 test failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    assert_eq!(dp.meta.dp_time_tick_ms, 200);
+    assert!((dp.meta.dp_time_resolution_sec - 0.2).abs() < 1e-9);
+
+    let on_m = &online.per_mission[0];
+    let dp_m = &dp.timings["standard_live"].policies["zero_duty"].per_mission[0];
+    assert_eq!(on_m.completed_crafts_mean, 2.0, "online must finish 2 crafts in 22.8s <= 23.0s");
+    assert_eq!(
+        dp_m.avg_completed_crafts, 2.0,
+        "200ms DP must also finish 2 crafts in 22.8s <= 23.0s (no +0.4s/craft bias)"
+    );
+    assert!((dp_m.expected_score - on_m.mean_mission_score).abs() < 1e-6);
+}
+
+#[test]
+fn test_blind_h1_shadow_clock_prepare_wall_ms_step_and_macro() {
+    use bench_runner::mission::{CosmicSweepConfig, evaluate_cosmic_sweep_dp, run_cosmic_sweep};
+
+    // Part A: Step adapter sleeps 40ms in episode_start but self-reports prepare_wall_ms=0.0.
+    // With craft_overhead_sec=0.02 in temp dataset, runner must measure start_wall_ms >= 35ms
+    // (NOT trust 0.0!) and record gcd_overrun_subsequent_sec > 0 while gcd_overrun_sec == 0.
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    ds["timing_models"]["standard_live"]["craft_overhead_sec"] = json!(0.02);
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["id"] = json!("h1_shadow_prep");
+    u1396["time_limit_sec"] = json!(15);
+    u1396["duty_action"]["total_charges"] = json!(0);
+    u1396["stages"][0]["threshold"] = json!(5000);
+    u1396["stages"][1]["threshold"] = json!(9000);
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+    ds["missions"] = json!([u1396]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("blind_h1_shadow", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py_step_lie = r#"
+import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "h1-step", "solver_name": "H1 Step",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        time.sleep(0.05)
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "prepare_wall_ms": 0.0}), flush=True)
+    elif op == "step":
+        act = "BasicTouch" if msg["state"]["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut cfg = CosmicSweepConfig {
+        mission_dataset_path: tmp_ds.clone(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_step_lie),
+        solver_id: "h1-step".to_string(),
+        solver_label: "H1 Step".to_string(),
+        episodes: 2,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 10000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 10000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: None,
+        only_recipes: None,
+        only_cases: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
+    };
+    let step_sweep = run_cosmic_sweep(&cfg).expect("H1 step sweep failed");
+    let ep0 = &step_sweep.cases[0].episodes[0];
+    assert!(
+        ep0.prepare_wall_ms >= 40.0,
+        "runner must measure authoritative prepare_wall_ms >= 40ms, got {}",
+        ep0.prepare_wall_ms
+    );
+    assert_eq!(ep0.reported_prepare_wall_ms, Some(0.0));
+    assert!(
+        ep0.gcd_overrun_subsequent_sec > 0.02,
+        "subsequent craft overrun must capture start_wall - overhead > 0.02s, got {}",
+        ep0.gcd_overrun_subsequent_sec
+    );
+
+    // Part B: Macro adapter sleeps 50ms in solve_macro -> prepare_wall_ms >= 40ms and
+    // gcd_overrun_subsequent_sec > 0.02s.
+    let py_macro_slow = r#"
+import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "h1-macro", "solver_name": "H1 Macro",
+            "mode": "macro", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        time.sleep(0.05)
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "actions": ["BasicTouch", "BasicSynthesis"]}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    cfg.solver_cmd = py_cmd(py_macro_slow);
+    cfg.solver_id = "h1-macro".to_string();
+    let mut macro_sweep = run_cosmic_sweep(&cfg).expect("H1 macro sweep failed");
+    let m_ep0 = &macro_sweep.cases[0].episodes[0];
+    assert!(m_ep0.prepare_wall_ms >= 40.0);
+    assert!(m_ep0.gcd_overrun_subsequent_sec > 0.02);
+
+    // Verify DP StandardLiveShadow uses gcd_overrun_subsequent_sec ONLY on craft_idx > 0
+    // (craft 0 takes 6.42s, craft 1 with 10s subsequent overrun takes 16.42s -> aborts at 15s,
+    //  leaving exactly 1 completed craft instead of 2 under StandardLive!).
+    for ep in &mut macro_sweep.cases[0].episodes {
+        ep.gcd_overrun_sec = 0.0;
+        ep.gcd_overrun_subsequent_sec = 10.0;
+    }
+    let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
+    let dp = evaluate_cosmic_sweep_dp(&loaded_ds, &macro_sweep, Path::new("mem"), &tmp_ds, None)
+        .expect("H1 shadow DP failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    let live_m = &dp.timings["standard_live"].policies["zero_duty"].per_mission[0];
+    let shad_m = &dp.timings["standard_live_shadow"].policies["zero_duty"].per_mission[0];
+    assert_eq!(live_m.avg_completed_crafts, 2.0);
+    assert_eq!(
+        shad_m.avg_completed_crafts, 1.0,
+        "StandardLiveShadow must keep craft 0 (0 overrun) and abort craft 1 (10s subsequent overrun)"
+    );
+    assert!(shad_m.expected_score < live_m.expected_score);
+}
+
+#[test]
+fn test_blind_h2_h3_crash_kept_in_denominator_and_strict_charge_cap_check() {
+    use bench_runner::mission::{CosmicSweepConfig, evaluate_cosmic_sweep_dp, run_cosmic_sweep};
+
+    // Part A (H2): Adapter succeeds hello, then crashes on every episode_start / respawn ->
+    // sweep MUST keep supported=true with 0% completion (NOT mark supported=false and drop from DP!).
+    let py_crash = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "h2-crash", "solver_name": "H2 Crash",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        sys.exit(1)
+"#;
+    let cfg = CosmicSweepConfig {
+        mission_dataset_path: mission_dataset_path(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_crash),
+        solver_id: "h2-crash".to_string(),
+        solver_label: "H2 Crash".to_string(),
+        episodes: 3,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 5000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 5000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: Some(vec!["U1060".to_string()]),
+        only_recipes: None,
+        only_cases: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: None,
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
+    };
+    let crash_sweep = run_cosmic_sweep(&cfg).expect("H2 crash sweep failed");
+    assert_eq!(crash_sweep.cases.len(), 2);
+    for c in &crash_sweep.cases {
+        assert!(c.supported, "runtime crash must stay supported=true, not drop from denominator");
+        assert_eq!(c.episodes_run, 3);
+        assert_eq!(c.completion_rate, 0.0);
+    }
+
+    let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
+    let dp_crash = evaluate_cosmic_sweep_dp(
+        &ds,
+        &crash_sweep,
+        Path::new("mem"),
+        &mission_dataset_path(),
+        Some(&["U1060".to_string()]),
+    )
+    .unwrap();
+    let m_crash = &dp_crash.timings["standard_live"].policies["dp_optimal"].per_mission[0];
+    assert!(m_crash.supported, "crashed solver must stay in DP denominator with 0 score");
+    assert_eq!(m_crash.expected_score, 0.0);
+    assert_eq!(dp_crash.timings["standard_live"].policies["dp_optimal"].summary.overall.supported_count, 1);
+
+    // Part B (H3):
+    // B1: c=0 unsupported, c=1 supported -> ALL policies MUST return supported=false.
+    let mut no_c0 = crash_sweep.clone();
+    no_c0.cases[0].supported = false;
+    no_c0.cases[0].unsupported_reason = Some("no_c0".to_string());
+    no_c0.cases[0].episodes.clear();
+    let dp_no_c0 = evaluate_cosmic_sweep_dp(
+        &ds,
+        &no_c0,
+        Path::new("mem"),
+        &mission_dataset_path(),
+        Some(&["U1060".to_string()]),
+    )
+    .unwrap();
+    for pol in ["dp_optimal", "zero_duty", "passthrough", "even_cap"] {
+        assert!(
+            !dp_no_c0.timings["standard_live"].policies[pol].per_mission[0].supported,
+            "missing c=0 must mark policy {pol} unsupported"
+        );
+    }
+
+    // B2: c=0 supported, c=1 unsupported on U1060 (mission_c_max=1):
+    // zero_duty & dp_optimal -> supported=true; passthrough & even_cap (requesting alloc=1 <= 1) -> supported=false!
+    let mut no_c1 = crash_sweep.clone();
+    no_c1.cases[1].supported = false;
+    no_c1.cases[1].unsupported_reason = Some("no_duty_action".to_string());
+    no_c1.cases[1].episodes.clear();
+    let dp_no_c1 = evaluate_cosmic_sweep_dp(
+        &ds,
+        &no_c1,
+        Path::new("mem"),
+        &mission_dataset_path(),
+        Some(&["U1060".to_string()]),
+    )
+    .unwrap();
+    assert!(dp_no_c1.timings["standard_live"].policies["zero_duty"].per_mission[0].supported);
+    assert!(dp_no_c1.timings["standard_live"].policies["dp_optimal"].per_mission[0].supported);
+    assert!(
+        !dp_no_c1.timings["standard_live"].policies["passthrough"].per_mission[0].supported,
+        "passthrough requesting unsupported c=1 <= mission_c_max must NOT silently fall back to c=0"
+    );
+    assert!(
+        !dp_no_c1.timings["standard_live"].policies["even_cap"].per_mission[0].supported,
+        "even_cap requesting unsupported c=1 <= mission_c_max must NOT silently fall back to c=0"
+    );
+}
+
+#[test]
+fn test_blind_m2_m3_timed3_stage_tiebreak_and_macro_zero_step_timeout_guard() {
+    use bench_runner::mission::{CosmicSweepConfig, evaluate_cosmic_sweep_dp, run_cosmic_sweep};
+
+    // Part A (M3): Macro solver returns graceful 0-step timeout for all caps on U1396 ->
+    // DP must stop after 1 craft (avg_crafts == 1.0), NOT spin 47-139 crafts!
+    let py_macro_to = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "m3-to", "solver_name": "M3 Timeout",
+            "mode": "macro", "device": "cpu", "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        print(json.dumps({
+            "req_id": msg["req_id"], "ok": True, "supported": True,
+            "actions": [], "reason": "timeout", "timed_out": True, "truncated": True
+        }), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    let cfg = CosmicSweepConfig {
+        mission_dataset_path: mission_dataset_path(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_macro_to),
+        solver_id: "m3-to".to_string(),
+        solver_label: "M3 Timeout".to_string(),
+        episodes: 2,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 5000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 5000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: Some(vec!["U1396".to_string()]),
+        only_recipes: None,
+        only_cases: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: None,
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
+    };
+    let to_sweep = run_cosmic_sweep(&cfg).expect("M3 timeout sweep failed");
+    let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
+    let dp_to = evaluate_cosmic_sweep_dp(
+        &ds,
+        &to_sweep,
+        Path::new("mem"),
+        &mission_dataset_path(),
+        Some(&["U1396".to_string()]),
+    )
+    .unwrap();
+    for pol in ["dp_optimal", "passthrough", "even_cap", "zero_duty"] {
+        let m = &dp_to.timings["standard_live"].policies[pol].per_mission[0];
+        assert!(m.supported);
+        assert_eq!(m.expected_score, 0.0);
+        assert_eq!(
+            m.avg_crafts, 1.0,
+            "policy {pol} must abort 0-step macro timeout after 1 craft, got {}",
+            m.avg_crafts
+        );
+    }
+
+    // Part B (M2): Synthesize Stage 0 -> Stage 1 unlock on U1396 (c=0 hits 1000 pts in 230s,
+    // leaving 10s + 180s = 190s in Stage 1; c=0 in Stage 1 takes 230s > 190s -> times out mid-craft;
+    // c=1 fails with 0 pts in 10s). Both give 0 additional score in Stage 1, and BOTH already achieved
+    // Stage 1 -> stage1_rate MUST be 1.0 and tie-break must NOT penalize c=0 for timing out!
+    let mut m2_sweep = to_sweep.clone();
+    m2_sweep.meta.solver_mode = bench_runner::protocol::SolverMode::Step;
+    for c in &mut m2_sweep.cases {
+        for ep in &mut c.episodes {
+            if c.charge_cap == 0 {
+                ep.outcome = "completed".to_string();
+                ep.completed = true;
+                ep.quality = c.max_quality;
+                ep.charges_used = 0;
+                ep.steps = 70;
+                ep.standard_live_sim_sec = 225.0; // + 5s overhead = 230s
+                ep.ideal_gcd_sim_sec = 225.0;
+                ep.timeouts = 0;
+            } else {
+                ep.outcome = "failed".to_string();
+                ep.completed = false;
+                ep.quality = 0;
+                ep.charges_used = 1;
+                ep.steps = 3;
+                ep.standard_live_sim_sec = 10.0; // + 5s = 15s
+                ep.ideal_gcd_sim_sec = 10.0;
+                ep.timeouts = 0;
+            }
+        }
+    }
+    let dp_m2 = evaluate_cosmic_sweep_dp(
+        &ds,
+        &m2_sweep,
+        Path::new("mem"),
+        &mission_dataset_path(),
+        Some(&["U1396".to_string()]),
+    )
+    .unwrap();
+    let m2_opt = &dp_m2.timings["standard_live"].policies["dp_optimal"].per_mission[0];
+    assert_eq!(m2_opt.stage1_rate, 1.0);
+    assert_eq!(m2_opt.expected_score, 1000.0);
+    // In Stage 1 (rem_time=190s), c=0 times out with 0 charges spent while c=1 burns 1 charge;
+    // with M2 fixed, both report stage1=1.0 so c=0 wins the smaller-cap tie-break (avg_charges_used == 0.0)!
+    assert_eq!(
+        m2_opt.avg_charges_used, 0.0,
+        "M2 fix must keep stage1=1.0 on Stage-1 timeout so smaller c=0 wins tie-break without burning charges"
     );
 }

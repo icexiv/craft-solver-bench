@@ -98,6 +98,12 @@ pub struct CosmicSweepMeta {
     pub macro_budget_ms: u64,
     pub threads: usize,
     pub isolate_per_case: bool,
+    #[serde(default)]
+    pub force_specialist: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition_model_override: Option<String>,
+    #[serde(default)]
+    pub macro_shadow_policy: String,
     pub only_missions: Option<Vec<String>>,
     pub only_recipes: Option<Vec<String>>,
     pub hardware: HardwareInfo,
@@ -129,8 +135,12 @@ pub struct CosmicSweepEpisode {
     pub standard_live_sim_sec: f64,
     pub ideal_gcd_sim_sec: f64,
     pub gcd_overrun_sec: f64,
+    #[serde(default)]
+    pub gcd_overrun_subsequent_sec: f64,
     pub wall_ms: f64,
     pub prepare_wall_ms: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_prepare_wall_ms: Option<f64>,
     pub illegal_attempts: u32,
     pub timeouts: u32,
     pub max_steps_hit: bool,
@@ -402,15 +412,19 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
 
     for case in &planned {
         let mut isolated_client: Option<SolverClient> = None;
+        let cold_start = Instant::now();
         let client_slot: &mut Option<SolverClient> = if cfg.isolate_per_case {
             match SolverClient::spawn_and_hello(&solver_cfg) {
                 Ok(c) => {
                     isolated_client = Some(c);
                 }
                 Err(err) => {
-                    case_results.push(unsupported_sweep_case(
+                    case_results.push(failed_sweep_case_all_episodes(
                         case,
-                        format!("spawn_failed: {err}"),
+                        &ds,
+                        cfg,
+                        "spawn_failed",
+                        &format!("spawn_failed: {err}"),
                     ));
                     continue;
                 }
@@ -421,9 +435,12 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
                 match SolverClient::spawn_and_hello(&solver_cfg) {
                     Ok(c) => persistent_client = Some(c),
                     Err(err) => {
-                        case_results.push(unsupported_sweep_case(
+                        case_results.push(failed_sweep_case_all_episodes(
                             case,
-                            format!("spawn_failed: {err}"),
+                            &ds,
+                            cfg,
+                            "spawn_failed",
+                            &format!("spawn_failed: {err}"),
                         ));
                         continue;
                     }
@@ -432,11 +449,12 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
             &mut persistent_client
         };
 
-        let monitor = ProcWindowMonitor::start(
-            client_slot.as_ref().map(|c| c.pid()).unwrap_or(0),
-            cfg.sample_interval_ms,
-            cfg.isolate_per_case,
-        );
+        let active_pid = client_slot.as_ref().map(|c| c.pid()).unwrap_or(0);
+        let monitor = if cfg.isolate_per_case {
+            ProcWindowMonitor::start_at(active_pid, cfg.sample_interval_ms, true, cold_start)
+        } else {
+            ProcWindowMonitor::start(active_pid, cfg.sample_interval_ms, false)
+        };
 
         let mut res = eval_sweep_case(
             client_slot,
@@ -457,9 +475,9 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         res.cpu_core_ms = stats.cpu_core_ms;
         res.cpu_pct = stats.cpu_pct;
         res.max_threads = stats.max_threads;
-        if stats.peak_rss_mib > global_peak_rss_mib {
-            global_peak_rss_mib = stats.peak_rss_mib;
-        }
+        global_peak_rss_mib = global_peak_rss_mib
+            .max(stats.global_hwm_mib)
+            .max(stats.peak_rss_mib);
         total_cpu_core_ms += stats.cpu_core_ms;
 
         if cfg.isolate_per_case
@@ -503,6 +521,9 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         macro_budget_ms: cfg.macro_budget_ms,
         threads: cfg.threads,
         isolate_per_case: cfg.isolate_per_case,
+        force_specialist: cfg.force_specialist,
+        condition_model_override: cfg.condition_model_override.clone(),
+        macro_shadow_policy: "subsequent_uncached_solve_overrun".to_string(),
         only_missions: cfg.only_missions.clone(),
         only_recipes: cfg.only_recipes.clone(),
         hardware: HardwareInfo::collect(),
@@ -583,6 +604,8 @@ fn eval_sweep_case(
     let mut illegal_events: Vec<IllegalActionEvent> = Vec::new();
     let mut macro_solve_wall_ms: Option<f64> = None;
 
+    let std_overhead_sec = std_timing.craft_overhead_ms() as f64 / 1000.0;
+
     match solver_mode {
         SolverMode::Macro => {
             if client_slot.is_none() {
@@ -592,7 +615,13 @@ fn eval_sweep_case(
                         *client_slot = Some(c);
                     }
                     Err(err) => {
-                        return unsupported_sweep_case(case, format!("respawn_failed: {err}"));
+                        return failed_sweep_case_all_episodes(
+                            case,
+                            ds,
+                            cfg,
+                            "respawn_failed",
+                            &format!("respawn_failed: {err}"),
+                        );
                     }
                 }
             }
@@ -609,11 +638,14 @@ fn eval_sweep_case(
                 timeout_ms,
             );
             let solve_wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let macro_subseq_overrun_sec = ((solve_wall_ms / 1000.0) - std_overhead_sec).max(0.0);
             macro_solve_wall_ms = Some(solve_wall_ms);
 
+            let mut macro_error_outcome: &'static str = "protocol_error";
             let parsed_actions: Option<Vec<Action>> = match rpc_res {
                 Ok(resp) => {
                     if !resp.ok {
+                        macro_error_outcome = "adapter_error";
                         push_sweep_illegal(
                             &mut illegal_events,
                             &case.mission_id,
@@ -643,7 +675,9 @@ fn eval_sweep_case(
                                     &recipe_spec,
                                     case.charge_cap,
                                     if ep == 0 { solve_wall_ms } else { 0.0 },
-                                    0.0,
+                                    solve_wall_ms,
+                                    None,
+                                    macro_subseq_overrun_sec,
                                     false,
                                     true,
                                     "timeout",
@@ -669,6 +703,7 @@ fn eval_sweep_case(
                             }
                         }
                         if let Some(b) = bad {
+                            macro_error_outcome = "unknown_action";
                             push_sweep_illegal(
                                 &mut illegal_events,
                                 &case.mission_id,
@@ -693,7 +728,9 @@ fn eval_sweep_case(
                             &recipe_spec,
                             case.charge_cap,
                             if ep == 0 { solve_wall_ms } else { 0.0 },
-                            0.0,
+                            solve_wall_ms,
+                            None,
+                            macro_subseq_overrun_sec,
                             false,
                             true,
                             "timeout",
@@ -709,6 +746,7 @@ fn eval_sweep_case(
                 }
                 Err(_) => {
                     respawn_kill(client_slot, monitor);
+                    macro_error_outcome = "protocol_error";
                     push_sweep_illegal(
                         &mut illegal_events,
                         &case.mission_id,
@@ -730,10 +768,12 @@ fn eval_sweep_case(
                         &recipe_spec,
                         case.charge_cap,
                         if ep == 0 { solve_wall_ms } else { 0.0 },
-                        0.0,
+                        solve_wall_ms,
+                        None,
+                        macro_subseq_overrun_sec,
                         true,
                         false,
-                        "illegal_action",
+                        macro_error_outcome,
                     ));
                 }
                 return aggregate_sweep_case(
@@ -836,8 +876,10 @@ fn eval_sweep_case(
                     standard_live_sim_sec: std_ms as f64 / 1000.0,
                     ideal_gcd_sim_sec: ideal_ms as f64 / 1000.0,
                     gcd_overrun_sec: 0.0,
+                    gcd_overrun_subsequent_sec: macro_subseq_overrun_sec,
                     wall_ms: if ep == 0 { solve_wall_ms } else { 0.0 },
-                    prepare_wall_ms: 0.0,
+                    prepare_wall_ms: solve_wall_ms,
+                    reported_prepare_wall_ms: None,
                     illegal_attempts: 0,
                     timeouts: 0,
                     max_steps_hit,
@@ -848,7 +890,6 @@ fn eval_sweep_case(
         }
         SolverMode::Step => {
             let mut consecutive_spawn_failures: u32 = 0;
-            let std_overhead_sec = std_timing.craft_overhead_ms() as f64 / 1000.0;
             let step_timeout_ms = cfg.budget_ms.saturating_add(cfg.step_timeout_grace_ms);
 
             for ep in 0..cfg.episodes {
@@ -870,11 +911,31 @@ fn eval_sweep_case(
                         }
                         Err(err) => {
                             consecutive_spawn_failures += 1;
+                            push_sweep_illegal(
+                                &mut illegal_events,
+                                &case.mission_id,
+                                ep,
+                                0,
+                                "<spawn>",
+                                &format!("spawn_failed: {err}"),
+                            );
                             if consecutive_spawn_failures >= 2 {
-                                return unsupported_sweep_case(
-                                    case,
-                                    format!("spawn_circuit_breaker: {err}"),
-                                );
+                                for rem_ep in ep..cfg.episodes {
+                                    episodes.push(failed_sweep_episode(
+                                        rem_ep,
+                                        ep_ds_seed(rem_ep),
+                                        &recipe_spec,
+                                        case.charge_cap,
+                                        0.0,
+                                        0.0,
+                                        None,
+                                        0.0,
+                                        true,
+                                        false,
+                                        "spawn_circuit_breaker",
+                                    ));
+                                }
+                                break;
                             }
                             episodes.push(failed_sweep_episode(
                                 ep,
@@ -882,6 +943,8 @@ fn eval_sweep_case(
                                 &recipe_spec,
                                 case.charge_cap,
                                 0.0,
+                                0.0,
+                                None,
                                 0.0,
                                 true,
                                 false,
@@ -905,8 +968,10 @@ fn eval_sweep_case(
                     cfg.prepare_timeout_ms,
                 );
                 let start_wall_ms = start_t0.elapsed().as_secs_f64() * 1000.0;
+                let start_wall_sec = start_wall_ms / 1000.0;
+                let start_subseq_overrun_sec = (start_wall_sec - std_overhead_sec).max(0.0);
 
-                let prepare_wall_ms = match start_res {
+                let (prepare_wall_ms, reported_prepare_wall_ms) = match start_res {
                     Ok(resp) if !resp.ok => {
                         respawn_kill(client_slot, monitor);
                         push_sweep_illegal(
@@ -924,6 +989,8 @@ fn eval_sweep_case(
                             case.charge_cap,
                             ep_t0.elapsed().as_secs_f64() * 1000.0,
                             start_wall_ms,
+                            resp.prepare_wall_ms,
+                            start_subseq_overrun_sec,
                             true,
                             false,
                             "episode_start_error",
@@ -937,7 +1004,7 @@ fn eval_sweep_case(
                                 .unwrap_or_else(|| "unsupported_by_solver".to_string()),
                         );
                     }
-                    Ok(resp) => resp.prepare_wall_ms.unwrap_or(start_wall_ms),
+                    Ok(resp) => (start_wall_ms, resp.prepare_wall_ms),
                     Err(RpcError::Timeout(_)) => {
                         respawn_kill(client_slot, monitor);
                         episodes.push(failed_sweep_episode(
@@ -947,6 +1014,8 @@ fn eval_sweep_case(
                             case.charge_cap,
                             ep_t0.elapsed().as_secs_f64() * 1000.0,
                             start_wall_ms,
+                            None,
+                            start_subseq_overrun_sec,
                             false,
                             true,
                             "prepare_timeout",
@@ -970,6 +1039,8 @@ fn eval_sweep_case(
                             case.charge_cap,
                             ep_t0.elapsed().as_secs_f64() * 1000.0,
                             start_wall_ms,
+                            None,
+                            start_subseq_overrun_sec,
                             true,
                             false,
                             "protocol_error",
@@ -987,6 +1058,8 @@ fn eval_sweep_case(
                 let mut ideal_ms: u64 = 0;
                 let mut gcd_overrun_sec = 0.0f64;
                 let mut prev_window_sec = std_overhead_sec;
+                let mut gcd_overrun_subsequent_sec = start_subseq_overrun_sec;
+                let mut prev_window_subseq_sec = (std_overhead_sec - start_wall_sec).max(0.0);
                 let mut illegal_attempts: u32 = 0;
                 let mut timeouts: u32 = 0;
                 let mut max_steps_hit = false;
@@ -1098,8 +1171,12 @@ fn eval_sweep_case(
 
                             let act_std_ms = std_timing.duration_ms_for_action(act);
                             let act_ideal_ms = ideal_timing.duration_ms_for_action(act);
+                            let act_std_sec = act_std_ms as f64 / 1000.0;
                             gcd_overrun_sec += (step_wall_sec - prev_window_sec).max(0.0);
-                            prev_window_sec = act_std_ms as f64 / 1000.0;
+                            prev_window_sec = act_std_sec;
+                            gcd_overrun_subsequent_sec +=
+                                (step_wall_sec - prev_window_subseq_sec).max(0.0);
+                            prev_window_subseq_sec = act_std_sec;
                             std_ms = std_ms.saturating_add(act_std_ms);
                             ideal_ms = ideal_ms.saturating_add(act_ideal_ms);
 
@@ -1199,8 +1276,10 @@ fn eval_sweep_case(
                     standard_live_sim_sec: std_ms as f64 / 1000.0,
                     ideal_gcd_sim_sec: ideal_ms as f64 / 1000.0,
                     gcd_overrun_sec,
+                    gcd_overrun_subsequent_sec,
                     wall_ms: ep_t0.elapsed().as_secs_f64() * 1000.0,
                     prepare_wall_ms,
+                    reported_prepare_wall_ms,
                     illegal_attempts,
                     timeouts,
                     max_steps_hit,
@@ -1248,6 +1327,8 @@ fn failed_sweep_episode(
     charge_cap: u8,
     wall_ms: f64,
     prepare_wall_ms: f64,
+    reported_prepare_wall_ms: Option<f64>,
+    gcd_overrun_subsequent_sec: f64,
     illegal: bool,
     timeout: bool,
     outcome: &str,
@@ -1270,14 +1351,55 @@ fn failed_sweep_episode(
         standard_live_sim_sec: 0.0,
         ideal_gcd_sim_sec: 0.0,
         gcd_overrun_sec: 0.0,
+        gcd_overrun_subsequent_sec,
         wall_ms,
         prepare_wall_ms,
+        reported_prepare_wall_ms,
         illegal_attempts: u32::from(illegal),
         timeouts: u32::from(timeout),
         max_steps_hit: false,
         macro_skipped: 0,
         macro_skipped_duty_actions: 0,
     }
+}
+
+/// Produce a `supported: true` sweep case filled with failed episodes (0 score, kept in DP denominator)
+/// for runtime process crashes / spawn failures.
+fn failed_sweep_case_all_episodes(
+    case: &PlannedSweepCase,
+    ds: &MissionDatasetFile,
+    cfg: &CosmicSweepConfig,
+    outcome: &str,
+    reason: &str,
+) -> CosmicSweepCaseResult {
+    let mut recipe_spec = case.recipe.recipe_spec.clone();
+    recipe_spec.initial_quality = case.init_quality;
+    let mut episodes = Vec::with_capacity(cfg.episodes);
+    let mut illegal_events = Vec::new();
+    push_sweep_illegal(&mut illegal_events, &case.mission_id, 0, 0, "<spawn>", reason);
+    for ep in 0..cfg.episodes {
+        let ds_seed = derive_mission_base_seed(
+            ds.seed_protocol.master_seed,
+            &ds.seed_protocol.episode_seeds,
+            recipe_spec.recipe_id,
+            &recipe_spec.id,
+            ep,
+        );
+        episodes.push(failed_sweep_episode(
+            ep,
+            ds_seed,
+            &recipe_spec,
+            case.charge_cap,
+            0.0,
+            0.0,
+            None,
+            0.0,
+            true,
+            false,
+            outcome,
+        ));
+    }
+    aggregate_sweep_case(case, &recipe_spec, episodes, None, illegal_events)
 }
 
 fn unsupported_sweep_case(case: &PlannedSweepCase, reason: String) -> CosmicSweepCaseResult {
