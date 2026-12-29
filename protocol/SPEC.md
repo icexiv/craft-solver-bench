@@ -395,5 +395,6 @@
 | `cap_second` | 串行链仅给成品配方（`final`）、多炉从第 2 炉起释放剩余充能；第 1 炉给 `0` | 充能留给后续炉对照 |
 | `zero_duty` | 所有炉次固定给 `0` | 无限定技能下界基线 |
 
-- **`macro` 模式缓存**：同一任务内按 `(recipe_id, effective_ssh_charges, effective_mm_charges)` 缓存 `solve_macro` 结果，并在任务时钟、库存状态机与随机球引擎下逐炉回放。
-- **计时模型与超 GCD 修正**：支持 `--timing-model standard_live`（Buff `2.2s` / 制作 `3.2s` / 每炉 UI 开销 `5.0s`，默认）与 `ideal_gcd`（`2.0s` / `3.0s` / `3.0s`）。单步求解墙钟在动作动画窗口内不扣游戏倒计时；超过当前动作耗时时将 `max(0, step_wall_sec - action_sec)` 累加至 `gcd_overrun_seconds`，并独立输出影子时钟指标 `realtime_adjusted_*`。
+- **`macro` 模式缓存与任务内重算**：同一任务内按 `(recipe_id, effective_ssh_charges, effective_mm_charges, profile_key, specialist)` 缓存正常 `solve_macro` 结果，并在任务时钟、库存状态机与随机球引擎下逐炉回放（瞬态 RPC/进程错误不写入缓存；求解器自报超时单独短路且不计入正常 `macro_cache_hits`）。`MissionResult.macro_solve_wall_ms` 汇总缓存未命中的宏求解墙钟耗时；对 `craft_idx > 0` 因剩余充能变化触发的缓存未命中 `solve_macro`，其墙钟耗时超过 `craft_overhead_sec` 的部分计入影子时钟 `gcd_overrun_seconds`。
+- **计时模型与超 GCD 影子时钟**：支持 `--timing-model standard_live`（Buff `2.2s` / 制作 `3.2s` / 每炉 UI 开销 `5.0s`，默认）与 `ideal_gcd`（`2.0s` / `3.0s` / `3.0s`）。任务主时钟以整数毫秒精确累计与判界，避免浮点舍入误差。`step` 模式按物理思考窗口对齐影子时钟：首步思考窗口为 `craft_overhead_sec`，之后每步思考窗口为上一步动作动画时长 `prev_window_sec`，单步墙钟超出部分 `(step_wall_sec - prev_window_sec).max(0)` 累加至 `gcd_overrun_seconds`；对 `craft_idx > 0` 的 `episode_start` 墙钟耗时超出 `craft_overhead_sec` 的部分同样计入 `gcd_overrun_seconds`（同时扣减首步剩余窗口），并独立输出影子时钟指标 `realtime_adjusted_*`。
+- **逐炉与按配方统计口径**：`per_craft_max_quality_rates[i]` 与 `per_craft_duty_charges_spent_mean[i]` 的分母为实际进入第 `i` 炉（`craft_attempt_idx == i`）的局数（条件统计）；在可重试串行链（如 `U31`/`U1065`）上同一序号可能对应重试前置或成品，需区分各配方表现时以 `per_recipe_stats`（按 `(recipe_id, role)` 统计 `arrival_rate`、`completion_rate`、`max_quality_rate`、`mean_quality_ratio`、`mean_duty_charges_spent`）为准。

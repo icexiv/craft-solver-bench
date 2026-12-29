@@ -263,6 +263,11 @@ fn main() -> Result<()> {
             );
         }
         BenchMode::Mission => {
+            if cli.duty_charge_cap.is_some() {
+                return Err(anyhow!(
+                    "--duty-charge-cap is only valid in single-craft mode; use --mission-policy in mission mode"
+                ));
+            }
             let mission_dataset_path = cli.mission_dataset.ok_or_else(|| {
                 anyhow!("mission mode requires --mission-dataset <path>")
             })?;

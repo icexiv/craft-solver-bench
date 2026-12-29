@@ -10,8 +10,8 @@ pub use dataset::{
 };
 pub use engine::{
     CraftAttemptRecord, MissionBenchmarkReport, MissionEpisodeRecord, MissionGroupSummary,
-    MissionOutcome, MissionReportMeta, MissionReportSummary, MissionResult, MissionRunConfig,
-    run_mission_benchmark,
+    MissionOutcome, MissionRecipeStats, MissionReportMeta, MissionReportSummary, MissionResult,
+    MissionRunConfig, run_mission_benchmark,
 };
 pub use policy::{EffectiveMissionPolicy, MissionPolicy, allocate_craft_charges};
 pub use rng::{MISSION_ENV_SEED_DOMAIN, MISSION_SOLVER_SEED_DOMAIN, derive_mission_attempt_seeds, derive_mission_episode_seed};

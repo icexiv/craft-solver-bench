@@ -56,12 +56,32 @@ pub struct TimingModelSpec {
 
 impl TimingModelSpec {
     #[inline]
-    pub fn duration_for_action(&self, action: Action) -> f64 {
+    pub fn buff_ms(&self) -> u64 {
+        (self.buff_sec * 1000.0).round().max(0.0) as u64
+    }
+
+    #[inline]
+    pub fn action_ms(&self) -> u64 {
+        (self.action_sec * 1000.0).round().max(0.0) as u64
+    }
+
+    #[inline]
+    pub fn craft_overhead_ms(&self) -> u64 {
+        (self.craft_overhead_sec * 1000.0).round().max(0.0) as u64
+    }
+
+    #[inline]
+    pub fn duration_ms_for_action(&self, action: Action) -> u64 {
         if action.animation_seconds() == 2 {
-            self.buff_sec
+            self.buff_ms()
         } else {
-            self.action_sec
+            self.action_ms()
         }
+    }
+
+    #[inline]
+    pub fn duration_for_action(&self, action: Action) -> f64 {
+        self.duration_ms_for_action(action) as f64 / 1000.0
     }
 
     pub fn to_protocol(&self, kind: TimingModelKind) -> MissionTimingParams {
@@ -333,6 +353,23 @@ impl MissionDatasetFile {
         m: &MissionEntry,
         opts: &MissionResolutionOptions,
     ) -> Result<ResolvedMission> {
+        if m.deliverables.is_empty() {
+            return Err(anyhow!("mission '{}' has empty deliverables", m.id));
+        }
+        if m.recipes.is_empty() {
+            return Err(anyhow!("mission '{}' has empty recipes", m.id));
+        }
+        if m.mission_type == MissionType::FixedChain {
+            let has_inter = m.recipes.iter().any(|r| r.role == RecipeRole::Intermediate);
+            let has_final = m.recipes.iter().any(|r| r.role == RecipeRole::Final);
+            if !has_inter || !has_final {
+                return Err(anyhow!(
+                    "fixed_chain mission '{}' must contain both Intermediate and Final recipes",
+                    m.id
+                ));
+            }
+        }
+
         let profile_key = m
             .stat_profiles
             .get(&opts.profile)
