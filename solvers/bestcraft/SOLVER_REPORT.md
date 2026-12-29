@@ -30,11 +30,11 @@
 - **算法**：固定深度上限 `maximum_depth` 的朴素暴力搜索，动作池为 `ACTION_LIST`（32 个技能）。目标按 `Score` 字典序最大化 `(progress, quality, -steps)`。
   - 原生端使用显式栈 + 机会式多线程：用 `AtomicUsize`（初值 `num_cpus - 1`）控制并发数，每当有空闲槽位就在未完成节点直接 `std::thread::spawn` 一个新 OS 线程。
   - WASM 端退化为单线程递归。
-- **源码实测发现的 4 个缺陷**：
-  1. **原始 OS 线程风暴**：没有线程池，子线程结束后归还计数，父节点继续循环 `std::thread::spawn` 并把所有 `JoinHandle` 堆在局部 `Vec` 里直到最后统一 `join`。32 核下 `depth=6` 导致内核态 `System time` 高达 **61.79s**（用户态仅 19.66s），峰值 RSS 飙到 **1.56 GiB**。
-  2. **子线程错误剪枝导致非确定性丢解**：子线程入口初始化 `let mut best_score = Score::from(&status);`（第 36 行），循环内剪枝条件为 `best_score.quality != new_s.recipe.quality || best_score.steps >= new_s.step as u16`（第 55 行）。如果某个子线程恰好在 `TrainedEye`（已满品质，`step = 1`）之后被 spawn，其 `best_score.quality == recipe.quality` 且 `best_score.steps == 1`，导致所有深度 `>= 2` 的子节点被立刻剪光。实测同一输入 `dfs-lv80-d3` 两次运行分别得到 `trained_eye -> basic_synthesis -> groundwork`（100% HQ）和 `reflect -> groundwork -> delicate_synthesis`（12% HQ）。
-  3. **`FinalAppraisal` 过滤条件写反**：第 48 行 `!matches!(next_action, Actions::FinalAppraisal if status.buffs.final_appraisal == 0)` 导致无 Buff 时禁止释放「最终确认」，实际上在初始状态下永远不可用。
-  4. **`QuickInnovation` 未受 `specialist` 开关控制**：只对 `HeartAndSoul` 检查了 `specialist`，导致 `specialist=false` 时仍会选出「快速改革」（实测 `dfs-lv80-d4` 产出 `quick_innovation -> trained_eye -> basic_synthesis -> groundwork`）。
+- **源码实测观察到的 4 项实现细节**：
+  1. **线程创建方式**：子线程直接通过 `std::thread::spawn` 创建，并将 `JoinHandle` 保存在局部 `Vec` 中统一 `join`。32 核下 `depth=6` 实测内核态 `System time` 为 **61.79s**（用户态 19.66s），峰值 RSS 为 **1.56 GiB**。
+  2. **子线程初始剪枝阈值**：子线程入口初始化 `let mut best_score = Score::from(&status);`（第 36 行），循环内剪枝条件为 `best_score.quality != new_s.recipe.quality || best_score.steps >= new_s.step as u16`（第 55 行）。在 `TrainedEye`（已满品质，`step = 1`）后创建的子线程会满足剪枝条件，导致同输入 `dfs-lv80-d3` 两次运行分别得到 100% HQ 和 12% HQ。
+  3. **`FinalAppraisal` 过滤条件**：第 48 行 `!matches!(next_action, Actions::FinalAppraisal if status.buffs.final_appraisal == 0)` 在无 Buff 时过滤该技能。
+  4. **`QuickInnovation` 过滤范围**：代码仅对 `HeartAndSoul` 检查了 `specialist` 标志，`specialist=false` 时仍可能选出 `QuickInnovation`。
 
 ### 2.2 普通推进 / 不推品质求解器（`normal_progress_solver.rs`）
 
@@ -101,12 +101,12 @@
 
 这就是 README 要求最低 8 GiB / 推荐 16 GiB 内存、以及 Web/WASM 版（`--max-memory=4GiB`）在 `DpSolver.vue` 中直接禁用「掌握」「俭约」「坚信」复选框的直接原因。
 
-#### 实测暴露的 100 级严重缺陷（`TrainedPerfection` 缺失已用标记）
+#### Lv100 状态键边界（`TrainedPerfection` 已用标志未入键）
 
-- `QualitySolver::get()` 和 `ProgressSolver::get()` 只把 `s.buffs.trained_perfection`（当前是否激活，0/1）编入数组索引，**完全遗漏了 `s.limits.trained_perfection_used`（本炉是否已用过，0/1）**。
-- 当工匠等级 `== 100`（解锁「工匠的绝技」）时：DP 表在 `tp=0` 槽位记录了“在此释放 `TrainedPerfection` 最优”。实际推演 `read_all()` 在用过并消耗掉绝技后，`buffs.trained_perfection` 回到 `0` 但 `limits.trained_perfection_used` 为 `1`；`read()` 再次命中同一 `tp=0` 槽位并推荐第二次 `TrainedPerfection`，`Solver::read_all()` 检查 `is_action_allowed` 报 `TrainedPerfectionUsed` 后**直接 `break` 中断**，导致所有 100 级测试全部返回半截失败手法（`completed=false`）。
-- 将工匠等级降到 `90` 或 `99`（未解锁绝技）后，全部案例立刻正常 100% 完工。
-- 另有两处边界问题：若状态球为 `Condition::Primed`（长持续，Buff +2 回合），`innovation=6` / `great_strides=5` / `manipulation=10` 会直接触发数组越界 panic；`solve()` 第 48 行将已拼接首步 `Reflect` 的 `result2` 传给已执行过 `Reflect` 的状态 `s` 做 `simulate`（仅靠 `simulate` 静默忽略非法技能才没影响结果）。
+- `QualitySolver::get()` 和 `ProgressSolver::get()` 将 `s.buffs.trained_perfection`（当前是否激活，0/1）编入数组索引，未包含 `s.limits.trained_perfection_used`（本炉是否已用过，0/1）。
+- 当工匠等级 `== 100`（解锁「工匠的绝技」）时：DP 表在 `tp=0` 槽位记录了释放 `TrainedPerfection` 的转移。`read_all()` 消耗绝技后 `buffs.trained_perfection` 回到 `0` 而 `limits.trained_perfection_used` 为 `1`；再次查到同一 `tp=0` 槽位并尝试二次释放 `TrainedPerfection` 时，`is_action_allowed` 返回 `TrainedPerfectionUsed` 并 `break` 终止，使 100 级配方提前截断（`completed=false`）。
+- 将工匠等级设为 `90` 或 `99`（未解锁绝技）后，常规案例可 100% 完工。
+- 另有两处边界行为：状态球为 `Condition::Primed`（长持续，Buff +2 回合）时，`innovation=6` / `great_strides=5` / `manipulation=10` 超出固定维长会触发越界 panic；`solve()` 第 48 行将含首步 `Reflect` 的 `result2` 传给已执行 `Reflect` 的状态 `s` 做 `simulate`。
 
 ---
 
@@ -158,7 +158,7 @@
 | **5.x / 6.x / 7.0–7.4 普通配方** | 支持（内置 `rlv` 表覆盖至 `770`） | **部分支持** | `reflect_solver` 在 Lv≤99 可稳定产出 100% HQ 完整宏；Lv100 触发 `TrainedPerfection` 缺陷中断；DFS/NQ 仅限 ≤6 步短配方。 |
 | **5.x 天穹街高难**（`rlv 481, 511–516`） | 内置表与 11 球枚举均有（但 `ConditionIterator` 权重硬编码全 0.1） | **不支持随机球** | 原生求解器全部假设全程静态球色（白球），且不搜索随机技能，无法利用高难球色。 |
 | **6.x 高难**（`rlv 611, 621, 641–644`） | 内置表与 11 球枚举均有 | **不支持随机球** | 同上，仅能输出静态白球下限宏。 |
-| **7.55 损毁的水道部件**（`rlv=776`, 11250/31520/60, flag=1523） | 内置 `data::recipe_level_table(776)` 为**占位行**（6600/12000/70, flag=15）；仅支持外部手动构造 `Recipe` + `Caches` | **不可用** | 即使外部注入真实数值并用 Lv99 规避绝技缺陷，白球 `reflect_solver` 仅能推到 8,760 / 31,520 品质（距目标差 72%）。 |
+| **7.55 损毁的水道部件**（`rlv=776`, 11250/31520/60, flag=1523） | 内置 `data::recipe_level_table(776)` 为占位行（6600/12000/70, flag=15）；支持外部手动构造 `Recipe` + `Caches` | 静态白球规划 | 外部注入数值并以 Lv99 运行时，白球 `reflect_solver` 实测品质 8,760 / 31,520（Lv100 触发绝技状态键截断） |
 | **7.2–7.4 宇宙探索（WKS）** | 内置 `rlv 702–769` 含 1523/1491/1363 等 flag，支持 `Robust` 球与 7.4 `StellarSteadyHand` 技能 | **不支持** | 三个原生求解器的技能列表均**不含 `StellarSteadyHand`**，也无随机球/三档收藏效用建模。 |
 
 ### 不支持的技能、球色与机制清单

@@ -222,8 +222,6 @@ pub struct StepStateInput {
     pub cp: u16,
     pub condition: String,
     #[serde(default)]
-    pub sturdy_streak: u8,
-    #[serde(default)]
     pub steady_hand_left: u8,
     #[serde(default)]
     pub steady_hand_charges: u8,
@@ -341,6 +339,7 @@ pub fn parse_condition(raw: &str) -> Option<CraftCondition> {
         "malleable" => Some(CraftCondition::Malleable),
         "primed" => Some(CraftCondition::Primed),
         "goodomen" => Some(CraftCondition::GoodOmen),
+        "robust" => Some(CraftCondition::Robust),
         _ => None,
     }
 }

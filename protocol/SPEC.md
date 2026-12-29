@@ -230,15 +230,17 @@
 
 > `state` 与 `episode_end` 补充约定：
 > - `state.material_miracle_left` 的单位严格为**秒**（取值 `0..=45`）：激活 `MaterialMiracle` 时置 `45`，此后每执行一步动作按该动作动画时长扣减 `2` 秒（Buff/功能类）或 `3` 秒（进展/品质/耐久类），归 `0` 时结束；适配器**严禁**将其当作剩余步数再乘以步时。
-> - `step` 响应可选字段包括 `solve_wall_us`（`u64 | null`，适配器自报微秒耗时；runner 额外记录权威外部实测 `runner_mean_step_ms`）、`iterations`（`u64 | null`）、`notes`（`string | null`）、`error`（`string | null`）。
-> - `episode_end.outcome` 的 7 种枚举值：
+> - `step` 响应可选字段包括 `solve_wall_us`（`u64 | null`，适配器自报微秒耗时；runner 额外记录权威外部实测 `runner_mean_step_ms`）、`iterations`（`u64 | null`）、`timed_out`（`bool | null`）、`truncated`（`bool | null`）、`solver_status`（`string | null`，如 `"TimedOut"`）、`reason`（`string | null`，如 `"timeout"` / `"no_action"`）、`notes`（`string | null`）、`error`（`string | null`）。当适配器优雅返回 `ok: true, action: null` 且携带超时标记（`timed_out: true` / `truncated: true` / `solver_status: "TimedOut"` / `reason: "timeout"`）时计入 `timeout_count`（不误记为 `illegal_count`）；携带无解标记（`reason: "no_action"` / `"no_solution"`）时按正常未完工中止且不计为非法动作。
+> - `episode_end.outcome` 的 9 种枚举值：
 >   1. `"completed"`：进展达到 `max_progress` 且满足游戏内完成条件（含硬门槛品质要求）。
 >   2. `"failed_min_quality"`：进展达到 `max_progress`，但最终品质低于硬门槛 `min_quality`。
 >   3. `"failed"`：耐久归 `0` 且进展未满（炸炉）。
 >   4. `"max_steps"`：达到 `max_steps`（或动作总数安全护栏）。
 >   5. `"no_legal_actions"`：非终局状态下无任何合法动作可执行。
->   6. `"illegal_action"`：适配器返回 `ok: false`、缺失/未知动作名或当前状态不合法动作。
->   7. `"incomplete"`：未命中上述明确终态时的兜底状态。
+>   6. `"timeout"`：适配器优雅返回步内超时（`ok: true, action: null` 伴随超时字段）。
+>   7. `"no_action"`：适配器优雅返回无可用/无解动作（`ok: true, action: null` 伴随 `reason: "no_action"` / `"no_solution"`）。
+>   8. `"illegal_action"`：适配器返回 `ok: false`、未声明原因的 `action: null`、未知动作名或当前状态不合法动作。
+>   9. `"incomplete"`：未命中上述明确终态时的兜底状态。
 >   > 注：单步 RPC 发生硬超时（`"timeout"`）或协议/进程错误（`"protocol_error"`）时，stdout 流可能失步，runner 会直接终止并重建子进程，不发送 `episode_end`。
 
 ### 3.4 `shutdown`

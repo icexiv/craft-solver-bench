@@ -1,8 +1,8 @@
 # FF14 2.x–7.x 全版本生产配方基准数据集说明
 
-本数据集位于 `dataset/recipes_2x_to_7x.json`，包含 **56** 个互异的真实 FF14 生产配方（**37** 道普通/秘籍配方 + **19** 道高难专家配方，数值参数 **0 重复**），严格按版本时间轴从 **2.0 (ARR, Lv50)** 单调排列至 **7.55 (DT, Lv100)**。所有数值字段均从本地游戏数据与 XIVAPI v2 EXD 直接提取并交叉核验，无任何编造数值。
+本数据集位于 `dataset/recipes_2x_to_7x.json`，包含 **57** 个互异的真实 FF14 生产配方（**37** 道普通/秘籍配方 + **20** 道高难专家配方，数值参数 **0 重复**），严格按版本时间轴从 **2.0 (ARR, Lv50)** 单调排列至 **7.55 (DT, Lv100)**。所有数值字段均从本地游戏数据与 XIVAPI v2 EXD 直接提取并交叉核验，无任何编造数值。
 
-> **7.55 水道代表项说明**：7.55 损毁的水道 5★ 高难包含 3 个数值参数完全一致的职业条目（裁衣匠 `38251` 损毁的水道部件、锻铁匠 `38247` 损毁的水道金属材料、炼金术士 `38252` 损毁的水道炼金树脂，均满足 `rLvl=776`、耐久 60、进展 11250、品质上限 31520、硬门槛 31500、`ConditionsFlag=1523`、`era_bis_7_3`），其余 55 道配方无数值重复项。数据集以 `dt_7_55_aqueduct_5star` 作为唯一代表条目，并在其 `equivalent_recipes` 与 `notes` 字段保留全部 3 个 `recipe_id` 与职业溯源。
+> **7.55 水道代表项说明**：7.55 损毁的水道 5★ 高难包含 3 个数值参数完全一致的职业条目（裁衣匠 `38251` 损毁的水道部件、锻铁匠 `38247` 损毁的水道金属材料、炼金术士 `38252` 损毁的水道炼金树脂，均满足 `rLvl=776`、耐久 60、进展 11250、品质上限 31520、硬门槛 31500、`ConditionsFlag=1523`、`era_bis_7_3`），其余 56 道配方无数值重复项。数据集以 `dt_7_55_aqueduct_5star` 作为唯一代表条目，并在其 `equivalent_recipes` 与 `notes` 字段保留全部 3 个 `recipe_id` 与职业溯源。
 
 ## 数据来源与核验方式
 
@@ -13,7 +13,8 @@
 - **版本补丁号（Patch）**：以 GarlandTools (`garlandtools.org/db/doc/item/en/3/<item_id>.json`) 与官方补丁记录双向核对。注：GarlandTools 对 2.0 首发物品标注 `1.0`、对 5.51 辉煌工具因 6.0 收藏品重做标注 `6.0`、对 6.45 并入 `6.4`，数据集中均按真实实装补丁归位并在 `sources.patch_note` 注明原始值。
 - **球色概率分布（`condition_probs`）与来源透明披露**：
   - **5.x 天穹街 / 5.51 辉煌工具 / 6.x 高难 / 7.21–7.51 宇宙探索高难**：采用第三方 `r/ffxiv` 社区高难球色实测表（`gid=1704064263`，与 `solvers/craftzero/repo/datagen/src/craftzero/sim/conditions.py` 中 `COMMUNITY_GROUPS` 一致），按 `(durability, difficulty, max_quality, conditions_flag)` 精确匹配。
-  - **6.x/7.x 常规 4 球配方（`Lv90–100` / `rLvl>=560`）与 7.55 损毁的水道高难（`rLvl=776`, `ConditionsFlag=1523`）**：默认数据集口径采用 `icexiv-craft` 的国服 7.55 校准参数（`CalibratedOrbModel::cn_live_755`）：常规 6.x/7.x 为 `86/12/2%`（`Normal/Good/Excellent`），7.55 水道为两回合 `Robust` 强结实 HMM 贝叶斯收缩后验（新鲜抽样权重，`p_Sturdy=0.1074`, `p_Robust=0.0924`，平稳结实占比 26.75%）。需要坦诚说明的是，该校准所依据的国服实机原始抓包日志不在本仓库内，且被测求解器之一（`icexiv-craft`）与默认模拟器共享该假设；因此评测套件同时提供 `--suite community`（`--orb-model-override community`，采用纯社区常规球色与无两回合 Robust HMM 的社区高难球色分布）与 `--suite waterway200`（水道 200 局 `dataset` vs `community` 高精对照）作为独立敏感性对照实验，以验证排名结论在更换球色物理假设后的稳定性。
+  - **6.x/7.x 常规 4 球配方（`Lv90–100` / `rLvl>=560`）与 `ConditionsFlag=1523` 高难配方（7.41 `dt_7_41_cosmic_oizys_explus_iii` 与 7.55 `dt_7_55_aqueduct_5star`）**：默认数据集口径采用国服 7.55 校准权重（`CalibratedOrbModel::cn_live_755`）：常规 6.x/7.x 为 `86/12/2%`（`Normal/Good/Excellent`），`flag=1523` 高难为 11 态可观测 `expert_markov` 权重（新鲜抽样权重 `p_Sturdy=0.1074`、`p_Robust=0.0924`，`Robust -> Sturdy` 100% 确定性转移，平稳 `Sturdy + Robust` 占比 26.75%）。需要说明的是，该校准所依据的国服实机原始抓包日志不在本仓库内，且被测求解器之一（`icexiv-craft`）与默认模拟器共享该校准权重；因此评测套件同时提供 `--suite community`（`--orb-model-override community`，将 6.x/7.x 常规球色与 `flag=1523` 权重切换为社区标准权重，仍完整保留 11 态可观测 `Robust -> Sturdy` 规则）与 `--suite waterway200`（水道 200 局 `dataset` vs `community` 高精对照）作为独立敏感性对照实验。
+  - **7.51 `ConditionsFlag=1491` 纯强韧宇宙高难（`dt_7_51_cosmic_auxesia_explus_robust`，`rid=37986`）**：bit 10（`Robust` 强韧）置位、bit 5（`Sturdy` 结实）未置位（`p_Sturdy = 0`，`Sturdy` 仅在 `Robust` 后的下一回合确定性出现），采用第三方 `r/ffxiv` 社区表 `gid=1704064263:row4` 权重（`Normal 0.32 / Good 0.12 / Centered 0.15 / Pliant 0.10 / Malleable 0.12 / Primed 0.14 / Robust 0.05`）。
   - **2.x–5.x 常规 4 球配方（`ConditionsFlag=15`）**：采用社区标准分布——Lv1–62 为 `76/20/4%`，Lv63–89 品质保证特性为 `71/25/4%`（均遵循 `Good/Poor -> Normal`、`Excellent -> Poor` 马尔可夫规则）。其中 7.31 法恩娜非高难 `rLvl=751`（`rid=36992`）虽 EXD 写 `995`，但实机日志（N=241）证实按常规 4 球运行，因此同时保留原始 `conditions_flag=995` 与 `effective_conditions_flag=15`。
 
 ## 各版本配方数量总览
@@ -25,8 +26,8 @@
 | 4.x | Lv70 | 5 | 0 | 0 | 4.0 – 4.4 |
 | 5.x | Lv80 | 10 | 6 | 6 | 5.0 – 5.51 |
 | 6.x | Lv90 | 10 | 4 | 6 | 6.0 – 6.51 |
-| 7.x | Lv100 | 20 | 9 | 12 | 7.0 – 7.55 |
-| **合计** | **Lv50–100** | **56** | **19** | **24** | **2.0 – 7.55** |
+| 7.x | Lv100 | 21 | 10 | 13 | 7.0 – 7.55 |
+| **合计** | **Lv50–100** | **57** | **20** | **25** | **2.0 – 7.55** |
 
 ## 高亮高难区间定义
 
@@ -37,8 +38,8 @@
 | `5.x 天穹街高难` | 5.x | 5.21, 5.31, 5.41 | 3 | 伊修加德重建（Firmament）Phase 2/3/4 专家高难配方，首次引入高难球色与分档收藏品机制。 |
 | `5.51 辉煌工具高难` | 5.x | 5.51 | 3 | 5.51 辉煌工具（Resplendent Tools）A/B/C 三阶段专家高难，引入大进展/长持续与高分段门槛。 |
 | `6.x 莫雯/辉煌工具与水城高难` | 6.x | 6.3, 6.35, 6.45, 6.5, 6.51 | 6 | 6.x 莫雯/卓越工具（Splendorous Tools）与无人岛/獭獭喷泉/魔法树（含 5★ 硬品质门槛）高难体系，引入好兆头（GoodOmen）。 |
-| `7.x 宇宙探索（Cosmic Exploration）` | 7.x | 7.21, 7.31, 7.41, 7.51 | 11 | 7.21 憧憬湾 / 7.31 法恩娜 / 7.41 俄匊斯 / 7.51 奥克塞西亚四星球宇宙探索配方，覆盖 20–80 耐久、多种高难球色池（含 Robust 强结实）与宇宙任务技能（材料奇迹 / 宇宙稳手 1–4 次）。 |
-| `7.x 损毁的水道高难` | 7.x | 7.55 | 1（裁衣/锻铁/炼金代表） | 7.55 100级5星高难（rLvl=776, ConditionsFlag=1523 含两回合 Robust 强结实、无好兆头），RequiredQuality=31500/31520 满品必成、不满品炸锅；以 `dt_7_55_aqueduct_5star` 代表裁衣/锻铁/炼金 3 个同参数职业配方，另配 200 局高精对照降低单题方差。 |
+| `7.x 宇宙探索（Cosmic Exploration）` | 7.x | 7.21, 7.31, 7.41, 7.51 | 12 | 7.21 憧憬湾 / 7.31 法恩娜 / 7.41 俄匊斯 / 7.51 奥克塞西亚四星球宇宙探索配方，覆盖 20–80 耐久、多种高难球色池（含 `flag=1523` 与 `flag=1491` 纯强韧 `p_S=0` 的可观测 `Robust` 强韧球）与宇宙任务技能（材料奇迹 / 宇宙稳手 1–4 次）。 |
+| `7.x 损毁的水道高难` | 7.x | 7.55 | 1（裁衣/锻铁/炼金代表） | 7.55 100级5星高难（rLvl=776, ConditionsFlag=1523 含可观测 `Robust` 强韧球、无好兆头），RequiredQuality=31500/31520 满品必成、不满品炸锅；以 `dt_7_55_aqueduct_5star` 代表裁衣/锻铁/炼金 3 个同参数职业配方，另配 200 局高精对照降低单题方差。 |
 
 > 说明：`6.x 莫雯/辉煌工具与水城高难` 中 6.35（`35409`）与 6.45（`35608`）在游戏 EXD 中属于非高难 4 球收藏品（`is_expert=false`），6.3（`35491`）、6.5（`35699`）与 6.51（`35683`、`35691`）为真正专家高难（`is_expert=true`）。评测驱动应严格以 `is_expert`、`effective_conditions_flag`、`required_quality` 判定物理机制，以 `category` / `highlight_zone` 做分组与绘图。
 
@@ -80,13 +81,12 @@
     - 环境侧：`env_ep_seed = u64::from_le_bytes(sha256(b"bench-runner-env-v2:" || env_salt_le || dataset_seed_le || case_id_utf8 || ep_idx_le)[0..8])`，驱动状态球流（`cond_rng`）与技能成败流（`action_rng`），不下发给适配器。
     - 求解器侧：`solver_ep_seed = u64::from_le_bytes(sha256(b"bench-solver-rng-v2:" || env_salt_le || dataset_seed_le || case_id_utf8 || ep_idx_le)[0..8])`，通过 `episode_start.episode_seed` 下发，仅用于求解器内部随机数。
   - **默认 salt 的边界说明**：公开标准跑分默认使用固定公开 salt `0x4943455849565632`（`5279139433698186802`，ASCII `"ICEXIVV2"`），以便不同求解器在同一配对状态球与技能成败序列上可复现对比。该固定 salt 仅提供协议层的随机流隔离（避免求解器无意与环境同流耦合），不对读取源码的恶意适配器构成加密隐藏；盲测请显式传入 `--random-env-salt`（或私有 `--env-salt`）。
-- **状态球转移模型**：
-  - `standard_markov`：Normal draws from {Normal, Good, Excellent}; Good -> Normal (100%); Excellent -> Poor (100%); Poor -> Normal (100%). Note: when player_level >= 63 on Lv50-60 recipes (e.g. current_lv100 profile), Quality Assurance trait raises Good odds to 25% (or 12% for rlvl>=560).
-  - `expert_markov`：Fresh step draws from condition_probs; GoodOmen -> Good (100%) on next step; no Poor state.
-  - `robust_2turn_hmm`：Fresh step draws from condition_probs (Normal/Good/Centered/Sturdy/Pliant/Malleable/Primed/Robust). Drawing Robust yields visible Sturdy on current step AND forces visible Sturdy (100%) on the immediately following step before returning to fresh draw.
-  - `--orb-model-override community`（敏感性对照）：将 6.x/7.x 常规球色与 7.55 水道切换为纯社区分布（无两回合 Robust HMM），用于检验排名对 `cn_live_755` 校准假设的敏感度。
+- **状态球转移模型（11 种客户端可观测状态球）**：
+  - `standard_markov`：常规 4 球转移——`Normal` 按配方权重抽 `{Normal, Good, Excellent}`；`Good -> Normal`（100%）；`Excellent -> Poor`（100%）；`Poor -> Normal`（100%）。当 `player_level >= 63` 在 Lv50–60 配方上时，品质保证特性将 `Good` 概率提升至 25%（`rLvl >= 560` 在 `dataset` 口径为 12%）。
+  - `expert_markov`：高难 11 态可观测转移——常规步按 `condition_probs` 抽样；`GoodOmen -> Good`（100%）；`Robust`（bit 10，强韧，本步耐久减半）`-> Sturdy`（100%）；无 `Poor` 状态。
+  - `--orb-model-override community`（敏感性对照）：将 6.x/7.x 常规 4 球与 `flag=1523` 配方权重切换为社区标准权重（`flag=1523` 保留 bit 10 与 `Robust -> Sturdy` 100% 规则，权重改为社区分布 `Sturdy=0.08, Robust=0.10` 等），用于检验结论对 `cn_live_755` 校准权重的敏感度。
 
-## 完整 56 配方明细表
+## 完整 57 配方明细表
 
 | # | Patch | Recipe ID | 职业 | Lv / rLvl / 星级 | 耐久 | 难度 | 品质上限 | 最低/目标品质 | Flag (有效) | 任务技能 | 类别 | 中文名 / English Name |
 | :---: | :---: | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- | :--- |
@@ -142,10 +142,11 @@
 | 50 | 7.41 | 37520 | CRP | Lv100 / r728 / 2★ | 70 | 9700 | 17300 | 8650–17300 | 499 | 宇宙稳手×1 | `cosmic_expert` [高难] | 发掘工作用的防尘面具 / Excavator's Dust-filtering Mask |
 | 51 | 7.41 | 37531 | CRP | Lv100 / r759 / 3★ | 70 | 12500 | 33500 | 33500 (硬门槛) | 1523 | 宇宙稳手×1 | `cosmic_expert` [高难] | 俄匊斯生物焦炭 / Oizys Quasicoke |
 | 52 | 7.51 | 37984 | CRP | Lv100 / r771 / 4★ | 55 | 7600 | 21100 | 10550–21100 | 15 | 宇宙稳手×2 | `cosmic_normal` | 应对环境用的折叠阳伞 / Flareproof Compact Parasol |
-| 53 | 7.51 | 38199 | CRP | Lv100 / r774 / 4★ | 45 | 6900 | 22100 | 11050–22100 | 995 | 宇宙稳手×4 | `cosmic_expert` [高难] | 植物再生用的营养球 / Regrowth Formula Compounds |
-| 54 | 7.51 | 38200 | CRP | Lv100 / r775 / 4★ | 80 | 7400 | 26300 | 13150–26300 | 515 | 材料奇迹×4 | `cosmic_expert` [高难] | 奥克塞西亚生物焦炭 / Auxesian Biocoke |
-| 55 | 7.55 | 38243 | WVR | Lv100 / r770 / 4★ | 35 | 5622 | 14204 | 14200 (硬门槛) | 15 | - | `master` | 强化菜刀用的握柄材料 / Ascendant Twine |
-| 56 | 7.55 | 38247 (同参数 38251/38252) | BSM/WVR/ALC | Lv100 / r776 / 5★ | 60 | 11250 | 31520 | 31500 (硬门槛) | 1523 | - | `expert_aqueduct` [高难] | 7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数代表） / 7.55 Crumbling Aqueduct 5★ Expert Component (WVR/BSM/ALC) |
+| 53 | 7.51 | 37986 | CRP | Lv100 / r772 / 4★ | 50 | 7700 | 26000 | 13000–26000 | 1491 | - | `cosmic_expert` [高难] | 高纯度生物燃料 / Purified Biofuel |
+| 54 | 7.51 | 38199 | CRP | Lv100 / r774 / 4★ | 45 | 6900 | 22100 | 11050–22100 | 995 | 宇宙稳手×4 | `cosmic_expert` [高难] | 植物再生用的营养球 / Regrowth Formula Compounds |
+| 55 | 7.51 | 38200 | CRP | Lv100 / r775 / 4★ | 80 | 7400 | 26300 | 13150–26300 | 515 | 材料奇迹×4 | `cosmic_expert` [高难] | 奥克塞西亚生物焦炭 / Auxesian Biocoke |
+| 56 | 7.55 | 38243 | WVR | Lv100 / r770 / 4★ | 35 | 5622 | 14204 | 14200 (硬门槛) | 15 | - | `master` | 强化菜刀用的握柄材料 / Ascendant Twine |
+| 57 | 7.55 | 38247 (同参数 38251/38252) | BSM/WVR/ALC | Lv100 / r776 / 5★ | 60 | 11250 | 31520 | 31500 (硬门槛) | 1523 | - | `expert_aqueduct` [高难] | 7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数代表） / 7.55 Crumbling Aqueduct 5★ Expert Component (WVR/BSM/ALC) |
 
 ## 校验与复现
 

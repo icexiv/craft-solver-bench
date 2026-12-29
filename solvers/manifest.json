@@ -7,7 +7,7 @@
       "url": "https://github.com/icexiv/icexiv-craft",
       "path": "solvers/icexiv-craft/repo",
       "env_var": "ICEXIV_CRAFT_DIR",
-      "commit": "9977753e6710c9970d6804544ae0773bc838452f",
+      "commit": "6b0e8f1140324e664f636beb4e23e4dc4817a7ad",
       "branch": "main",
       "license": "MIT",
       "adapter": "adapters/icexiv-craft",

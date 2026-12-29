@@ -95,6 +95,7 @@ pub fn check_and_map_case(case: &CaseSpec) -> Result<MappedEpisode, String> {
         job_level: profile.level,
         max_cp: profile.cp,
         is_expert: recipe.is_expert,
+        is_collectable: recipe.is_collectable,
         manipulation_unlocked: profile.manipulation,
         specialist: profile.is_specialist(),
         conditions,
@@ -295,21 +296,27 @@ fn normalize_tiers(arr: &[u32], max_q: u32) -> Option<[u32; 3]> {
     }
 }
 
-fn parse_probs_map(raw: &HashMap<String, f32>) -> (Vec<(CraftCondition, f32)>, Option<f32>) {
-    let mut cond_map: [f32; 10] = [0.0; 10];
-    let mut robust_prob: Option<f32> = None;
+fn cond_slot(cond: CraftCondition) -> usize {
+    match cond {
+        CraftCondition::Normal => 0,
+        CraftCondition::Good => 1,
+        CraftCondition::Excellent => 2,
+        CraftCondition::Poor => 3,
+        CraftCondition::Centered => 4,
+        CraftCondition::Sturdy => 5,
+        CraftCondition::Pliant => 6,
+        CraftCondition::Malleable => 7,
+        CraftCondition::Primed => 8,
+        CraftCondition::GoodOmen => 9,
+        CraftCondition::Robust => 10,
+    }
+}
+
+fn parse_probs_map(raw: &HashMap<String, f32>) -> Vec<(CraftCondition, f32)> {
+    let mut cond_map: [f32; 11] = [0.0; 11];
 
     for (k, &v) in raw {
         if !v.is_finite() || v <= 0.0 {
-            continue;
-        }
-        let norm: String = k
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        if norm == "robust" {
-            *robust_prob.get_or_insert(0.0) += v;
             continue;
         }
         if let Some(cond) = parse_condition(k) {
@@ -317,19 +324,18 @@ fn parse_probs_map(raw: &HashMap<String, f32>) -> (Vec<(CraftCondition, f32)>, O
                 // Poor is deterministically triggered after Excellent; never drawn directly.
                 continue;
             }
-            let idx = craft_rl::condition_index(cond);
-            cond_map[idx] += v;
+            cond_map[cond_slot(cond)] += v;
         }
     }
 
     let mut entries = Vec::new();
     for &cond in &CraftCondition::ALL {
-        let w = cond_map[craft_rl::condition_index(cond)];
+        let w = cond_map[cond_slot(cond)];
         if w > 0.0 {
             entries.push((cond, w));
         }
     }
-    (entries, robust_prob)
+    entries
 }
 
 pub fn build_condition_weights(recipe: &RecipeInput, job_level: u8) -> ConditionWeights {
@@ -340,7 +346,7 @@ pub fn build_condition_weights(recipe: &RecipeInput, job_level: u8) -> Condition
             .collect::<String>()
     });
 
-    let (entries, robust_prob) = parse_probs_map(&recipe.condition_probs);
+    let entries = parse_probs_map(&recipe.condition_probs);
     let source_flag = recipe.conditions_flag;
 
     match model_norm.as_deref() {
@@ -408,99 +414,7 @@ pub fn build_condition_weights(recipe: &RecipeInput, job_level: u8) -> Condition
                 &CalibratedOrbModel::cn_live_755(),
             )
         }
-        Some("robust_hmm" | "robust_2turn_hmm" | "robust") => {
-            if !entries.is_empty() || robust_prob.is_some() {
-                let p_sturdy = entries
-                    .iter()
-                    .find(|(c, _)| *c == CraftCondition::Sturdy)
-                    .map(|(_, w)| *w)
-                    .unwrap_or(0.0);
-                let non_sturdy: Vec<(CraftCondition, f32)> = entries
-                    .into_iter()
-                    .filter(|(c, _)| *c != CraftCondition::Sturdy)
-                    .collect();
-
-                if let Some(p_robust) = robust_prob {
-                    return ConditionWeights::from_robust_hmm(
-                        p_sturdy,
-                        p_robust,
-                        non_sturdy,
-                        source_flag,
-                    );
-                }
-
-                // Caller specified robust_hmm with marginal observable condition_probs (no explicit "Robust" key):
-                // Invert pi_S = (p_S + 2*p_R)/(1 + p_R) to recover fresh (p_S, p_R, fresh_non_sturdy).
-                if p_sturdy > 0.0 {
-                    let ns_sum: f32 = non_sturdy.iter().map(|(_, w)| *w).sum();
-                    let total = (p_sturdy + ns_sum).max(1e-6);
-                    let pi_s = (p_sturdy / total).clamp(0.0, 0.99);
-                    let flag = source_flag.unwrap_or(0);
-                    let has_regular_sturdy = flag == 0 || (flag & (1 << 5)) != 0;
-                    let (ps_fresh, pr_fresh) = if has_regular_sturdy {
-                        let r = 0.462f32; // CN 7.55 calibrated p_R / (p_S + p_R)
-                        let p_tot = (pi_s / (1.0 + r - r * pi_s)).clamp(0.0, 0.99);
-                        ((1.0 - r) * p_tot, r * p_tot)
-                    } else {
-                        let pr = (pi_s / (2.0 - pi_s)).clamp(0.0, 0.99);
-                        (0.0, pr)
-                    };
-                    let scale = (1.0 + pr_fresh) / total;
-                    let scaled_ns: Vec<(CraftCondition, f32)> =
-                        non_sturdy.into_iter().map(|(c, w)| (c, w * scale)).collect();
-                    return ConditionWeights::from_robust_hmm(
-                        ps_fresh,
-                        pr_fresh,
-                        scaled_ns,
-                        source_flag,
-                    );
-                }
-            }
-            resolve_condition_weights(recipe.recipe_level, job_level, true, source_flag)
-        }
-        Some("iid" | "legacy_iid" | "expert_markov" | "expert") => {
-            if let Some(p_robust) = robust_prob {
-                let p_sturdy = entries
-                    .iter()
-                    .find(|(c, _)| *c == CraftCondition::Sturdy)
-                    .map(|(_, w)| *w)
-                    .unwrap_or(0.0);
-                let non_sturdy: Vec<(CraftCondition, f32)> = entries
-                    .into_iter()
-                    .filter(|(c, _)| *c != CraftCondition::Sturdy)
-                    .collect();
-                return ConditionWeights::from_robust_hmm(
-                    p_sturdy,
-                    p_robust,
-                    non_sturdy,
-                    source_flag,
-                );
-            }
-            if !entries.is_empty() {
-                let mut cw = ConditionWeights::from_entries(entries);
-                cw.source_flag = source_flag;
-                return cw;
-            }
-            resolve_condition_weights(recipe.recipe_level, job_level, recipe.is_expert, source_flag)
-        }
         _ => {
-            if let Some(p_robust) = robust_prob {
-                let p_sturdy = entries
-                    .iter()
-                    .find(|(c, _)| *c == CraftCondition::Sturdy)
-                    .map(|(_, w)| *w)
-                    .unwrap_or(0.0);
-                let non_sturdy: Vec<(CraftCondition, f32)> = entries
-                    .into_iter()
-                    .filter(|(c, _)| *c != CraftCondition::Sturdy)
-                    .collect();
-                return ConditionWeights::from_robust_hmm(
-                    p_sturdy,
-                    p_robust,
-                    non_sturdy,
-                    source_flag,
-                );
-            }
             if !entries.is_empty() {
                 let mut cw = ConditionWeights::from_entries(entries);
                 cw.source_flag = source_flag;
@@ -518,13 +432,6 @@ pub fn map_step_state(input: &StepStateInput) -> Result<ExpertState, String> {
         input.buffs.combo.as_deref(),
         input.previous_action.as_deref(),
     );
-
-    // Strictly observable state only (zero hidden-state peeking).
-    let sturdy_streak = if condition == CraftCondition::Sturdy {
-        input.sturdy_streak
-    } else {
-        0
-    };
 
     Ok(ExpertState {
         step: input.step.max(1),
@@ -553,7 +460,6 @@ pub fn map_step_state(input: &StepStateInput) -> Result<ExpertState, String> {
         },
         steady_hand_left: input.steady_hand_left,
         steady_hand_charges: input.steady_hand_charges,
-        sturdy_streak,
         material_miracle_left: input.material_miracle_left,
         material_miracle_charges: input.material_miracle_charges,
     })
@@ -607,7 +513,7 @@ mod tests {
                 is_cosmic: false,
                 can_hq: Some(false),
                 conditions_flag: Some(1523),
-                condition_model: Some("robust_hmm".to_string()),
+                condition_model: Some("expert_markov".to_string()),
                 condition_probs: probs,
                 stellar_steady_hand_charges: 0,
                 material_miracle_charges: 0,
@@ -630,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_robust_hmm_and_hard_threshold_accurately() {
+    fn maps_observable_robust_and_hard_threshold_accurately() {
         let case = sample_case_waterway();
         let mapped = check_and_map_case(&case).expect("valid waterway case");
         assert_eq!(mapped.spec.base_progress, 324);
@@ -639,12 +545,31 @@ mod tests {
         assert_eq!(mapped.spec.material_miracle_charges, 0);
         assert_eq!(mapped.spec.quality_tiers, [31500, 31500, 31500]);
         assert_eq!(mapped.spec.utility_weights, UtilityWeights::hard_threshold());
-        assert!(mapped.spec.conditions.tracks_sturdy_streak());
-        let b1 = mapped
+        assert_eq!(
+            mapped
+                .spec
+                .conditions
+                .next_distribution(CraftCondition::Robust),
+            vec![(CraftCondition::Sturdy, 1.0)]
+        );
+        let p_sturdy = mapped
             .spec
             .conditions
-            .robust_belief_given_streak(CraftCondition::Sturdy, 1);
-        assert!(b1 > 0.40 && b1 < 0.55, "unexpected b(1) = {b1}");
+            .entries
+            .iter()
+            .find(|(c, _)| *c == CraftCondition::Sturdy)
+            .map(|(_, w)| *w)
+            .unwrap();
+        let p_robust = mapped
+            .spec
+            .conditions
+            .entries
+            .iter()
+            .find(|(c, _)| *c == CraftCondition::Robust)
+            .map(|(_, w)| *w)
+            .unwrap();
+        assert!((p_sturdy - 0.1074).abs() < 1e-4, "unexpected p_sturdy={p_sturdy}");
+        assert!((p_robust - 0.0924).abs() < 1e-4, "unexpected p_robust={p_robust}");
     }
 
     #[test]
@@ -725,15 +650,14 @@ mod tests {
     }
 
     #[test]
-    fn maps_step_state_sturdy_streak_steady_hand_material_miracle_and_final_appraisal() {
+    fn maps_step_state_robust_steady_hand_material_miracle_and_final_appraisal() {
         let st_in = StepStateInput {
             step: 4,
             durability: 45,
             progress: 1200,
             quality: 3400,
             cp: 610,
-            condition: "Sturdy".to_string(),
-            sturdy_streak: 2,
+            condition: "Robust".to_string(),
             steady_hand_left: 3,
             steady_hand_charges: 1,
             material_miracle_left: 42,
@@ -747,8 +671,7 @@ mod tests {
             },
         };
         let st = map_step_state(&st_in).unwrap();
-        assert_eq!(st.condition, CraftCondition::Sturdy);
-        assert_eq!(st.sturdy_streak, 2);
+        assert_eq!(st.condition, CraftCondition::Robust);
         assert_eq!(st.steady_hand_left, 3);
         assert_eq!(st.steady_hand_charges, 1);
         assert_eq!(st.material_miracle_left, 42);

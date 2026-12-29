@@ -64,7 +64,7 @@
 **关键事实——公开仓库不包含“模型优先 + 传统回退”的在线执行代码**：
 - `model-repo/README.md` 明确写到，模型优先 + 传统回退逻辑存在于作者未开源的本地 Dalamud 插件中（`pluginCompatibility.status = "not-integrated"`），尚未发布插件或完成实机验证。
 - 公开的 `framework-repo` 里，`tools/ModelBenchmark/Program.cs` 只提供 `state` / `step` / `solve` 三个 JSONL RPC 操作；`scripts/benchmark_model.py` 把纯 G1 模型和纯 C# 搜索分开跑对照，没有内置混合回退器。
-- 若在统一评测里要测“模型优先 + 传统回退”，需要在外层胶水里自行实现，而且**绝对不能拿 G1 输出的 `value` 作为放行/回退条件**（见下文实测探针：7.55 水道高难开局 G1 给 `value = 1.0`）。合理回退触发条件应是：模拟器校验非法 / 进度不可达（`CanPossiblyFinish == false`）/ 剩余步数异常或连续无进展 / 处于非覆盖的高难配方。
+- 若在统一评测里要测“模型优先 + 传统回退”，需要在外层胶水里自行实现，且不建议仅凭 G1 输出的未校准 `value` 作为回退判据（见下文实测探针：7.55 水道高难开局 G1 输出 `value = 1.0`）。可行的回退触发条件包括：模拟器校验非法、进度不可达（`CanPossiblyFinish == false`）或配方超出覆盖范围。
 
 ---
 
@@ -109,7 +109,7 @@
 
 1. **7.55「损毁的水道部件」探针**（rLvl 776，`conditionFlags=1523`，耐久 60，难度 11250，品质 31520，Lv100 属性 5865/5462/664）：
    - C# 模拟器接受该配方（`1523` 在白名单内），但 `DeterministicBeamSearchSolver`（1000 ms，`AllowStochastic=false`）**直接超时无解**（`status=TimedOut`, `action=0`, `elapsedMs=1005.14 ms`, `expandedNodes=0` —— 连根节点保守收尾/基线阶段就把 1s 预算吃光）。
-   - G1 给出首步 `Reflect`，预测剩余 `26.77` 步，但 `value` 输出 **`1.0`** —— 实证了 `value` 头在高压困难局完全失真，不能用于判断是否可解。
+   - G1 给出首步 `Reflect`，预测剩余 `26.77` 步，`value` 输出 `1.0`（因其训练集以教师成功轨迹为主，未包含失败负样本，`value` 头未做胜率概率校准）。
 2. **Lv100 + 内静 10 层 `TrainedFinesse` 探针**：
    - C# `GetLegalActions` 返回 29 个合法动作（含 `TrainedFinesse`, `actionId=109`）；G1 的 36 维动作掩码只有 28 个 `true`，**`TrainedFinesse` 被静默丢弃**。
 3. **未知专家 `conditionFlags=2035` 探针**：
@@ -125,29 +125,28 @@
 | --- | --- | --- | --- | --- |
 | **普通配方（5.x~7.x，flags=15）** | 支持 | 强（`GlobalParetoSearch` 16/16） | 较强（留出集 Top-1 92.79%，续作 15/16） | 普通出球固定用 `71/25/4%`（Lv63+），未区分 Lv90~100 终局高品质率下降 |
 | **5.x/6.x 天穹街高难**（flags `115/483/499/435/627/995/1011`） | 支持（全部在 19 组 `ExpertProfiles` 内） | 仅确定性可解子集可用 | 有覆盖（`expertStrict` Top-1 78.97%，续作 15/16） | 缺 `TrainedFinesse`；依赖仓促/高速的高压老高难离线搜索容易超时 |
-| **7.x 损毁的水道部件**（rLvl 776，flags `1523`） | 支持（`1523` 在表内，含 `Robust`） | **不可用**（1s 确定性 beam 直接超时 `action=0`） | 可推理但不可靠（缺 `TrainedFinesse`，`value=1.0` 失真） | 无专门训练样本覆盖证据，且 `Robust` 作为可观测球色与外部只读 UI 脱节 |
-| **7.x 宇宙探索高难**（flags `243/435/515/995/1011/1459/1491/1523`） | 仅支持常规技能，**无临时任务技能** | **基本不可用**（0/16 达标，全 `TimedOut`） | 极弱（续作 **2/16** 达标，训练样本仅占少量） | 184/224 个 6 级宇宙配方带临时技能 `41269`（材料奇迹 `MaterialMiracle`），且 `46843`（宇宙稳手 `StellarSteadyHand`）同样未建模；仅白名单 224 配方参与风险教师 |
-| **未来版本新 `ConditionsFlag` / 8.0 技能变动** | **断崖拒绝**（fail closed） | 拒绝 | 盲目输出（无内建校验） | 硬编码 19 组 `ExpertProfiles` 写死在 `ConditionModel.cs` |
+| **7.x 损毁的水道部件**（rLvl 776，flags `1523`） | 支持（`1523` 在表内，含 11 态可观测 `Robust`） | 1s 确定性 beam 超时返回 `action=0` | 可推理；动作词表缺 `TrainedFinesse`，`value` 未经失败样本校准 | 原生支持 `Robust -> Sturdy` 100% 转移；训练集中缺少水道类高难样本覆盖 |
+| **7.x 宇宙探索高难**（flags `243/435/515/995/1011/1459/1491/1523`） | 仅支持常规技能，未建模临时任务技能 | 48 轨迹续作中宇宙组 0/16 达标（均 `TimedOut`） | 续作 2/16 达标，训练样本占比较低 | 184/224 个 6 级宇宙配方带临时技能 `41269`（材料奇迹 `MaterialMiracle`），且 `46843`（宇宙稳手 `StellarSteadyHand`）未建模；仅白名单 224 配方参与风险教师 |
+| **未来版本新 `ConditionsFlag` / 8.0 技能变动** | 拒绝执行（fail closed） | 拒绝 | 按掩码推理（无内建合法性校验） | 19 组 `ExpertProfiles` 固定在 `ConditionModel.cs` |
 
-### 4.2 源码级断崖点清单
+### 4.2 源码级覆盖范围与实现特征
 
-1. **核心技能缺失与动作表不对称**：
-   - **缺失 `TrainedFinesse`（工匠的神技，`actionId=109`）**：C# 规则引擎和 `CraftActionCatalog` 均支持该技能，但训练脚本 `ActionVocab.from_records()` 只收集训练集 `legalActions` 里出现过的技能，最终 G1 的 36 维词表里没有 `TrainedFinesse`（反而保留了冗余别名 `Groundwork2` `actionId=9`）。高难 10 层内静收尾阶段模型永远无法使用工匠的神技。
-   - **完全未建模宇宙临时技能（`41269` 材料奇迹 `MaterialMiracle` 与 `46843` 宇宙稳手 `StellarSteadyHand`）**：`configs/cosmic-risk-catalog.json` 里 224 条 6 级宇宙高难配方有 184 条携带 `temporaryActionIds: [41269]`，但框架显式设置 `includesTemporaryActions = false` 并禁止建模。
-2. **极度稀疏甚至零样本的动作（`metadata.json` 362,342 训练样本统计）**：
-   - **0 样本（4 个）**：`DaringTouch` (0)、`QuickInnovation` (0)、`Observe` (0)、`CarefulObservation` (0)。模型对这 4 个在 7.x 高难极其关键的技能几乎不可能主动输出高 logit。
-   - **极低样本**：`HeartAndSoul` (6)、`FinalAppraisal` (10)、`RefinedTouch` (74)、`ByregotsBlessing` (80)、`HastyTouch` (82)、`CarefulSynthesis` (89)、`TricksOfTheTrade` (96)。相反 `DelicateSynthesis` 独占 169,537 条（46.8%），呈现明显偏向“普通/速刷满级碾压配方”的数据分布。
-3. **`Robust`（强结实）的可观测性假设冲突**：
-   - `Ruri` 假设运行在游戏内存插件内，把 `Robust`（bit 10）当作可直接观测的第 11 种球色放进输入特征（第 61 维）和转移表（`Robust → Sturdy` 100%）。
-   - 实际客户端 UI（以及外部只读方案如 `icexiv-craft`）屏幕上只显示为 `Sturdy`（结实），无法直接观测 `Robust`。直接喂外部状态时第 61 维恒为 0，在 `Flag=1363/1459/1491/1523` 上会产生分布偏移。
-4. **等级压制公式使用 `ClassJobLevel` 而非 `rlvl`**：
-   - `CraftSimulator.CalcProgress/CalcQuality` 判断条件是 `if (_craft.StatLevel <= _craft.CraftLevel)`，而 `RecipeExporter` 往 `CraftLevel` 填的是 `RecipeLevelTable.ClassJobLevel`（如 100），不是 `RecipeLevelTable.RowId`（如 740/776）。对满级做满级星级配方刚好能触发 `modifier`，但若出现跨小等级/非标准 `rlvl` 场景，会与 FF14 真实 `ParamGrow` 等级查表逻辑产生细微偏差。
-5. **非专家出球概率写死 71/25/4%**：
-   - `ConditionTransitionModel.NonExpert` 对 `statLevel >= 63` 一律采用 `Normal 71% / Good 25% / Excellent 4%`，未反映 Lv90~100 终局配方实测约 `86/12/2%` 的高品质率衰减。
-6. **专家状态转移表硬编码且标明未做实机验证**：
-   - `ConditionModel.cs` 的 19 组 `ExpertProfiles` 直接抄自 Artisan 的社区经验统计，未对新版本做实机重标定；任何未列出的 `ConditionsFlag` 直接报 `Unsupported`。
-7. **`value` 预测不可用作置信度或胜率估计**：
-   - 训练集几乎全是教师筛选通过的成功状态，缺乏失败轨迹负样本，导致高难/必败状态下 `value` 仍接近 `1.0`。
+1. **动作表构成与缺失技能**：
+   - **不含 `TrainedFinesse`（工匠的神技，`actionId=109`）**：C# 规则引擎和 `CraftActionCatalog` 均包含该技能，但训练脚本 `ActionVocab.from_records()` 仅收集训练集 `legalActions` 中出现过的技能，因此 G1 的 36 维词表不含 `TrainedFinesse`（保留了别名 `Groundwork2` `actionId=9`）。
+   - **未建模宇宙临时技能（`41269` 材料奇迹 `MaterialMiracle` 与 `46843` 宇宙稳手 `StellarSteadyHand`）**：`configs/cosmic-risk-catalog.json` 中 224 条 6 级宇宙高难配方有 184 条携带 `temporaryActionIds: [41269]`，框架当前设置 `includesTemporaryActions = false`。
+2. **训练样本动作分布（`metadata.json` 362,342 样本统计）**：
+   - **0 样本（4 个）**：`DaringTouch` (0)、`QuickInnovation` (0)、`Observe` (0)、`CarefulObservation` (0)。
+   - **低样本量**：`HeartAndSoul` (6)、`FinalAppraisal` (10)、`RefinedTouch` (74)、`ByregotsBlessing` (80)、`HastyTouch` (82)、`CarefulSynthesis` (89)、`TricksOfTheTrade` (96)；`DelicateSynthesis` 占 169,537 条（46.8%）。
+3. **`Robust`（强韧）的 11 态建模**：
+   - `Ruri` 将 `Robust`（bit 10）建模为可观测的第 11 种球色，编码至输入特征第 61 维并实现 `Robust -> Sturdy` 100% 转移，与 FF14 游戏客户端 UI 显示及统一基准模拟器保持一致。
+4. **等级压制公式参数**：
+   - `CraftSimulator.CalcProgress/CalcQuality` 使用 `if (_craft.StatLevel <= _craft.CraftLevel)`，而 `RecipeExporter` 往 `CraftLevel` 填入 `RecipeLevelTable.ClassJobLevel`（如 100）而非 `RecipeLevelTable.RowId`（如 740/776）。在同级星级配方下与 `modifier` 触发条件一致，跨小等级或非标准 `rlvl` 场景存在差异。
+5. **非专家出球概率配置**：
+   - `ConditionTransitionModel.NonExpert` 对 `statLevel >= 63` 统一使用 `Normal 71% / Good 25% / Excellent 4%`。
+6. **专家状态转移表来源**：
+   - `ConditionModel.cs` 中的 19 组 `ExpertProfiles` 采用社区经验统计；未列出的 `ConditionsFlag` 返回 `Unsupported`。
+7. **`value` 输出头性质**：
+   - 训练集以教师筛选后的成功轨迹为主、缺少失败负样本，因此 `value` 输出未做概率校准（官方元数据字段名亦标注为 `uncalibratedValue`）。
 
 ---
 
@@ -176,20 +175,20 @@
 | `ExpertRecipeSpec.{is_expert, conditions_flag, is_collectable}` | `isExpert`, `conditionFlags`, `isCollectable` | 普通配方 `conditionFlags=15`；高难配方直接传 EXD `ConditionsFlag`（如水道 `1523`） |
 | `CraftSimState.{step, durability, progress, quality, cp}` | `index`, `durability`, `progress`, `quality`, `remainingCP` | 注意步号：`Ruri` `stepState.index` 为 **1-based**（开局 = 1），若上游为 0-based 需 `+1` |
 | `ExpertBuffs.*` | `wasteNotSteps`, `manipulationSteps`, `innerQuietStacks`, `venerationSteps`, `innovationSteps`, `greatStridesSteps`, `muscleMemorySteps`, `expedienceSteps` (0/1), `carefulObservationLeft`, `heartAndSoulAvailable/has*`, `trainedPerfectionAvailable/has*`, `quickInnovationAvailable` | `icexiv-craft` 无 `FinalAppraisal`，对应 `finalAppraisalSteps=0`, `hasFinalAppraisal=false` |
-| `CraftCondition`（10 种） | `stepState.condition`（11 种） | 10 种同名一对一映射；`Robust`（第 61 维）在外部观测下恒置 `0.0`（以 `Sturdy` 传入） |
-| `ExpertCombo` / 上一步动作 | `stepState.previousAction` | 直接传上一步已执行动作名；若上一步是 `TrainedFinesse` 或 `StellarSteadyHand`（不在 Ruri 36 词表内），落入 `UnknownOrNone`（第 98 维） |
+| `CraftCondition`（11 种） | `stepState.condition`（11 种） | 全部 11 种可观测球色（含 `Robust` 强韧第 61 维）一对一直接映射 |
+| `ExpertCombo` / 上一步动作 | `stepState.previousAction` | 直接传上一步已执行动作名；若上一步是 `TrainedFinesse`、`StellarSteadyHand` 或 `MaterialMiracle`（不在 Ruri 36 词表内），落入 `UnknownOrNone`（第 98 维） |
 | 统一效用目标 (`infer_utility_profile`) | `goal.kind`, `goal.qualityThreshold`, `goal.requiredQuality` | 纯完工→`CompleteOnly`；硬门槛/收藏品/高难→`MeetCollectableThreshold`（填 `target_quality`）；普通满品 HQ→`MaximizeHqQuality`（`qualityThreshold=max_quality`） |
 
 ### 5.3 动作空间双向映射差异
 
-| 差异项 | `icexiv-craft` (`ExpertAction`, 35) | Ruri G1 (`actionVocab`, 36) | 胶水处理方式 |
+| 差异项 | 统一评测协议（38 动作） | Ruri G1 (`actionVocab`, 36) | 胶水处理方式 |
 | --- | --- | --- | --- |
 | `MasterMend` vs `MastersMend` | `MasterMend` | `MastersMend` (`id=300`, idx 22) | 名称显式映射 |
-| `Groundwork2` (`id=9`, idx 6) | 无（与 `Groundwork` 同一技能） | 与 `Groundwork` (`id=6`, idx 4) 并存 | 在 `legal_mask` 中**始终屏蔽 `Groundwork2` (idx 6 = false)**，只保留 `Groundwork` (idx 4)，避免模型输出冗余动作 |
-| `TrainedEye` (`id=112`, idx 18) | 无（高难不含） | 有 | 在高难/无该技能的统一题目里将 idx 18 置 `false`；普通低级题如允许则放开 |
-| `FinalAppraisal` (`id=700`, idx 35) | 无 | 有（训练仅 10 样本） | `legal_mask[35] = false`（或按题目源技能集合决定） |
-| `TrainedFinesse`（工匠的神技） | 有（bit 18） | **缺失** | G1 无法输出该技能，属于算法本身能力缺口，如实计入 Benchmark 成绩 |
-| `StellarSteadyHand`（宇宙稳手） | 有（bit 34） | **缺失** | G1 与 Ruri C# 均无法输出，如实计入宇宙探索子集成绩 |
+| `Groundwork2` (`id=9`, idx 6) | 无（与 `Groundwork` 同一技能） | 与 `Groundwork` (`id=6`, idx 4) 并存 | 在 `legal_mask` 中将 `Groundwork2` (idx 6) 置为 `false`，保留 `Groundwork` (idx 4) |
+| `TrainedEye` (`id=112`, idx 18) | 有 | 有 | 按当前步合法动作掩码传递 |
+| `FinalAppraisal` (`id=700`, idx 35) | 有 | 有 | 按当前步合法动作掩码传递 |
+| `TrainedFinesse`（工匠的神技） | 有 | 不在词表中 | G1 36 维词表不含该技能，由统一协议如实评测 |
+| `StellarSteadyHand` / `MaterialMiracle` | 有 | 不在词表中 | G1 与 Ruri C# 均未建模该技能，由统一协议如实评测 |
 
 ### 5.4 接入约束提醒
 

@@ -1,8 +1,8 @@
 # icexiv-craft 上游求解器调研报告
 
-> 注：本文为上游求解器技术说明；实际统一接入实现与 `9977753` 主基准评测结果见根目录 [REPORT.md](../../REPORT.md)、[protocol/SPEC.md](../../protocol/SPEC.md) 与 [adapters/icexiv-craft/](../../adapters/icexiv-craft/)。
+> 注：本文为上游求解器技术说明；实际统一接入实现与 `6b0e8f1` 主基准评测结果见根目录 [REPORT.md](../../REPORT.md)、[protocol/SPEC.md](../../protocol/SPEC.md) 与 [adapters/icexiv-craft/](../../adapters/icexiv-craft/)。
 
-本报告基于对 `icexiv-craft`（默认仓内路径 `solvers/icexiv-craft/repo`，可通过 `ICEXIV_CRAFT_DIR` 覆盖，当前锁定 `main @ 9977753e6710c9970d6804544ae0773bc838452f`）的只读源码分析与离线配方快照解析完成。
+本报告基于对 `icexiv-craft`（默认仓内路径 `solvers/icexiv-craft/repo`，可通过 `ICEXIV_CRAFT_DIR` 覆盖，当前锁定 `main @ 6b0e8f1140324e664f636beb4e23e4dc4817a7ad`）的只读源码分析与离线配方快照解析完成。
 
 ---
 
@@ -12,7 +12,7 @@
 
 | 组件 | 路径 | 职责与依赖特征 |
 | :--- | :--- | :--- |
-| `craft-sim` | `crates/craft-sim` | 纯 FF14 制作物理模拟器、38 动作规则、10 种状态球与实机校准转移模型（`StandardMarkov` / `RobustHmm`）、48 个 EXD 非标准 `ConditionsFlag` 表、统一四维效用函数与工匠档案。仅依赖 `serde` / `serde_json`，无 RL/GUI 依赖。 |
+| `craft-sim` | `crates/craft-sim` | 纯 FF14 制作物理模拟器、38 动作规则、11 种可观测状态球（含 `Robust` 强韧，`Robust -> Sturdy` 100% 确定性转移）与实机校准转移模型（`StandardMarkov` / `ExpertMarkov`）、48 个 EXD 非标准 `ConditionsFlag` 表、统一四维效用函数与工匠档案。仅依赖 `serde` / `serde_json`，无 RL/GUI 依赖。 |
 | `craft-rl` | `crates/craft-rl` | `ICXV`（abi=1，FP16）权重解析与校验、128 维物理不变特征编码、零堆分配栈上运行时多 ISA SIMD 自动派发（`pulp`）ResMLP 前向推理、显式 Chance-Node DAG 搜索与置换表（TT）、跨步搜索树复用、MIT 独立纯进展完工预言机 `ProgressFinishOracle`、在线求解器 `ExpertOnlineSolver`（`RlPuct` / `RlShDet` / `PureRl` / `HeuristicMcts`）与 `ModelManifest` 校验。 |
 | `rl-models` | `crates/rl-models` | 远程模型清单拉取、双镜像（`cdn.icexiv.top` + GitHub Release）下载与 SHA-256 / 体积 / ABI 校验、基于 `mtime + size` 的权重探测与原子热切换（`RlWeightsWatcher`）。 |
 | `craft-session` | `crates/craft-session` | 基于 `icexiv-data` 的 FFXIV SqPack 实时解码与离线 gzip 二进制快照（`recipes.icexiv.gz`）、按画面上限反查配方与等级同步计算、实时视觉状态追踪。 |
@@ -33,6 +33,7 @@
 
 - 下载地址：`https://github.com/icexiv/icexiv-craft/releases/download/model-v1/craft-rl-v1.icxv`
 - 推理使用 `pulp` 运行时 SIMD 自动派发（默认通用构建即支持 AVX-512 / AVX2 / NEON），无需编译期指定 `RUSTFLAGS="-C target-cpu=native"`；在 Ryzen 9 9950X3D2 实测单叶纯推理约 `6.11 μs`，适配器 `Pure RL` 单步均值约 `0.03–0.06 ms`。
+- **与 `ICXV` abi=1 权重的兼容说明**：`craft-rl-v1.icxv` 的 128 维输入特征为 10 槽球色编码，在 `6b0e8f1` 中，神经网络编码器通过 `condition_index(CraftCondition::Robust) = 5` 将可观测 `Robust` 映射至 `Sturdy` 特征槽以保持权重兼容；同时模拟物理引擎与树搜索（`RlShDet` / `RlPuct` / `HeuristicMcts`）均精确执行 11 态 `Robust -> Sturdy (100%)` 转移与半耐久规则。
 
 ### 2.2 求解模式与核心组件
 
@@ -66,11 +67,11 @@
   - Buff/续航类（11）：`Veneration`, `Innovation`, `GreatStrides`, `Manipulation`, `WasteNot`, `WasteNot2`, `MasterMend`, `ImmaculateMend`, `Observe`, `TricksOfTheTrade`, `FinalAppraisal`
   - 专精/绝技类（4）：`HeartAndSoul`, `CarefulObservation`, `TrainedPerfection`, `QuickInnovation`
   - 宇宙探索任务技（2）：`StellarSteadyHand`（Action ID `46843`）、`MaterialMiracle`（Action ID `41269`）
-- **10 种状态球（`CraftCondition`）**：`Normal`, `Good`, `Excellent`, `Poor`, `Centered`, `Sturdy`, `Pliant`, `Malleable`, `Primed`, `GoodOmen`。
+- **11 种可观测状态球（`CraftCondition`）**：`Normal`, `Good`, `Excellent`, `Poor`, `Centered`, `Sturdy`, `Pliant`, `Malleable`, `Primed`, `GoodOmen`, `Robust`（强韧，本步耐久减半且下一步 100% 转为 `Sturdy`）。
 - **3 种随机球色转移模型（`OrbTransitionModel`）**：
-  1. `LegacyIid`：静态 i.i.d. 分布 + 确定性 `Excellent -> Poor`、`GoodOmen -> Good`。
+  1. `LegacyIid`：静态 i.i.d. 分布 + 确定性 `Excellent -> Poor`、`GoodOmen -> Good`、`Robust -> Sturdy`。
   2. `StandardMarkov`：常规 4 球精确转移（`Good -> Normal` 100%、`Excellent -> Poor` 100%、`Poor -> Normal` 100%，`Normal` 下抽 `{Normal, Good, Excellent}`）。
-  3. `RobustHmm`：面向 `ConditionsFlag` 含 `bit 10 (Robust)` 的高难配方（如 7.55 水道 `Flag=1523` 及宇宙探索 `1363 / 1459 / 1491`），仅依据可观测的 `sturdy_streak` 做贝叶斯滤波，不窥探隐状态。
+  3. `ExpertMarkov`：高难专家球色马尔可夫转移（常规步按配方 `ConditionWeights` 抽样；`GoodOmen -> Good` 100%、`Robust -> Sturdy` 100%，无隐状态）。
 - **48 个非标准 `ConditionsFlag`**：完整收录 `rlvl 481..776` 全部 48 个非标准位掩码。
 
 ### 3.2 统一评测接入路径
@@ -85,5 +86,5 @@
 ## 四、统一评测协议与数据集引用
 
 - 统一评测协议规范：[protocol/SPEC.md](../../protocol/SPEC.md)
-- 56 题 2.x–7.x 数据集说明：[dataset/DATASET_REPORT.md](../../dataset/DATASET_REPORT.md)
+- 57 题 2.x–7.x 数据集说明：[dataset/DATASET_REPORT.md](../../dataset/DATASET_REPORT.md)
 - 综合评测报告：[REPORT.md](../../REPORT.md)

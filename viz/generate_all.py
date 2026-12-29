@@ -6,7 +6,7 @@ FF14 2.x-7.x 全版本多算法评测可视化、统计检验、表格与报告�
 - 动态读取评测 JSON（支持三态 effective_status: supported / broken / unsupported、
   max_steps=250、max_steps_hits、统一局数与 SHA-256 域分离随机种子元数据）
 - 支持 --results-dir / --community-dir / --waterway-dir / --out-dir 命令行参数以便隔离测试
-- 输出 8 张高清 SVG + PNG、5 份 CSV 数据表、REPORT.md、离线看板 dashboard.html 与单文件 report.html
+- 输出 9 张高清 SVG + PNG、5 份 CSV 数据表、REPORT.md、离线看板 dashboard.html 与单文件 report.html
 """
 
 from __future__ import annotations
@@ -221,7 +221,7 @@ HIGHLIGHT_ZONES_STYLE: list[dict[str, Any]] = [
     },
 ]
 
-# 11 chronological version / expert zones (disjoint cover: 37 normal + 19 expert = 56 recipes)
+# 11 chronological version / expert zones (disjoint cover: normal + expert = full dataset)
 ZONE_DEFS: list[dict[str, Any]] = [
     {"key": "2.x 常规", "line1": "2.x", "line2": "常规", "csv": "2.x常规", "highlight": False, "tint": None},
     {"key": "3.x 常规", "line1": "3.x", "line2": "常规", "csv": "3.x常规", "highlight": False, "tint": None},
@@ -535,6 +535,68 @@ def compare_waterway_pair(rec_a: dict[str, Any], rec_b: dict[str, Any]) -> dict[
     }
 
 
+WATERWAY_COMPARE_VARIANTS: list[str] = [
+    "icexiv-sh-det-50ms",
+    "icexiv-sh-det-20ms",
+    "icexiv-puct-20ms",
+    "icexiv-pure-rl",
+]
+
+
+def compute_waterway_tests(
+    waterway: dict[str, dict[str, dict[str, Any]]],
+    by_id: dict[str, dict[str, Any]],
+    alpha: float = 0.05,
+) -> list[dict[str, Any]]:
+    """Test ALL 4 icexiv variants against CraftZero 192 on 200-ep Waterway with Holm-Bonferroni per orb mode."""
+    all_rows: list[dict[str, Any]] = []
+    ref_id = "craftzero-192"
+    if ref_id not in waterway:
+        return all_rows
+    ref_name = by_id[ref_id]["short"] if ref_id in by_id else ref_id
+    for orb_key in ("dataset", "community"):
+        r_ref = waterway[ref_id].get(orb_key)
+        if not r_ref:
+            continue
+        fam_rows: list[dict[str, Any]] = []
+        for sid in WATERWAY_COMPARE_VARIANTS:
+            r_a = waterway.get(sid, {}).get(orb_key)
+            if not r_a:
+                continue
+            res = compare_waterway_pair(r_a, r_ref)
+            fam_rows.append({
+                "orb": orb_key,
+                "solver_a_id": sid,
+                "solver_a": by_id[sid]["short"] if sid in by_id else sid,
+                "solver_a_compact": by_id[sid]["compact"] if sid in by_id else sid,
+                "solver_b_id": ref_id,
+                "solver_b": ref_name,
+                "solver_b_compact": by_id[ref_id]["compact"] if ref_id in by_id else ref_id,
+                **res,
+            })
+        # Apply Holm-Bonferroni across all variants in this orb family (m = len(fam_rows))
+        m = len(fam_rows)
+        if m > 0:
+            order = sorted(range(m), key=lambda i: float(fam_rows[i]["p_value"]))
+            prev_adj = 0.0
+            for rank, idx in enumerate(order):
+                p_raw = float(fam_rows[idx]["p_value"])
+                p_adj = min(1.0, max(prev_adj, p_raw * (m - rank)))
+                prev_adj = p_adj
+                row = fam_rows[idx]
+                row["p_holm"] = p_adj
+                sig_h = p_adj < alpha
+                row["significant_holm"] = sig_h
+                if sig_h:
+                    row["verdict_holm"] = "显著（前者更高）" if row["diff_pp"] > 0 else "显著（后者更高）"
+                elif row["significant"]:
+                    row["verdict_holm"] = "名义显著（校正后不显著）"
+                else:
+                    row["verdict_holm"] = "未达 0.05 显著"
+        all_rows.extend(fam_rows)
+    return all_rows
+
+
 # =============================================================================
 # Data Loading & Aggregation
 # =============================================================================
@@ -619,25 +681,30 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             row["_zone"] = recipe_zone_key(r_ds)
             row["_is_expert"] = bool(r_ds["is_expert"])
             row["max_steps_hits"] = int(row.get("max_steps_hits") or 0)
+            eps_run = max(1, int(row.get("episodes_run") or 1))
+            row["_all_timeout"] = bool(row.get("supported")) and int(row.get("timeout_count") or 0) >= eps_run
             if row.get("supported"):
+                raw_cpu = float(row.get("cpu_core_ms_per_recipe") or 0.0)
                 if mode == "macro":
                     lat = row.get("prepare_ms")
                     if lat is None:
                         lat = row.get("solve_wall_ms") or 0.0
-                    cpu_ep = float(row.get("cpu_core_ms_per_recipe") or 0.0)
+                    cpu_unit_ms = raw_cpu  # per-macro CPU (ms/宏)
                 else:
                     lat = row.get("step_ms_mean") or 0.0
-                    eps = max(1, int(row.get("episodes_run") or 1))
-                    cpu_ep = float(row.get("cpu_core_ms_per_recipe") or 0.0) / eps
+                    cpu_unit_ms = raw_cpu / eps_run  # per-episode CPU (ms/局)
                 row["_effective_latency_ms"] = float(lat)
-                row["_cpu_per_episode_ms"] = cpu_ep
+                row["_cpu_per_episode_ms"] = cpu_unit_ms
+                row["_cpu_amortized_ms"] = raw_cpu / eps_run
             else:
                 row["_effective_latency_ms"] = None
                 row["_cpu_per_episode_ms"] = None
+                row["_cpu_amortized_ms"] = None
             aligned.append(row)
 
         sup_rows = [r for r in aligned if r.get("supported")]
         eff_rows = [r for r in aligned if r["_effective_status"] == "supported"]
+        valid_rows = [r for r in eff_rows if not r["_all_timeout"]]
         brk_rows = [r for r in aligned if r["_effective_status"] == "broken"]
         uns_rows = [r for r in aligned if r["_effective_status"] == "unsupported"]
         sup_n = len(sup_rows)
@@ -652,6 +719,7 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
 
         exp_rows = [r for r in sup_rows if r["_is_expert"]]
         exp_eff_rows = [r for r in eff_rows if r["_is_expert"]]
+        exp_valid_rows = [r for r in valid_rows if r["_is_expert"]]
         exp_brk_rows = [r for r in brk_rows if r["_is_expert"]]
         cosmic_rows = [r for r in sup_rows if r["_zone"] == "7.x 宇宙探索（Cosmic Exploration）"]
         aque_rows = [r for r in sup_rows if r["_zone"] == "7.x 损毁的水道高难"]
@@ -662,6 +730,7 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             z_all = [r for r in aligned if r["_zone"] == zk]
             z_sup = [r for r in z_all if r.get("supported")]
             z_eff = [r for r in z_all if r["_effective_status"] == "supported"]
+            z_val = [r for r in z_eff if not r["_all_timeout"]]
             z_brk = [r for r in z_all if r["_effective_status"] == "broken"]
             zone_stats[zk] = {
                 "total": len(z_all),
@@ -674,13 +743,15 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
                 "quality_ratio": mean_of(z_sup, "mean_quality_ratio"),
                 "rss_max": max_of(z_sup, "peak_rss_mib"),
                 "lat_mean": mean_of(z_sup, "_effective_latency_ms"),
-                "cpu_ep_mean": mean_of(z_sup, "_cpu_per_episode_ms"),
+                "cpu_ep_mean": mean_of(z_val, "_cpu_per_episode_ms"),
             }
 
         rss_vals = [float(r["peak_rss_mib"]) for r in sup_rows if r.get("peak_rss_mib") is not None]
         cpu_vals = [float(r["cpu_core_ms_per_recipe"]) for r in sup_rows if r.get("cpu_core_ms_per_recipe") is not None]
-        cpu_ep_vals = [float(r["_cpu_per_episode_ms"]) for r in sup_rows if r.get("_cpu_per_episode_ms") is not None]
-        exp_cpu_ep_vals = [float(r["_cpu_per_episode_ms"]) for r in exp_rows if r.get("_cpu_per_episode_ms") is not None]
+        # Exclude broken and all-timeout recipes from per-unit CPU averages so early timeouts/empty macros do not appear artificially fast
+        cpu_ep_vals = [float(r["_cpu_per_episode_ms"]) for r in valid_rows if r.get("_cpu_per_episode_ms") is not None]
+        cpu_amort_vals = [float(r["_cpu_amortized_ms"]) for r in valid_rows if r.get("_cpu_amortized_ms") is not None]
+        exp_cpu_ep_vals = [float(r["_cpu_per_episode_ms"]) for r in exp_valid_rows if r.get("_cpu_per_episode_ms") is not None]
         lat_vals = [float(r["_effective_latency_ms"]) for r in sup_rows if r.get("_effective_latency_ms") is not None]
 
         sup_indices = [i for i, r in enumerate(aligned) if r.get("supported")]
@@ -710,9 +781,9 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             single_n=int(exp_eff_rows[0].get("episodes_run") or 0) if len(exp_eff_rows) == 1 else None,
         )
 
-        # Expert step distribution across effectively supported expert recipes
+        # Expert step distribution across non-broken, non-all-timeout expert recipes
         exp_steps_list = sorted(
-            float(r["mean_steps"]) for r in exp_eff_rows
+            float(r["mean_steps"]) for r in exp_valid_rows
             if r.get("mean_steps") is not None and float(r["mean_steps"]) > 0
         )
         exp_steps_dist: dict[str, float] | None = None
@@ -763,7 +834,7 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             "mean_utility": mean_of(sup_rows, "mean_utility"),
             "any_tier_rate": mean_of(sup_rows, "any_tier_rate"),
             "mean_quality_ratio": mean_of(sup_rows, "mean_quality_ratio"),
-            "mean_steps": mean_of(eff_rows if eff_rows else sup_rows, "mean_steps"),
+            "mean_steps": mean_of(valid_rows if valid_rows else eff_rows, "mean_steps"),
             "expert_supported": len(exp_rows),
             "expert_effective_supported": len(exp_eff_rows),
             "expert_broken": len(exp_brk_rows),
@@ -794,7 +865,7 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             "expert_effective_completion": mean_of(exp_eff_rows, "completion_rate"),
             "expert_completion": mean_of(exp_rows, "completion_rate"),
             "expert_quality_ratio": mean_of(exp_rows, "mean_quality_ratio"),
-            "expert_mean_steps": mean_of(exp_eff_rows, "mean_steps"),
+            "expert_mean_steps": mean_of(exp_valid_rows, "mean_steps"),
             "expert_steps_dist": exp_steps_dist,
             "expert_cpu_per_episode_ms": sum(exp_cpu_ep_vals) / len(exp_cpu_ep_vals) if exp_cpu_ep_vals else None,
             "cosmic_supported": len(cosmic_rows),
@@ -804,6 +875,8 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             "aqueduct_total": sum(1 for r in recipes if recipe_zone_key(r) == "7.x 损毁的水道高难"),
             "aqueduct_target_success": mean_of(aque_rows, "target_success_rate"),
             "latency_kind": "整宏(ms)" if mode == "macro" else "单步(ms)",
+            "cpu_unit": "/宏" if mode == "macro" else "/局",
+            "cpu_unit_csv": "ms/宏" if mode == "macro" else "ms/局",
             "mean_latency_ms": sum(lat_vals) / len(lat_vals) if lat_vals else None,
             "max_latency_ms": max(lat_vals) if lat_vals else None,
             "mean_step_ms": mean_of(sup_rows, "step_ms_mean"),
@@ -814,6 +887,7 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             "total_cpu_core_ms": sum(cpu_vals),
             "mean_cpu_core_ms": sum(cpu_vals) / len(cpu_vals) if cpu_vals else None,
             "mean_cpu_per_episode_ms": sum(cpu_ep_vals) / len(cpu_ep_vals) if cpu_ep_vals else None,
+            "mean_cpu_amortized_per_episode_ms": sum(cpu_amort_vals) / len(cpu_amort_vals) if cpu_amort_vals else None,
             "max_threads": max((int(r.get("max_threads") or 1) for r in sup_rows), default=0),
             "illegal_count": sum(int(r.get("illegal_count") or 0) for r in sup_rows),
             "timeout_count": sum(int(r.get("timeout_count") or 0) for r in sup_rows),
@@ -2589,7 +2663,7 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
     W, H = 1440.0, 880.0
     svg = SvgCanvas(W, H)
 
-    svg.text(36, 38, "系统资源对比（二）：11 版本里程碑求解延迟与单局等效 CPU 核时", size=20.5, weight="bold", fill=C_TEXT)
+    svg.text(36, 38, "系统资源对比（二）：11 版本里程碑求解延迟与 CPU 核时（单局 / 单宏）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
         "按 11 个版本与高难里程碑取支持配方均值（精选 9 条代表曲线）；实线=在线单步求解器，虚线=静态宏求解器",
@@ -2669,13 +2743,13 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
     def y_cpu(v: float) -> float:
         return py2 + ph - ((math.log10(max(cpu_min, v)) - lmin2) / (lmax2 - lmin2)) * ph
 
-    svg.text(x0, py2 - 10.0, "下：单局等效 CPU 核时（ms/局；在线 step = cpu_core_ms / episodes_run，静态宏 = 单次求宏核时）", size=12.0, weight="bold", fill=C_TEXT)
+    svg.text(x0, py2 - 10.0, "下：CPU 核时成本 — 在线单步 ms/局（实线） vs 静态宏单次求宏 ms/宏（虚线）", size=12.0, weight="bold", fill=C_TEXT)
     draw_11_milestone_backdrop(svg, x0, py2, plot_w, ph, show_x_labels=True)
     cpu_ticks = [
         (0.3, "0.3 ms"), (1, "1 ms"), (10, "10 ms"), (100, "100 ms"),
         (1000, "1 s"), (10000, "10 s"), (100000, "100 s"),
     ]
-    draw_log_y_axis(svg, x0, py2, plot_w, ph, cpu_ticks, lmin2, lmax2, title="单局 CPU 核时（对数）")
+    draw_log_y_axis(svg, x0, py2, plot_w, ph, cpu_ticks, lmin2, lmax2, title="CPU 核时（对数）")
 
     rl2: list[dict[str, Any]] = []
     ruri_brk_anchor: tuple[float, float] | None = None
@@ -2703,7 +2777,7 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
             broken_flags=None,
         )
         if li == n - 1 and ly is not None:
-            rl2.append({"y": ly, "label": f"{chart_legend_name(s)} · 全集均 {fmt_ms_short(s['stats']['mean_cpu_per_episode_ms'], '/局')}", "color": s["color"]})
+            rl2.append({"y": ly, "label": f"{chart_legend_name(s)} · 全集均 {fmt_ms_short(s['stats']['mean_cpu_per_episode_ms'], s['stats']['cpu_unit'])}", "color": s["color"]})
 
     # Render broken B badges on top of all series so overlapping dots never occlude them
     for bx_b, by_b in broken_badges_fig5:
@@ -2712,7 +2786,7 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
 
     if ruri_brk_anchor is not None:
         rx, ry = ruri_brk_anchor
-        note_txt = "标注 B 处为 RURI / BestCraft 静默失效（RURI 崩溃早退非高速求解）"
+        note_txt = "标注 B 处为 0 进展失效（broken），非正常求解耗时"
         tw = estimate_text_width(note_txt, 9.4) + 14.0
         bx = max(x0 + 10.0, min(x0 + plot_w - tw - 10.0, rx - 30.0))
         by = y_cpu(15.0) - 9.0
@@ -2721,7 +2795,7 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
         svg.text(bx + tw / 2.0, by + 13.0, note_txt, size=9.4, fill="#991B1B", weight="bold", anchor="middle")
 
     draw_right_direct_labels(svg, rl2, x0 + plot_w, py2 + 10.0, py2 + ph - 10.0, min_gap=22.0, font_size=10.5)
-    svg.text(36, H - 10.0, "注：上图右侧为全集均值延迟，下图右侧为全集单局等效 CPU 核时；Artisan Expert 仅支持 Lv90+ 高难区间，下图 B 标记静默失效早退。", size=10.0, fill=C_MUTED)
+    svg.text(36, H - 10.0, "注：上图右侧为全集均值延迟，下图按求解模式区分单局（/局）与单宏（/宏）CPU 核时并排除 broken 及全超时配方；Artisan Expert 仅覆盖 Lv90+ 高难。", size=10.0, fill=C_MUTED)
     save_svg_and_png(svg, "fig5_latency_and_cpu_timeline", out, png_width=2600)
 
 
@@ -3162,8 +3236,8 @@ def build_fig7_multi_metric_pareto(recipes: list[dict[str, Any]], solvers: list[
         cpu_hi *= 2.5
     _draw_pareto_panel(
         svg,
-        title="B. 高难达标率 vs 高难单局等效 CPU 核时（对数横轴）",
-        x_title="高难单局等效 CPU 核时（ms/局，对数）",
+        title="B. 高难达标率 vs 高难 CPU 核时（在线 ms/局 · 静态宏 ms/宏，对数横轴）",
+        x_title="高难 CPU 核时（在线 ms/局 · 静态宏 ms/宏，对数；排除 broken 及全超时题）",
         y_title=f"{n_exp} 道高难达标率 (%)",
         badge_txt="↖ 低算力 · 高达标前沿",
         px0=870.0, py0=106.0, pw=674.0, ph=380.0,
@@ -3303,7 +3377,7 @@ def build_fig8_sensitivity_and_waterway(
     svg.text(32, 36, "球色模型敏感性对照与 7.55 损毁的水道 200 局高精测试", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         32, 59,
-        "左：dataset（cn_live_755 + 2-turn Robust HMM）vs community（社区标准球色 + 无 HMM）高难达标率对照；右：7.55 水道 200 局对照与 Wilson 95% CI",
+        "左：dataset（cn_live_755 校准权重）vs community（社区标准权重）高难达标率对照（均含 11 态可观测 Robust）；右：7.55 水道 200 局对照与 Wilson 95% CI",
         size=11.8, fill=C_SUBTEXT,
     )
 
@@ -3317,9 +3391,9 @@ def build_fig8_sensitivity_and_waterway(
 
     # Legend
     svg.circle(lx_card + 24.0, ly_card + 47.0, 5.0, fill=col_ds, stroke="#FFFFFF", stroke_width=1.2)
-    svg.text(lx_card + 34.0, ly_card + 51.0, "dataset (cn_live_755 + HMM)", size=10.2, weight="bold", fill=col_ds)
-    svg.diamond(lx_card + 228.0, ly_card + 47.0, 5.8, fill="#FFFFFF", stroke=col_cm, stroke_width=2.0)
-    svg.text(lx_card + 240.0, ly_card + 51.0, "community (社区球色 · 无 HMM)", size=10.2, weight="bold", fill=col_cm)
+    svg.text(lx_card + 34.0, ly_card + 51.0, "dataset (cn_live_755 校准权重)", size=10.2, weight="bold", fill=col_ds)
+    svg.diamond(lx_card + 246.0, ly_card + 47.0, 5.8, fill="#FFFFFF", stroke=col_cm, stroke_width=2.0)
+    svg.text(lx_card + 258.0, ly_card + 51.0, "community (社区标准权重 · 11 态 Robust)", size=10.2, weight="bold", fill=col_cm)
 
     if not sens_rows:
         svg.rect(lx_card + 20.0, ly_card + 72.0, lw_card - 40.0, 420.0, fill=C_PLOT_BG, stroke=C_BORDER, rx=6.0)
@@ -3441,13 +3515,13 @@ def build_fig8_sensitivity_and_waterway(
     svg.text(rx_card + 16.0, ry_card + 26.0, "右：7.55 损毁的水道 200 局高精对照（Wilson 95% CI）", size=13.4, weight="bold", fill=C_TEXT)
 
     svg.rect(rx_card + 18.0, ry_card + 41.0, 14.0, 9.0, fill=col_ds, rx=2.0)
-    svg.text(rx_card + 38.0, ry_card + 50.0, "dataset (含 2-turn HMM)", size=10.0, weight="bold", fill=col_ds)
-    svg.rect(rx_card + 206.0, ry_card + 41.0, 14.0, 9.0, fill=col_cm, rx=2.0)
-    svg.text(rx_card + 226.0, ry_card + 50.0, "community (无 HMM)", size=10.0, weight="bold", fill=col_cm)
-    svg.line(rx_card + 374.0, ry_card + 46.0, rx_card + 402.0, ry_card + 46.0, stroke=C_TEXT, stroke_width=1.6)
-    svg.line(rx_card + 374.0, ry_card + 42.0, rx_card + 374.0, ry_card + 50.0, stroke=C_TEXT, stroke_width=1.4)
-    svg.line(rx_card + 402.0, ry_card + 42.0, rx_card + 402.0, ry_card + 50.0, stroke=C_TEXT, stroke_width=1.4)
-    svg.text(rx_card + 410.0, ry_card + 50.0, "Wilson 95% 置信区间", size=10.0, fill=C_SUBTEXT)
+    svg.text(rx_card + 38.0, ry_card + 50.0, "dataset (校准权重)", size=10.0, weight="bold", fill=col_ds)
+    svg.rect(rx_card + 186.0, ry_card + 41.0, 14.0, 9.0, fill=col_cm, rx=2.0)
+    svg.text(rx_card + 206.0, ry_card + 50.0, "community (社区权重)", size=10.0, weight="bold", fill=col_cm)
+    svg.line(rx_card + 362.0, ry_card + 46.0, rx_card + 390.0, ry_card + 46.0, stroke=C_TEXT, stroke_width=1.6)
+    svg.line(rx_card + 362.0, ry_card + 42.0, rx_card + 362.0, ry_card + 50.0, stroke=C_TEXT, stroke_width=1.4)
+    svg.line(rx_card + 390.0, ry_card + 42.0, rx_card + 390.0, ry_card + 50.0, stroke=C_TEXT, stroke_width=1.4)
+    svg.text(rx_card + 398.0, ry_card + 50.0, "Wilson 95% 置信区间", size=10.0, fill=C_SUBTEXT)
 
     if not waterway:
         svg.rect(rx_card + 20.0, ry_card + 72.0, rw_card - 40.0, 420.0, fill=C_PLOT_BG, stroke=C_BORDER, rx=6.0)
@@ -3525,37 +3599,26 @@ def build_fig8_sensitivity_and_waterway(
                     anchor="end", font=FONT_MONO,
                 )
 
-        # Bottom summary box for waterway 200ep: exact paired McNemar + bootstrap CI (or Fisher fallback), never Wilson overlap
-        def _fmt_ww_test_line(orb_key: str) -> str | None:
-            ranked_orb = sorted(
-                [(sid, waterway[sid][orb_key]) for sid in ww_ids if orb_key in waterway[sid]],
-                key=lambda x: -x[1]["target_success_rate"],
-            )
-            if len(ranked_orb) < 2:
-                return None
-            s1, r1 = ranked_orb[0]
-            # Prefer comparing #1 vs CraftZero 192 (if present and distinct), else #1 vs #2
-            cz_entry = next(((sid, rec) for sid, rec in ranked_orb[1:] if sid == "craftzero-192"), None)
-            s_ref, r_ref = cz_entry if cz_entry is not None else ranked_orb[1]
-            n1 = (by_id.get(s1) or get_solver_style(s1, s1, 0))["compact"]
-            n_ref = (by_id.get(s_ref) or get_solver_style(s_ref, s_ref, 1))["compact"]
-            res = compare_waterway_pair(r1, r_ref)
-            if res["method"] == "paired_mcnemar":
-                return (
-                    f"{orb_key}：{n1} vs {n_ref} Δ={res['diff_pp']:+.1f}pp，"
-                    f"配对CI [{res['ci_lo_pp']:+.2f},{res['ci_hi_pp']:+.2f}]pp，McNemar p={res['p_value']:.4f}"
-                )
-            return (
-                f"{orb_key}：{n1} ({res['pct_a']:.1f}%) vs {n_ref} ({res['pct_b']:.1f}%) "
-                f"Δ={res['diff_pp']:+.1f}pp，Fisher 精确 p={res['p_value']:.4f}"
-            )
+        # Bottom summary box for waterway 200ep: ALL 4 icexiv variants vs CraftZero 192 with Holm-Bonferroni (m=4 per orb)
+        ww_tests = compute_waterway_tests(waterway, by_id)
 
-        ww_line1 = _fmt_ww_test_line("dataset") or "200 局高精样本大幅收窄了单配方抽样误差。"
-        cm_line = _fmt_ww_test_line("community")
-        ww_line2 = f"{cm_line}；触顶 {total_ww_hits} 次。" if cm_line else f"全部 200 局对局累计触顶 max_steps 次数：{total_ww_hits}；右列末尾同步标出平均步数。"
+        def _fmt_ww_family_line(orb_key: str) -> str | None:
+            fam = [r for r in ww_tests if r["orb"] == orb_key]
+            if not fam:
+                return None
+            parts = []
+            for r in fam:
+                tag = r["solver_a_id"].replace("icexiv-", "")
+                star = "*" if r["significant_holm"] else ""
+                parts.append(f"{tag} {r['diff_pp']:+.1f}pp(p_h={r['p_holm']:.3f}{star})")
+            return f"{orb_key} vs CZ192 (Holm m={len(fam)}): " + " · ".join(parts)
+
+        ww_line1 = _fmt_ww_family_line("dataset") or "200 局高精样本大幅收窄了单配方抽样误差。"
+        cm_line = _fmt_ww_family_line("community")
+        ww_line2 = f"{cm_line}；触顶 {total_ww_hits} 次。" if cm_line else f"全部 200 局对局累计触顶 max_steps 次数：{total_ww_hits}。"
         svg.rect(rx_card + 14.0, ry_card + rh_card - 72.0, rw_card - 28.0, 58.0, fill="#F8FAFC", stroke=C_BORDER, stroke_width=0.9, rx=5.0)
-        svg.text(rx_card + 24.0, ry_card + rh_card - 48.0, ww_line1, size=9.8, weight="bold", fill=C_TEXT)
-        svg.text(rx_card + 24.0, ry_card + rh_card - 25.0, ww_line2, size=9.5, fill=C_SUBTEXT)
+        svg.text(rx_card + 22.0, ry_card + rh_card - 48.0, ww_line1, size=8.6, weight="bold", fill=C_TEXT)
+        svg.text(rx_card + 22.0, ry_card + rh_card - 25.0, ww_line2, size=8.5, fill=C_SUBTEXT)
 
     svg.text(32, H - 12.0, "注：左侧 Artisan Standard 仅支持 37 道常规配方，故展示其常规达标率变化；右侧单题 200 局采用同一组 200 个配对域分离种子。", size=10.3, fill=C_MUTED)
     save_svg_and_png(svg, "fig8_sensitivity_and_waterway", out, png_width=2840)
@@ -3574,6 +3637,12 @@ def build_fig9_objective_scoring(
     by_id = {s["id"]: s for s in solvers}
     n_tot = len(recipes)
     n_exp = sum(1 for r in recipes if r["is_expert"])
+    ref_st = solvers[0]["stats"]
+    n_hq = int(ref_st["hq_total"])
+    n_coll_t = int(ref_st["coll_tiers_total"])
+    n_cos_c = int(ref_st["cosmic_coll_total"])
+    n_hard = int(ref_st["hard_total"])
+    n_multi = int(ref_st["collectable_total"])
 
     W, H = 1600.0, 956.0
     svg = SvgCanvas(W, H)
@@ -3581,7 +3650,7 @@ def build_fig9_objective_scoring(
     svg.text(30, 36, f"按配方真实品质规则综合得分与多档收藏品分层（{n_tot} 题 / 4 类目标）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         30, 59,
-        "左：严格二元最高达标率 vs 按品质规则综合得分（mean_utility）；右上：18 道多档收藏品/宇宙探索金档与保底分层；右下：4 类品质目标分项矩阵",
+        f"左：严格二元最高达标率 vs 按品质规则综合得分（mean_utility）；右上：{n_multi} 道多档收藏品/宇宙探索金档与保底分层；右下：4 类品质目标分项矩阵",
         size=11.6, fill=C_SUBTEXT,
     )
 
@@ -3679,24 +3748,25 @@ def build_fig9_objective_scoring(
         a2_items.append((s, st["expert_target_success"] * 100.0, st["expert_utility"] * 100.0, suf))
     a2_items.sort(key=lambda x: -x[2])
 
-    _draw_dumbbell_block(f"全集 {n_tot} 题（按规则综合得分降序；绿底标出 Pure RL 反超 CraftZero）", ay_c + 84.0, 326.0, a1_items, "#0F4C81")
-    _draw_dumbbell_block(f"高难 {n_exp} 题（按高难规则得分降序；Artisan Expert 仅覆盖 Lv90+ 13 题）", ay_c + 454.0, 294.0, a2_items, "#0369A1")
+    _draw_dumbbell_block(f"全集 {n_tot} 题（按规则综合得分降序）", ay_c + 84.0, 326.0, a1_items, "#0F4C81")
+    ae_exp_n = by_id["artisan-expert"]["stats"]["expert_supported"] if "artisan-expert" in by_id else 0
+    _draw_dumbbell_block(f"高难 {n_exp} 题（按高难规则得分降序；Artisan Expert 覆盖 Lv90+ {ae_exp_n} 题）", ay_c + 454.0, 294.0, a2_items, "#0369A1")
 
     # Summary callout inside bottom of Panel A
     pr_s = by_id.get("icexiv-pure-rl", {}).get("stats")
     cz_s = by_id.get("craftzero-192", {}).get("stats")
     if pr_s and cz_s and pr_s["mean_utility"] is not None and cz_s["mean_utility"] is not None:
         a_note = (
-            f"按真实规则得分：icexiv craft-rl-v1 Pure RL（{pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%）"
-            f"反超 4T CraftZero 192（{cz_s['mean_utility']*100:.1f}% / {cz_s['expert_utility']*100:.1f}%）。"
+            f"规则综合得分对照：icexiv craft-rl-v1 Pure RL（全集 {pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%）"
+            f"；CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%，单阈值目标）。"
         )
         svg.rect(ax_c + 14.0, ay_c + ah_c - 42.0, aw_c - 28.0, 30.0, fill="#ECFDF5", stroke="#6EE7B7", stroke_width=0.9, rx=5.0)
-        svg.text(ax_c + 24.0, ay_c + ah_c - 23.0, a_note, size=9.6, weight="bold", fill="#047857")
+        svg.text(ax_c + 24.0, ay_c + ah_c - 23.0, a_note, size=9.4, weight="bold", fill="#047857")
 
     # ==================== PANEL B (TOP RIGHT): 18 MULTI-TIER STACKED BARS ====================
     bx_c, by_c, bw_c, bh_c = 812.0, 82.0, 760.0, 412.0
     svg.rect(bx_c, by_c, bw_c, bh_c, fill="#FFFFFF", stroke=C_BORDER, stroke_width=1.1, rx=8.0)
-    svg.text(bx_c + 16.0, by_c + 26.0, "B. 18 道多档收藏品 & 宇宙探索分层（金档 / 保底 / 未达标）", size=13.2, weight="bold", fill=C_TEXT)
+    svg.text(bx_c + 16.0, by_c + 26.0, f"B. {n_multi} 道多档收藏品 & 宇宙探索分层（金档 / 保底 / 未达标）", size=13.2, weight="bold", fill=C_TEXT)
 
     # Legend for Panel B
     blx = bx_c + 18.0
@@ -3741,7 +3811,7 @@ def build_fig9_objective_scoring(
         if i % 2 == 1:
             svg.rect(b_bar_x + 1.0, cy - b_rh / 2.0, b_bar_w - 2.0, b_rh, fill="#F1F5F9", opacity=0.40)
 
-        cov_suf = f" ({st['collectable_supported']}/18)" if st["collectable_supported"] < 18 else ""
+        cov_suf = f" ({st['collectable_supported']}/{n_multi})" if st["collectable_supported"] < n_multi else ""
         svg.circle(bx_c + 16.0, cy, 3.6, fill=s["color"])
         svg.text(
             bx_c + 25.0, cy + 3.6, f"{s['compact']}{cov_suf}",
@@ -3779,10 +3849,10 @@ def build_fig9_objective_scoring(
     svg.text(cx_c + 16.0, cy_c + 26.0, "C. 四类品质目标分项表现矩阵（10 核心求解器）", size=13.2, weight="bold", fill=C_TEXT)
 
     c_cols = [
-        ("HQ 配方 (30)", "期望概率 mean_hq_prob", "hq_mean_prob", "hq_supported", 30),
-        ("多档收藏品 (11)", "阶梯得分 utility", "coll_tiers_utility", "coll_tiers_supported", 11),
-        ("宇宙探索 (7)", "阶梯得分 utility", "cosmic_coll_utility", "cosmic_coll_supported", 7),
-        ("硬门槛高难 (8)", "达标率 target", "hard_target_success", "hard_supported", 8),
+        (f"HQ 配方 ({n_hq})", "期望概率 mean_hq_prob", "hq_mean_prob", "hq_supported", n_hq),
+        (f"多档收藏品 ({n_coll_t})", "阶梯得分 utility", "coll_tiers_utility", "coll_tiers_supported", n_coll_t),
+        (f"宇宙探索 ({n_cos_c})", "阶梯得分 utility", "cosmic_coll_utility", "cosmic_coll_supported", n_cos_c),
+        (f"硬门槛高难 ({n_hard})", "达标率 target", "hard_target_success", "hard_supported", n_hard),
     ]
     c_lbl_w = 224.0
     c_x0 = cx_c + c_lbl_w
@@ -3829,7 +3899,7 @@ def build_fig9_objective_scoring(
 
     svg.text(
         30, H - 14.0,
-        "计分规则：HQ 30 题 = FF14 官方非线性 HQ 概率查表；2/3 档收藏品与宇宙探索 18 题 = 阶梯得分（2 档 {0, 0.5, 1}，3 档 {0, 1/3, 2/3, 1}）；硬门槛高难 8 题 = 低于 min_quality 归 0。",
+        f"计分规则：HQ {n_hq} 题 = FF14 官方非线性 HQ 概率查表；2/3 档收藏品与宇宙探索 {n_multi} 题 = 阶梯得分（2 档 {{0, 0.5, 1}}，3 档 {{0, 1/3, 2/3, 1}}）；硬门槛高难 {n_hard} 题 = 低于 min_quality 归 0。",
         size=10.4, fill=C_SUBTEXT,
     )
     save_svg_and_png(svg, "fig9_objective_scoring_and_tiers", out, png_width=2880)
@@ -3872,7 +3942,8 @@ def write_csv_tables(
             "cosmic_supported", "cosmic_total", "cosmic_target_success_pct",
             "aqueduct_supported", "aqueduct_total", "aqueduct_target_success_pct",
             "latency_kind", "mean_latency_ms", "mean_episode_wall_ms",
-            "mean_cpu_per_episode_ms", "expert_cpu_per_episode_ms", "total_cpu_core_ms",
+            "cpu_unit", "mean_cpu_per_episode_ms", "expert_cpu_per_episode_ms",
+            "mean_cpu_amortized_per_episode_ms", "total_cpu_core_ms",
             "peak_rss_mib_max", "peak_rss_mib_mean",
             "max_threads", "illegal_count", "timeout_count", "max_steps_hits",
             "max_steps_cap", "episodes_normal", "episodes_expert", "seed_isolation",
@@ -3900,8 +3971,8 @@ def write_csv_tables(
                 st["cosmic_supported"], st["cosmic_total"], fmt_opt(st["cosmic_target_success"], 2, 100.0),
                 st["aqueduct_supported"], st["aqueduct_total"], fmt_opt(st["aqueduct_target_success"], 2, 100.0),
                 st["latency_kind"], fmt_opt(st["mean_latency_ms"], 3), fmt_opt(st["mean_episode_wall_ms"], 3),
-                fmt_opt(st["mean_cpu_per_episode_ms"], 2), fmt_opt(st["expert_cpu_per_episode_ms"], 2),
-                fmt_opt(st["total_cpu_core_ms"], 1),
+                st["cpu_unit_csv"], fmt_opt(st["mean_cpu_per_episode_ms"], 2), fmt_opt(st["expert_cpu_per_episode_ms"], 2),
+                fmt_opt(st["mean_cpu_amortized_per_episode_ms"], 2), fmt_opt(st["total_cpu_core_ms"], 1),
                 fmt_opt(st["peak_rss_mib_max"], 2), fmt_opt(st["peak_rss_mib_mean"], 2),
                 st["max_threads"], st["illegal_count"], st["timeout_count"], st["max_steps_hits"],
                 st["max_steps_cap"], st["episodes_normal"], st["episodes_expert"], st["seed_isolation"],
@@ -4013,6 +4084,21 @@ def write_csv_tables(
                     "", fmt_opt(st["target_success_ci"][0], 2, 100.0), fmt_opt(st["target_success_ci"][1], 2, 100.0),
                     "", "", "", "", "95% CI", "", "", "", "", BOOTSTRAP_B, BOOTSTRAP_SEED,
                 ])
+        by_id_csv = {s["id"]: s for s in solvers}
+        for wt in compute_waterway_tests(waterway, by_id_csv):
+            w.writerow([
+                "waterway_200ep_mcnemar", f"{WATERWAY_RECIPE_ID}:{wt['orb']}",
+                wt["solver_a_id"], wt["solver_a"], wt["solver_b_id"], wt["solver_b"],
+                wt["n_episodes"], fmt_opt(wt["pct_a"], 2), fmt_opt(wt["pct_b"], 2),
+                fmt_opt(wt["diff_pp"], 2), fmt_opt(wt["ci_lo_pp"], 2), fmt_opt(wt["ci_hi_pp"], 2),
+                wt["b_only_a"] if wt["b_only_a"] is not None else "",
+                (wt["n_episodes"] - wt["b_only_a"] - wt["c_only_b"]) if wt["b_only_a"] is not None else "",
+                wt["c_only_b"] if wt["c_only_b"] is not None else "",
+                int(bool(wt["significant"])), wt["verdict"],
+                fmt_opt(wt["p_value"], 4), fmt_opt(wt.get("p_holm"), 4),
+                int(bool(wt.get("significant_holm"))), wt.get("verdict_holm", ""),
+                BOOTSTRAP_B, BOOTSTRAP_SEED,
+            ])
     written.append("statistical_tests.csv")
 
     # 5. orb_sensitivity.csv (when community or waterway data exists)
@@ -4098,13 +4184,19 @@ def write_report(
     lines.append(f"- **配方集（{n_total} 道）**：包含 **{n_normal} 道常规与秘籍配方**和 **{n_expert} 道专家高难配方**，每道配方参数互异（7.55 水道取 1 道代表配方 `dt_7_55_aqueduct_5star`，裁衣/锻铁/炼金三职业数值完全相同）；另对水道单独执行 200 局高精对照（见第 6 节）。")
     lines.append(f"- **统一局数与步数上限**：全部 {n_solvers} 个求解器统一执行 **{rmeta['ep_normal_str']} 局常规 / {rmeta['ep_expert_str']} 局高难**，单局步数上限为 **`max_steps = {rmeta['max_steps_str']}`**（仅作防死循环护栏）。本次全集累计触顶 `max_steps_hits = {rmeta['total_max_steps_hits']}` 次，各求解器触顶明细见第 2 节总表。")
     lines.append(f"- **随机种子隔离**：采用 `{rmeta['seed_isolation']}` 域分离派生环境与求解器种子，默认公开跑分使用固定公开 salt（`\"ICEXIVV2\"`）以保证跨求解器同随机流可复现（仅作协议层防无意耦合，对抗盲测需在 CLI 传入 `--random-env-salt` 或私有 `--env-salt`）。")
-    lines.append("- **三态支持分类与聚合分母**：区分 **`supported`**（有效支持）、**`broken`**（静默失效，如自报支持但产出 0 进展宏）与 **`unsupported`**（明确自报不支持）。`broken` 配方不伪装为正常支持，单独列出计数与清单；达标率/完工率在 `supported == true` 子集上计算（静默失效受 0% 惩罚），`mean_steps` / `expert_mean_steps` 在排除 `broken` 的有效支持子集（`effective_supported`）上计算以避免 0 步失效宏拉低步数均值，`peak_rss_mib_max` 与 `total_cpu_core_ms` 在 `supported == true` 配方子集上聚合（排除拒绝不支持配方时的进程开销，因此部分覆盖求解器可能与原始 `runner` 全 56 题汇总存在少量差异）。")
-    lines.append(f"- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B={BOOTSTRAP_B}`，`seed={BOOTSTRAP_SEED}`）计算名义 95% CI，并在第 3 节补充按范围分组的 Holm-Bonferroni 校正判定；200 局水道单项采用 Wilson 95% CI，两两显著性检验优先基于逐局结果执行精确配对 McNemar 检验与配对差值自助法 95% CI（缺逐局向量时回退为双侧 Fisher 精确检验），**不以 Wilson 区间是否重叠推论显著性**。\n")
+    lines.append("- **状态球物理模型（11 态可观测）**：统一模拟器按 FF14 客户端可观测的 11 种状态球运行（常规 4 球 + 高难 7 球含 `Robust` 强韧，`Robust -> Sturdy` 100% 确定性转移、`GoodOmen -> Good` 100% 确定性转移，无隐状态假设）；所有适配器均直接接收真实可观测球色。默认 `dataset` 口径在 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重，第 6 节另提供 `community` 社区标准权重敏感性对照（同样保留 11 态可观测 `Robust`）。")
+    lines.append(f"- **三态支持分类与聚合分母**：区分 **`supported`**（有效支持）、**`broken`**（0 进展失效，如返回不含进展动作的宏）与 **`unsupported`**（明确上报不支持）。`broken` 配方单独列出计数与清单；达标率/完工率在 `supported == true` 子集上计算，`mean_steps`、`expert_mean_steps` 及单位 CPU 核时在排除 `broken` 与全超时配方的有效子集上计算；`peak_rss_mib_max` 与 `total_cpu_core_ms` 在 `supported == true` 子集上聚合（排除拒绝不支持配方时的进程开销，因此部分覆盖求解器可能与原始 `runner` 全 {n_total} 题汇总略有差异）。")
+    lines.append("- **CPU 核时单位说明**：在线求解器（`step`）按每局消耗统计（`ms/局` 或 `s/局` = `cpu_core_ms_per_recipe / episodes_run`）；静态宏求解器（`macro`）每配方仅求解一次宏并复用至全部对局，按单次求宏消耗统计（`ms/宏` 或 `s/宏` = `cpu_core_ms_per_recipe`），表格与图表均显式区分 `/局` 与 `/宏`（摊销至单局的均值另记录在 `overall_summary.csv` 的 `mean_cpu_amortized_per_episode_ms` 列）。")
+    lines.append(f"- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B={BOOTSTRAP_B}`，`seed={BOOTSTRAP_SEED}`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对全部 4 个 `icexiv` 配置统一对比 `CraftZero 192` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m=4`），不以 Wilson 区间是否重叠推论显著性。")
+    lines.append("- **各求解器评测配置与约束透明披露**：")
+    lines.append("  - **属性档位与动作触发范围（`era_bis`）**：38 动作协议完整启用，但在 `era_bis` 同期档位下全部 57 题均设 `specialist=false`、`splendorous_good_bonus=false` 且玩家等级与配方等级同级，因此 4 个技能（`HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye`）在主基准中未被触发；`MaterialMiracle` 与 `StellarSteadyHand` 在宇宙探索对应配方中按任务次数触发。")
+    lines.append("  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`CraftZero 192` 采用 `--sims 192 --threads 4`（服务端默认 `512` 模拟，评测以 `192` 控制批量总时长并开放 `max_steps=250`，目标函数为单阈值 `target_quality`）；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。")
+    lines.append("  - **训练分布范围差异**：`icexiv craft-rl-v1` 权重训练覆盖 2.x–7.x 全版本；`CraftZero`（`exit44_soup`）权重主要针对 7.x Lv100 配方训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。\n")
 
     # --- Section 2 ---
     lines.append("## 2. 总体表现总榜\n")
     lines.append(
-        f"| 求解器 | 分组 | 模式 | 有效 / 失效 / 不支持 | 全集完工率 | 全集达标率 (95% CI) | 规则得分 | 平均品质比 | 高难达标率 ({n_expert}题, 95% CI) | 高难均步数 | 触顶次数 | 均值延迟 | 单局 CPU | 峰值 RSS |"
+        f"| 求解器 | 分组 | 模式 | 有效 / 失效 / 不支持 | 全集完工率 | 全集达标率 (95% CI) | 规则得分 | 平均品质比 | 高难达标率 ({n_expert}题, 95% CI) | 高难均步数 | 触顶次数 | 均值延迟 | 单局/单宏 CPU | 峰值 RSS |"
     )
     lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 
@@ -4130,7 +4222,7 @@ def write_report(
             f"| **{s['short']}** | {fam_name[s['family']]} | `{s['mode']}` | {cov_s} | "
             f"{md_pct(st['completion_rate'])} | {ov_s} | {md_pct(st['mean_utility'])} | {md_pct(st['mean_quality_ratio'])} | "
             f"{ex_s} | {ex_steps} | {st['max_steps_hits']} | {fmt_ms_short(st['mean_latency_ms'])} | "
-            f"{fmt_ms_short(st['mean_cpu_per_episode_ms'], '/局')} | {fmt_rss_short(st['peak_rss_mib_max'])} |"
+            f"{fmt_ms_short(st['mean_cpu_per_episode_ms'], st['cpu_unit'])} | {fmt_rss_short(st['peak_rss_mib_max'])} |"
         )
     lines.append("")
 
@@ -4177,46 +4269,48 @@ def write_report(
         sh_s = by_id["icexiv-sh-det-50ms"]["stats"]
         sh2_s = by_id["icexiv-sh-det-20ms"]["stats"]
         ip_s = by_id["icexiv-puct-20ms"]["stats"]
-        sh_rss_ratio = (cz_s["peak_rss_mib_max"] or 1.0) / max(0.1, sh_s["peak_rss_mib_max"] or 1.0)
-        sh2_rss_ratio = (cz_s["peak_rss_mib_max"] or 1.0) / max(0.1, sh2_s["peak_rss_mib_max"] or 1.0)
-        ip_rss_ratio = (cz_s["peak_rss_mib_max"] or 1.0) / max(0.1, ip_s["peak_rss_mib_max"] or 1.0)
-        ip_cpu_ratio = (cz_s["expert_cpu_per_episode_ms"] or 1.0) / max(0.1, ip_s["expert_cpu_per_episode_ms"] or 1.0)
         lines.append(
-            f"1. **头部表现与统计显著性**：在 `max_steps={rmeta['max_steps_str']}` 下，三档带搜索 `icexiv craft-rl-v1` 全部位于总榜前列：`icexiv craft-rl-v1 (SH-Det 50ms)`（全集 **{sh_s['target_success_rate']*100:.1f}%** / 高难 **{sh_s['expert_target_success']*100:.1f}%**）、`icexiv craft-rl-v1 (SH-Det 20ms)`（全集 **{sh2_s['target_success_rate']*100:.1f}%** / 高难 **{sh2_s['expert_target_success']*100:.1f}%**）与 `icexiv craft-rl-v1 (PUCT 20ms)`（全集 **{ip_s['target_success_rate']*100:.1f}%** / 高难 **{ip_s['expert_target_success']*100:.1f}%**）；第三方第一名 `CraftZero 192` 为全集 **{cz_s['target_success_rate']*100:.1f}%** / 高难 **{cz_s['expert_target_success']*100:.1f}%**。"
-            f"全集 {n_total} 题上，三档 `icexiv craft-rl-v1` 搜索配置相对 `CraftZero 192` 差值分别为 **{fmt_diff_pp(sh50_cz_o['diff_pp'])}**（`p_holm={sh50_cz_o['p_holm']:.4f}`，**{sh50_cz_o['verdict_holm']}**）、**{fmt_diff_pp(sh20_cz_o['diff_pp'])}**（`p_holm={sh20_cz_o['p_holm']:.4f}`，**{sh20_cz_o['verdict_holm']}**）与 **{fmt_diff_pp(ip_cz_o['diff_pp'])}**（`p_holm={ip_cz_o['p_holm']:.4f}`，**{ip_cz_o['verdict_holm']}**）；"
-            f"高难 {n_expert} 题上，`icexiv craft-rl-v1 (SH-Det 20ms)` 相对 `CraftZero 192` 差值 **{fmt_diff_pp(sh20_cz_e['diff_pp'])}**（名义 95% CI `[{sh20_cz_e['ci_lo_pp']:+.2f}, {sh20_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh20_cz_e['p_holm']:.4f}`，**{sh20_cz_e['verdict_holm']}**），`icexiv craft-rl-v1 (SH-Det 50ms)` 差值 **{fmt_diff_pp(sh50_cz_e['diff_pp'])}**（名义 95% CI `[{sh50_cz_e['ci_lo_pp']:+.2f}, {sh50_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh50_cz_e['p_holm']:.4f}`，**{sh50_cz_e['verdict_holm']}**），`icexiv craft-rl-v1 (PUCT 20ms)` 差值 **{fmt_diff_pp(ip_cz_e['diff_pp'])}**（名义 95% CI `[{ip_cz_e['ci_lo_pp']:+.2f}, {ip_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={ip_cz_e['p_holm']:.4f}`，**{ip_cz_e['verdict_holm']}**）；三档 `icexiv craft-rl-v1` 搜索之间两两统计不可分辨。"
-            f"资源开销方面，`SH-Det 50ms`、`SH-Det 20ms` 与 `PUCT 20ms` 峰值内存分别仅 **{fmt_rss_short(sh_s['peak_rss_mib_max'])}**（比 CraftZero 低约 **{sh_rss_ratio:.0f} 倍**）、**{fmt_rss_short(sh2_s['peak_rss_mib_max'])}**（低约 **{sh2_rss_ratio:.0f} 倍**）与 **{fmt_rss_short(ip_s['peak_rss_mib_max'])}**（低约 **{ip_rss_ratio:.0f} 倍**），其中 `PUCT 20ms` 高难单局 CPU 核时仅 **{fmt_ms_short(ip_s['expert_cpu_per_episode_ms'])}**（低约 **{ip_cpu_ratio:.1f} 倍**）。"
+            f"1. **头部实测结果与统计检验**：在 `max_steps={rmeta['max_steps_str']}` 下，各主要在线搜索配置的全集 {n_total} 题 / 高难 {n_expert} 题达标率分别为：`icexiv craft-rl-v1 (SH-Det 50ms)` **{sh_s['target_success_rate']*100:.1f}% / {sh_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (SH-Det 20ms)` **{sh2_s['target_success_rate']*100:.1f}% / {sh2_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (PUCT 20ms)` **{ip_s['target_success_rate']*100:.1f}% / {ip_s['expert_target_success']*100:.1f}%**、`CraftZero 192` **{cz_s['target_success_rate']*100:.1f}% / {cz_s['expert_target_success']*100:.1f}%**。"
+            f"全集 {n_total} 题配对自助法（Holm-Bonferroni 校正）下，三档 `icexiv` 搜索相对 `CraftZero 192` 差值分别为 **{fmt_diff_pp(sh50_cz_o['diff_pp'])}**（`p_holm={sh50_cz_o['p_holm']:.4f}`，{sh50_cz_o['verdict_holm']}）、**{fmt_diff_pp(sh20_cz_o['diff_pp'])}**（`p_holm={sh20_cz_o['p_holm']:.4f}`，{sh20_cz_o['verdict_holm']}）与 **{fmt_diff_pp(ip_cz_o['diff_pp'])}**（`p_holm={ip_cz_o['p_holm']:.4f}`，{ip_cz_o['verdict_holm']}）；"
+            f"高难 {n_expert} 题上分别为 `SH-Det 50ms` **{fmt_diff_pp(sh50_cz_e['diff_pp'])}**（95% CI `[{sh50_cz_e['ci_lo_pp']:+.2f}, {sh50_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh50_cz_e['p_holm']:.4f}`，{sh50_cz_e['verdict_holm']}）、`SH-Det 20ms` **{fmt_diff_pp(sh20_cz_e['diff_pp'])}**（95% CI `[{sh20_cz_e['ci_lo_pp']:+.2f}, {sh20_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh20_cz_e['p_holm']:.4f}`，{sh20_cz_e['verdict_holm']}）与 `PUCT 20ms` **{fmt_diff_pp(ip_cz_e['diff_pp'])}**（95% CI `[{ip_cz_e['ci_lo_pp']:+.2f}, {ip_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={ip_cz_e['p_holm']:.4f}`，{ip_cz_e['verdict_holm']}）；三档 `icexiv` 搜索之间两两统计不可分辨。"
+            f"各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：`SH-Det 50ms` **{fmt_rss_short(sh_s['peak_rss_mib_max'])} / {fmt_ms_short(sh_s['expert_cpu_per_episode_ms'], '/局')}**、`SH-Det 20ms` **{fmt_rss_short(sh2_s['peak_rss_mib_max'])} / {fmt_ms_short(sh2_s['expert_cpu_per_episode_ms'], '/局')}**、`PUCT 20ms` **{fmt_rss_short(ip_s['peak_rss_mib_max'])} / {fmt_ms_short(ip_s['expert_cpu_per_episode_ms'], '/局')}**、`CraftZero 192`（4 线程）**{fmt_rss_short(cz_s['peak_rss_mib_max'])} / {fmt_ms_short(cz_s['expert_cpu_per_episode_ms'], '/局')}**。"
         )
     if "icexiv-pure-rl" in by_id:
         pr = by_id["icexiv-pure-rl"]["stats"]
         extra_pr = ""
         if pr_cz_o and pr_cz_e:
-            extra_pr += f"，与 `CraftZero 192` 的差值在全集（{fmt_diff_pp(pr_cz_o['diff_pp'])}，`p_holm={pr_cz_o['p_holm']:.4f}`）与高难（{fmt_diff_pp(pr_cz_e['diff_pp'])}，`p_holm={pr_cz_e['p_holm']:.4f}`）上均{pr_cz_o['verdict_holm']}"
+            extra_pr += f"；与 `CraftZero 192` 对比，全集差值 {fmt_diff_pp(pr_cz_o['diff_pp'])}（`p_holm={pr_cz_o['p_holm']:.4f}`，{pr_cz_o['verdict_holm']}），高难差值 {fmt_diff_pp(pr_cz_e['diff_pp'])}（`p_holm={pr_cz_e['p_holm']:.4f}`，{pr_cz_e['verdict_holm']}）"
         if sh50_pr_e and sh50_pr_o:
-            extra_pr += f"；叠加树搜索后 `icexiv craft-rl-v1 (SH-Det 50ms)` 可进一步带来全集 **{fmt_diff_pp(sh50_pr_o['diff_pp'])}**（`p_holm={sh50_pr_o['p_holm']:.4f}`）与高难 **{fmt_diff_pp(sh50_pr_e['diff_pp'])}**（`p_holm={sh50_pr_e['p_holm']:.4f}`）的显著增益"
+            extra_pr += f"；叠加树搜索后 `SH-Det 50ms` 相对 `Pure RL` 全集差值 **{fmt_diff_pp(sh50_pr_o['diff_pp'])}**（`p_holm={sh50_pr_o['p_holm']:.4f}`）、高难差值 **{fmt_diff_pp(sh50_pr_e['diff_pp'])}**（`p_holm={sh50_pr_e['p_holm']:.4f}`）"
         lines.append(
-            f"2. **零搜索纯策略网络定位**：`icexiv craft-rl-v1 (Pure RL)` 单步延迟 **{fmt_ms_short(pr['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pr['peak_rss_mib_max'])}**，在全集取得 **{md_pct(pr['target_success_rate'])}**、{n_expert} 道高难取得 **{md_pct(pr['expert_target_success'])}**（95% CI {fmt_ci_pct(pr['expert_target_ci'])}）{extra_pr}。"
+            f"2. **零搜索纯策略网络**：`icexiv craft-rl-v1 (Pure RL)` 单步延迟 **{fmt_ms_short(pr['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pr['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(pr['expert_cpu_per_episode_ms'], '/局')}**，全集达标率 **{md_pct(pr['target_success_rate'])}**、{n_expert} 道高难达标率 **{md_pct(pr['expert_target_success'])}**（95% CI {fmt_ci_pct(pr['expert_target_ci'])}）{extra_pr}。"
         )
     if "raphael-optimal" in by_id and "craftimizer-step-50ms" in by_id:
         ro = by_id["raphael-optimal"]["stats"]
         cs = by_id["craftimizer-step-50ms"]["stats"]
         lines.append(
-            f"3. **静态宏与无球色搜索在高难掉队**：`Raphael-RS Optimal`（峰值 {fmt_rss_short(ro['peak_rss_mib_max'])}）常规表现扎实，但高难达标率仅 **{md_pct(ro['expert_target_success'])}**；`Craftimizer Step 50ms` 高难仅 **{md_pct(cs['expert_target_success'])}**，在 7.55 水道均表现为“高完工、低品质、0% 达标”。"
+            f"3. **静态宏与确定性重规划在高难的实测表现**：`Raphael-RS Optimal`（峰值 {fmt_rss_short(ro['peak_rss_mib_max'])}，常规 37 题确定性求解）高难达标率为 **{md_pct(ro['expert_target_success'])}**；`Craftimizer Step 50ms`（2 线程 / 50ms / 60 步上限，树内不含随机分支与非 100% 技能）高难达标率为 **{md_pct(cs['expert_target_success'])}**；两者在 7.55 水道上均表现为高完工率与 0.0% 硬门槛达标率。"
         )
     if "artisan-standard" in by_id and "artisan-expert" in by_id:
         ast = by_id["artisan-standard"]["stats"]
         aex = by_id["artisan-expert"]["stats"]
         lines.append(
-            f"4. **Artisan 双引擎边界**：`Artisan Standard` 仅处理 {ast['recipes_effective_supported']} 道常规配方（达标率 **{md_pct(ast['target_success_rate'])}**，按规则得分 **{md_pct(ast['mean_utility'])}**）；`Artisan Expert` 仅覆盖 Lv90+ 的 {aex['expert_supported']} 道高难（达标率 **{md_pct(aex['expert_target_success'])}**，按规则得分 **{md_pct(aex['expert_utility'])}**，7.55 水道 **{md_pct(aex['aqueduct_target_success'])}**）。"
+            f"4. **Artisan 双引擎覆盖范围**：`Artisan Standard` 覆盖 {ast['recipes_effective_supported']} 道常规配方（达标率 **{md_pct(ast['target_success_rate'])}**，规则得分 **{md_pct(ast['mean_utility'])}**）；`Artisan Expert` 覆盖 Lv90+ 的 {aex['expert_supported']} 道高难（达标率 **{md_pct(aex['expert_target_success'])}**，规则得分 **{md_pct(aex['expert_utility'])}**，7.55 水道 **{md_pct(aex['aqueduct_target_success'])}**）。"
         )
     lines.append("")
 
     # --- Subsection 3.3: Objective Scoring & Multi-Tier Collectables ---
+    ref_st = solvers[0]["stats"]
+    n_hq = int(ref_st["hq_total"])
+    n_coll_t = int(ref_st["coll_tiers_total"])
+    n_cos_c = int(ref_st["cosmic_coll_total"])
+    n_hard = int(ref_st["hard_total"])
+    n_multi = int(ref_st["collectable_total"])
     lines.append("### 按配方真实品质规则综合得分（`mean_utility`）与多档收藏品分层\n")
     lines.append(
-        "严格二元最高目标达标率要求常规 HQ 配方达到 100% 满品、多档收藏品/宇宙探索达到最高金档。按游戏内真实品质规则计分（`mean_utility`）时：HQ 30 题按 FF14 官方非线性 HQ 概率查表得分；2/3 档收藏品（11 题）与宇宙探索（7 题）按阶梯得分（2 档 `0 / 0.5 / 1`，3 档 `0 / ⅓ / ⅔ / 1`）；硬门槛高难（8 题）低于 `min_quality` 归 0。详见图 9。\n"
+        f"严格二元最高目标达标率要求常规 HQ 配方达到 100% 满品、多档收藏品/宇宙探索达到最高金档。按游戏内真实品质规则计分（`mean_utility`）时：HQ {n_hq} 题按 FF14 官方非线性 HQ 概率查表得分；2/3 档收藏品（{n_coll_t} 题）与宇宙探索（{n_cos_c} 题）按阶梯得分（2 档 `0 / 0.5 / 1`，3 档 `0 / ⅓ / ⅔ / 1`）；硬门槛高难（{n_hard} 题）低于 `min_quality` 归 0。需要说明的是，不同求解器的内部优化目标存在差异（例如 `CraftZero` 以单阈值 `target_quality` 达标为优化目标，而 `icexiv-craft` 在收藏品/宇宙配方上默认启用多档阶梯效用）。详见图 9。\n"
     )
-    lines.append("| 求解器 | 全集达标率 | 全集规则得分 | 高难规则得分 | 18 题多档金档 / 保底 / 规则分 | HQ (30) 期望概率 | 多档收藏 (11) | 宇宙探索 (7) | 硬门槛 (8) |")
+    lines.append(f"| 求解器 | 全集达标率 | 全集规则得分 | 高难规则得分 | {n_multi} 题多档金档 / 保底 / 规则分 | HQ ({n_hq}) 期望概率 | 多档收藏 ({n_coll_t}) | 宇宙探索 ({n_cos_c}) | 硬门槛 ({n_hard}) |")
     lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     obj_ids = [
         "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms", "icexiv-pure-rl",
@@ -4227,7 +4321,7 @@ def write_report(
         st = s["stats"]
         c_s = (
             f"{md_pct(st['collectable_top_tier'])} / {md_pct(st['collectable_any_tier'])} / {md_pct(st['collectable_utility'])}"
-            + (f" ({st['collectable_supported']}/18)" if st["collectable_supported"] < 18 else "")
+            + (f" ({st['collectable_supported']}/{n_multi})" if st["collectable_supported"] < n_multi else "")
             if st["collectable_supported"] > 0 else "—"
         )
         def _cell(v: float | None, sup: int, tot: int) -> str:
@@ -4236,23 +4330,35 @@ def write_report(
             return f"{v*100:.1f}%" + (f" ({sup}/{tot})" if sup < tot else "")
         lines.append(
             f"| **{s['short']}** | {md_pct(st['target_success_rate'])} | **{md_pct(st['mean_utility'])}** | {md_pct(st['expert_utility'])} | "
-            f"{c_s} | {_cell(st['hq_mean_prob'], st['hq_supported'], 30)} | "
-            f"{_cell(st['coll_tiers_utility'], st['coll_tiers_supported'], 11)} | "
-            f"{_cell(st['cosmic_coll_utility'], st['cosmic_coll_supported'], 7)} | "
-            f"{_cell(st['hard_target_success'], st['hard_supported'], 8)} |"
+            f"{c_s} | {_cell(st['hq_mean_prob'], st['hq_supported'], n_hq)} | "
+            f"{_cell(st['coll_tiers_utility'], st['coll_tiers_supported'], n_coll_t)} | "
+            f"{_cell(st['cosmic_coll_utility'], st['cosmic_coll_supported'], n_cos_c)} | "
+            f"{_cell(st['hard_target_success'], st['hard_supported'], n_hard)} |"
         )
     lines.append("")
     if "icexiv-pure-rl" in by_id and "craftzero-192" in by_id:
         pr_st = by_id["icexiv-pure-rl"]["stats"]
         cz_st = by_id["craftzero-192"]["stats"]
+        ast_s = by_id.get("artisan-standard", {}).get("stats")
+        ro_s = by_id.get("raphael-optimal", {}).get("stats")
+        extra_u = ""
+        if ast_s and ro_s:
+            extra_u = (
+                f"；`Artisan Standard`（`{md_pct(ast_s['target_success_rate'])} → {md_pct(ast_s['mean_utility'])}`）"
+                f"与 `Raphael-RS Optimal`（`{md_pct(ro_s['target_success_rate'])} → {md_pct(ro_s['mean_utility'])}`）"
+                f"在该口径下体现了非满品高 HQ 概率及保底档位的得分贡献"
+            )
         lines.append(
-            f"- 按真实品质规则得分，`icexiv craft-rl-v1 (Pure RL)` 达到全集 **{md_pct(pr_st['mean_utility'])}** / 高难 **{md_pct(pr_st['expert_utility'])}**，超过 4 线程 `CraftZero 192`（全集 **{md_pct(cz_st['mean_utility'])}** / 高难 **{md_pct(cz_st['expert_utility'])}**）；同时 `Artisan Standard`（`87.8% → 96.3%`）、`Raphael-RS Optimal`（`55.1% → 68.9%`）在非满品但高 HQ 概率或达保底档的对局中体现出更贴近实机的质量水平。\n"
+            f"- 按真实品质规则得分，`icexiv craft-rl-v1 (Pure RL)` 为全集 **{md_pct(pr_st['mean_utility'])}** / 高难 **{md_pct(pr_st['expert_utility'])}**，`CraftZero 192` 为全集 **{md_pct(cz_st['mean_utility'])}** / 高难 **{md_pct(cz_st['expert_utility'])}**{extra_u}。\n"
         )
 
     # --- Section 4: 11-Zone Table ---
+    z_cnts = {zd["key"]: sum(1 for r in recipes if recipe_zone_key(r) == zd["key"]) for zd in ZONE_DEFS}
+    nor_desc = " / ".join(f"{zd['line1']} {z_cnts[zd['key']]}" for zd in ZONE_DEFS if not zd["highlight"])
+    exp_desc = " / ".join(f"{zd['csv'].replace('高难', '')} {z_cnts[zd['key']]}" for zd in ZONE_DEFS if zd["highlight"])
     lines.append("## 4. 按版本与高难区间目标达标率（11 分区）\n")
     lines.append(
-        f"11 个分区严格按 `is_expert` 与版本切分，互不重叠且与图 1、图 3、图 6 完全一致（37 道常规：2.x 5 / 3.x 6 / 4.x 5 / 5.x 4 / 6.x 6 / 7.x 11；19 道高难：5.x 天穹 3 / 5.51 辉煌 3 / 6.x 莫雯水城 4 / 7.x 宇宙探索 8 / 7.55 水道 1）。\n"
+        f"11 个分区按 `is_expert` 与版本切分，互不重叠且与图 1、图 3、图 6 一致（{n_normal} 道常规：{nor_desc}；{n_expert} 道高难：{exp_desc}）。\n"
     )
     z_hdr = " | ".join(zd["csv"] for zd in ZONE_DEFS)
     z_sep = " | ".join(":---:" for _ in ZONE_DEFS)
@@ -4283,7 +4389,8 @@ def write_report(
 
     # --- Section 5: System Resources ---
     lines.append("## 5. 系统资源占用对比（延迟 / CPU / 内存 / 线程 / 异常）\n")
-    lines.append("| 求解器 | 模式 | 延迟类型 | 均值延迟 | 单局耗时 | 全集单局 CPU | 高难单局 CPU | 总 CPU 核时 | 峰值 RSS (最大) | 峰值 RSS (均值) | 最大线程 | 非法 / 超时 / 触顶 |")
+    lines.append("> 单位说明：`step` 求解器展示单局 CPU（`/局`），`macro` 求解器展示单次求宏 CPU（`/宏`），均在排除 `broken` 及全超时配方的有效子集上取均值。\n")
+    lines.append("| 求解器 | 模式 | 延迟类型 | 均值延迟 | 单局耗时 | 全集单局/单宏 CPU | 高难单局/单宏 CPU | 总 CPU 核时 | 峰值 RSS (最大) | 峰值 RSS (均值) | 最大线程 | 非法 / 超时 / 触顶 |")
     lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for s in sorted(solvers, key=lambda x: (x["stats"]["peak_rss_mib_max"] or 1e9)):
         st = s["stats"]
@@ -4291,7 +4398,7 @@ def write_report(
         ep_s = "—" if (ep is None or s["mode"] == "macro") else f"{ep:.1f} ms"
         lines.append(
             f"| {s['short']} | `{s['mode']}` | {st['latency_kind']} | {fmt_ms_short(st['mean_latency_ms'])} | {ep_s} | "
-            f"{fmt_ms_short(st['mean_cpu_per_episode_ms'], '/局')} | {fmt_ms_short(st['expert_cpu_per_episode_ms'], '/局')} | "
+            f"{fmt_ms_short(st['mean_cpu_per_episode_ms'], st['cpu_unit'])} | {fmt_ms_short(st['expert_cpu_per_episode_ms'], st['cpu_unit'])} | "
             f"{st['total_cpu_core_ms']/1000.0:.1f} s | {fmt_rss_short(st['peak_rss_mib_max'])} | {fmt_rss_short(st['peak_rss_mib_mean'])} | "
             f"{st['max_threads']} | {st['illegal_count']} / {st['timeout_count']} / {st['max_steps_hits']} |"
         )
@@ -4299,10 +4406,10 @@ def write_report(
 
     # --- Section 6: Orb Sensitivity & Waterway 200ep ---
     if sens_rows or waterway:
-        lines.append("## 6. 球色模型敏感性对照与 7.55 水道 200 局高精测试\n")
+        lines.append("## 6. 球色权重敏感性对照与 7.55 水道 200 局高精测试\n")
         if sens_rows:
-            lines.append("### 6.1 球色模型敏感性：`dataset`（`cn_live_755` + 2-turn Robust HMM）vs `community`（社区标准球色 · 无 HMM）\n")
-            lines.append("下表检验将 6.x/7.x `cn_live_755` 校准分布与 2-turn Robust HMM 替换为社区标准球色后，9 个核心求解器在全集与高难上的达标率变化（Δ = 社区 − 校准；所列 95% CI 为未做多重比较校正的名义区间，保留 2 位小数）。\n")
+            lines.append("### 6.1 球色权重敏感性：`dataset`（`cn_live_755` 校准权重）vs `community`（社区标准权重）\n")
+            lines.append("两套口径均完整保留 11 态可观测 `Robust`（强韧，`Robust -> Sturdy` 100%）。下表检验将 6.x/7.x 常规及 `flag=1523` 配方的 `cn_live_755` 校准权重替换为社区标准权重后，9 个核心求解器在全集与高难上的达标率变化（Δ = 社区 − 校准；所列 95% CI 为未做多重比较校正的名义区间，保留 2 位小数）。\n")
             lines.append(f"| 求解器 | 高难 dataset | 高难 community | 高难 Δ (pp) | 高难名义 95% CI | 高难判定 | 全集 dataset | 全集 community | 全集 Δ (pp) | 全集名义 95% CI |")
             lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
             for r in sorted(sens_rows, key=lambda x: (-(x["expert"]["dataset_pct"] if x["has_expert"] else -1.0), x["solver_id"])):
@@ -4321,7 +4428,7 @@ def write_report(
 
         if waterway:
             lines.append("### 6.2 7.55 损毁的水道（`dt_7_55_aqueduct_5star`）200 局高精对照\n")
-            lines.append("对 6 个头部高难求解器在 `dt_7_55_aqueduct_5star` 上分别按 `dataset`（含 2-turn HMM）与 `community`（无 HMM）各跑同一组 200 个配对域分离种子；单求解器区间为 Wilson 95% CI。\n")
+            lines.append("对 6 个高难求解器配置在 `dt_7_55_aqueduct_5star` 上分别按 `dataset`（`cn_live_755` 权重）与 `community`（社区标准权重）各跑同一组 200 个配对域分离种子（均含 11 态可观测 `Robust -> Sturdy`）；单求解器区间为 Wilson 95% CI。\n")
             lines.append("| 求解器 | dataset 达标率 (Wilson 95% CI) | dataset 完工 / 均步数 | community 达标率 (Wilson 95% CI) | community 完工 / 均步数 | 触顶次数 |")
             lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
             ww_ids = sorted(
@@ -4340,39 +4447,23 @@ def write_report(
                 lines.append(f"| **{short}** | {ds_s} | {ds_m} | {cm_s} | {cm_m} | {hits} |")
             lines.append("")
 
-            # Exact pairwise tests on 200-episode waterway (paired McNemar + bootstrap CI if per-episode vectors exist, else Fisher exact fallback)
-            ww_cmp_rows: list[str] = []
-            for orb_key in ("dataset", "community"):
-                ranked_orb = sorted(
-                    [(sid, waterway[sid][orb_key]) for sid in ww_ids if orb_key in waterway[sid]],
-                    key=lambda x: -x[1]["target_success_rate"],
-                )
-                if len(ranked_orb) < 2:
-                    continue
-                s1, r1 = ranked_orb[0]
-                targets: list[tuple[str, dict[str, Any]]] = [ranked_orb[1]]
-                cz_pair = next(((sid, rec) for sid, rec in ranked_orb[1:] if sid == "craftzero-192"), None)
-                if cz_pair is not None and cz_pair[0] != ranked_orb[1][0]:
-                    targets.append(cz_pair)
-                n1 = by_id[s1]["short"] if s1 in by_id else s1
-                for s2, r2 in targets:
-                    n2 = by_id[s2]["short"] if s2 in by_id else s2
-                    res = compare_waterway_pair(r1, r2)
+            ww_tests = compute_waterway_tests(waterway, by_id)
+            if ww_tests:
+                lines.append("全量配对统计检验（预先指定全部 4 个 `icexiv` 配置对比 `CraftZero 192`，按球色口径分别执行 `m=4` 组 Holm-Bonferroni 校正；基于逐局结果执行精确配对 McNemar 检验与配对自助法 95% CI）：\n")
+                lines.append("| 球色口径 | 对比组 (A vs B) | 差值 (A−B) | 配对差值 95% CI | 分歧局 (仅A/仅B) | 原始 McNemar p | Holm 校正 p | 校正后判定 (α=0.05) |")
+                lines.append("| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
+                for wt in ww_tests:
                     ci_s = (
-                        f"[{res['ci_lo_pp']:+.2f}, {res['ci_hi_pp']:+.2f}]pp"
-                        if res["ci_lo_pp"] is not None else "—"
+                        f"[{wt['ci_lo_pp']:+.2f}, {wt['ci_hi_pp']:+.2f}]pp"
+                        if wt["ci_lo_pp"] is not None else "—"
                     )
-                    disc_s = f"{res['b_only_a']} / {res['c_only_b']}" if res["b_only_a"] is not None else "—"
-                    v_s = f"**{res['verdict']}**" if res["significant"] else res["verdict"]
-                    ww_cmp_rows.append(
-                        f"| `{orb_key}` | {n1} ({res['pct_a']:.1f}%) vs {n2} ({res['pct_b']:.1f}%) | "
-                        f"{res['diff_pp']:+.1f}pp | {ci_s} | {disc_s} | {res['p_value']:.4f} | {res['method_zh']} | {v_s} |"
+                    disc_s = f"{wt['b_only_a']} / {wt['c_only_b']}" if wt["b_only_a"] is not None else "—"
+                    vh = wt.get("verdict_holm", wt["verdict"])
+                    v_s = f"**{vh}**" if wt.get("significant_holm") else vh
+                    lines.append(
+                        f"| `{wt['orb']}` | {wt['solver_a']} ({wt['pct_a']:.1f}%) vs {wt['solver_b']} ({wt['pct_b']:.1f}%) | "
+                        f"{wt['diff_pp']:+.1f}pp | {ci_s} | {disc_s} | {wt['p_value']:.4f} | {wt['p_holm']:.4f} | {v_s} |"
                     )
-            if ww_cmp_rows:
-                lines.append("头部两两统计检验（不以两独立 Wilson 95% CI 重叠推论不显著；有逐局结果时用配对 McNemar + 配对自助法 95% CI，缺逐局向量时回退双侧 Fisher 精确检验）：\n")
-                lines.append("| 球色口径 | 对比组 (A vs B) | 差值 (A−B) | 配对差值 95% CI | 分歧局 (仅A/仅B) | 双侧 p 值 | 检验方法 | 判定 (α=0.05) |")
-                lines.append("| :---: | :--- | :---: | :---: | :---: | :---: | :--- | :--- |")
-                lines.extend(ww_cmp_rows)
                 lines.append("")
 
     # --- Section 7: Broken, Version Cutoffs & Action Boundaries ---
@@ -4419,14 +4510,14 @@ def write_report(
     lines.append("")
 
     lines.append("### 7.3 已知动作集边界\n")
-    lines.append("- **完整 38 动作支持范围**：`icexiv-craft`（`model-v1` / `craft-rl-v1.icxv`）完整支持全部 38 个技能（含 `FinalAppraisal` 最终确认、`TrainedEye` 工匠的神速技巧、`MaterialMiracle` 奇迹之材与 `StellarSteadyHand` 宇宙稳手），与统一权威模拟器 1:1 对齐；部分第三方求解器存在动作缺失（如 `Craftimizer` 缺 `StellarSteadyHand` 并禁用概率技能，`RURI G1 ONNX` 缺 `TrainedFinesse` 与 `StellarSteadyHand`，`BestCraft DP` 不含专家与宇宙技能）。")
-    lines.append("- **模拟器合法性过滤**：评测框架每步会向在线求解器下发当前合法动作列表；实际游戏客户端或桌面辅助工具中需由各工具自身的模拟器独立校验技能合法性。\n")
+    lines.append("- **38 动作覆盖情况**：`icexiv-craft`（`craft-rl-v1.icxv`）、`CraftZero`、`Artisan` 均支持 38 动作体系（在 `era_bis` 档位下 `HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye` 4 项因非专家证/同级配置未触发）；部分求解器仅建模子集动作（如 `Craftimizer` 不含 `StellarSteadyHand`/`MaterialMiracle` 且过滤非 100% 成功率技能，`RURI G1 ONNX` 词表不含 `TrainedFinesse`/`StellarSteadyHand`/`MaterialMiracle`，`BestCraft DP` 不含专家与宇宙探索技能）。")
+    lines.append("- **模拟器合法性过滤**：评测框架每步向在线求解器下发当前合法动作列表；实际游戏客户端或桌面辅助工具中需由各工具自身的模拟器校验技能合法性。\n")
 
     # --- Section 8: Limitations ---
     lines.append("## 8. 评测局限性说明\n")
-    lines.append("1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前球色（含 `sturdy_streak`），**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人手/宏操作延迟。对于 7.55 水道等容错极窄的高难配方，实际端到端表现会受状态感知质量影响。")
-    lines.append("2. **球色分布假设差异**：默认 `dataset` 口径中 6.x/7.x 常规及 flag=1523 配方采用 `icexiv-craft:cn_live_755` 校准分布与两回合 Robust HMM 假设，与部分第三方求解器（如 Raphael-RS、Craftimizer）的内置球色假设不同。本报告第 6 节已补充 `community` 社区标准球色（无 HMM）对照，以便独立评估该假设对核心结论的影响。")
-    lines.append("3. **训练分布与泛化区分**：`dt_7_55_aqueduct_5star` 属于 `icexiv-craft` 训练任务分布内的代表配方，评估其泛化能力时应结合其余 18 道高难（特别是 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城与 7.x 宇宙探索四星球）综合观察。\n")
+    lines.append("1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前 11 态可观测球色，**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人工/宏操作延迟。")
+    lines.append("2. **球色权重来源与敏感性对照**：默认 `dataset` 口径中 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重；第 6 节已提供切换为社区标准权重（`community`）的完整对照，两套口径均完整保留 11 态可观测 `Robust -> Sturdy` 规则。")
+    lines.append(f"3. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 {n_expert} 道高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城、7.x 宇宙探索及 `flag=1491` 纯强韧配方）及 37 道常规配方一并观察。\n")
 
     # --- Section 9: Figures & Artifacts ---
     lines.append("## 9. 图表与数据文件\n")
@@ -4440,7 +4531,7 @@ def write_report(
         (f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态全景矩阵（有效支持 / broken 静默失效 / 不支持）", f"{out.rel_charts}/fig2_all_solvers_faceted_timeline.png"),
         ("图 3：五大高难区完工率、平均品质比与最终达标率对比", f"{out.rel_charts}/fig3_completion_and_quality_timeline.png"),
         ("图 4：11 版本里程碑峰值内存 RSS 对比（对数纵轴）", f"{out.rel_charts}/fig4_memory_rss_timeline.png"),
-        ("图 5：11 版本里程碑求解延迟与单局等效 CPU 核时对比（对数纵轴）", f"{out.rel_charts}/fig5_latency_and_cpu_timeline.png"),
+        ("图 5：11 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）", f"{out.rel_charts}/fig5_latency_and_cpu_timeline.png"),
         ("图 6：11 分区数值热力图与高难达标率-峰值内存 Pareto 前沿（带 95% CI）", f"{out.rel_charts}/fig6_zone_heatmap_and_pareto.png"),
         (f"图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 {n_expert} 题步数分布", f"{out.rel_charts}/fig7_multi_metric_pareto.png"),
     ]
@@ -4710,7 +4801,7 @@ def write_dashboard(
     <button data-m="qual">平均品质比 (%)</button>
     <button data-m="rss">峰值内存 RSS (MiB)</button>
     <button data-m="lat">求解延迟 (ms)</button>
-    <button data-m="cpu">单局 CPU 核时 (ms/局)</button>
+    <button data-m="cpu">CPU 核时 (单局/单宏 ms)</button>
   </div>
   <div class="btn-group" style="margin-bottom:10px" id="preset-btns">
     <button data-p="hero">核心代表</button>
@@ -4748,8 +4839,8 @@ def write_dashboard(
 
 <section class="card" id="sens-card" style="display:none">
   <div class="card-title">
-    <h2>球色模型敏感性（dataset vs community）与 7.55 水道 200 局对照</h2>
-    <span class="meta">检验 cn_live_755 与 2-turn Robust HMM 对核心结论的影响</span>
+    <h2>球色权重敏感性（dataset vs community）与 7.55 水道 200 局对照</h2>
+    <span class="meta">检验 cn_live_755 校准权重与社区标准权重差异（均含 11 态可观测 Robust）</span>
   </div>
   <div class="table-scroll" style="margin-bottom:14px"><table id="sens-table"></table></div>
   <div class="table-scroll"><table id="ww-table"></table></div>
@@ -5028,7 +5119,7 @@ function renderSummaryTable() {{
   const cols = [
     ['short','求解器'],['version','版本'],['mode','模式'],['eff','有效/失效'],['tgt','全集达标 (95% CI)'],['util','规则得分'],['comp','完工率'],['qual','平均品质比'],
     ['exp_tgt','高难达标 (95% CI)'],['exp_steps','高难步数'],['hits','触顶'],['aq_tgt','7.55水道'],
-    ['lat','均值延迟'],['cpu_ep','单局CPU'],['rss_max','峰值RSS(MiB)'],
+    ['lat','均值延迟'],['cpu_ep','单局/单宏CPU'],['rss_max','峰值RSS(MiB)'],
   ];
   const sorted = [...DATA.solvers].sort((a, b) => {{
     const va = (state.sortKey === 'short' || state.sortKey === 'mode' || state.sortKey === 'version') ? a[state.sortKey] : a.stats[state.sortKey];
@@ -5043,7 +5134,7 @@ function renderSummaryTable() {{
     sorted.map(s => {{
       const st = s.stats;
       const cov = st.brk > 0 ? `${{st.eff}}/${{DATA.meta.n_total}} <span class="tag-brk">${{st.brk}}B</span>` : `${{st.eff}}/${{DATA.meta.n_total}}`;
-      return `<tr><td><span class="swatch" style="background:${{s.color}};margin-right:6px"></span><strong>${{s.short}}</strong></td><td class="mono" style="color:#475569;font-size:11.5px">${{s.version || '—'}}</td><td class="mono">${{s.mode}}</td><td class="mono">${{cov}}</td><td class="mono">${{fmtCi(st.tgt, st.tgt_ci)}}</td><td class="mono"><strong>${{st.util !== null ? st.util.toFixed(1)+'%' : '—'}}</strong></td><td class="mono">${{st.comp !== null ? st.comp.toFixed(1)+'%' : '—'}}</td><td class="mono">${{st.qual !== null ? st.qual.toFixed(1)+'%' : '—'}}</td><td class="mono">${{fmtCi(st.exp_tgt, st.exp_ci)}}</td><td class="mono">${{st.exp_steps !== null ? st.exp_steps.toFixed(1) : '—'}}</td><td class="mono">${{st.hits}}</td><td class="mono">${{st.aq_tgt !== null ? st.aq_tgt.toFixed(1)+'%' : '—'}}</td><td class="mono">${{fmtMetric('lat', st.lat)}}</td><td class="mono">${{fmtMetric('cpu', st.cpu_ep)}}</td><td class="mono">${{st.rss_max !== null ? st.rss_max.toFixed(1) : '—'}}</td></tr>`;
+      return `<tr><td><span class="swatch" style="background:${{s.color}};margin-right:6px"></span><strong>${{s.short}}</strong></td><td class="mono" style="color:#475569;font-size:11.5px">${{s.version || '—'}}</td><td class="mono">${{s.mode}}</td><td class="mono">${{cov}}</td><td class="mono">${{fmtCi(st.tgt, st.tgt_ci)}}</td><td class="mono"><strong>${{st.util !== null ? st.util.toFixed(1)+'%' : '—'}}</strong></td><td class="mono">${{st.comp !== null ? st.comp.toFixed(1)+'%' : '—'}}</td><td class="mono">${{st.qual !== null ? st.qual.toFixed(1)+'%' : '—'}}</td><td class="mono">${{fmtCi(st.exp_tgt, st.exp_ci)}}</td><td class="mono">${{st.exp_steps !== null ? st.exp_steps.toFixed(1) : '—'}}</td><td class="mono">${{st.hits}}</td><td class="mono">${{st.aq_tgt !== null ? st.aq_tgt.toFixed(1)+'%' : '—'}}</td><td class="mono">${{fmtMetric('lat', st.lat)}}</td><td class="mono">${{st.cpu_ep !== null ? fmtMetric('cpu', st.cpu_ep) + (s.mode === 'macro' ? '/宏' : '/局') : '—'}}</td><td class="mono">${{st.rss_max !== null ? st.rss_max.toFixed(1) : '—'}}</td></tr>`;
     }}).join('') + '</tbody>';
   tbl.querySelectorAll('th').forEach(th => {{
     th.onclick = () => {{
@@ -5176,16 +5267,15 @@ def write_mobile_report(
             f'<div class="kpi-tag" style="color:#2563EB">全集与高难榜首（全集 {xml_escape(verdict_s)}）</div>'
             f'<div class="kpi-val">{sh["target_success_rate"]*100:.1f}% / {sh["expert_target_success"]*100:.1f}%</div>'
             f'<div class="kpi-title">icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero 192</div>'
-            f'<div class="kpi-desc">19 道高难 {sh["expert_target_success"]*100:.1f}% vs {cz["expert_target_success"]*100:.1f}%（{fmt_diff_pp(sh_cz_exp["diff_pp"] if sh_cz_exp else None)}，95% CI {ci_s}）；SH-Det 20ms {sh2["expert_target_success"]*100:.1f}% / PUCT {ip["expert_target_success"]*100:.1f}%</div>'
+            f'<div class="kpi-desc">{n_expert} 道高难 {sh["expert_target_success"]*100:.1f}% vs {cz["expert_target_success"]*100:.1f}%（{fmt_diff_pp(sh_cz_exp["diff_pp"] if sh_cz_exp else None)}，95% CI {ci_s}）；SH-Det 20ms {sh2["expert_target_success"]*100:.1f}% / PUCT {ip["expert_target_success"]*100:.1f}%</div>'
             f'</div>'
         )
-        rss_ratio = (cz["peak_rss_mib_max"] or 1.0) / max(0.1, sh["peak_rss_mib_max"] or 1.0)
         cards_html_parts.append(
             f'<div class="kpi-card">'
-            f'<div class="kpi-tag" style="color:#0F4C81">低内存与算力 Pareto 前沿</div>'
+            f'<div class="kpi-tag" style="color:#0F4C81">内存与单局 CPU 核时实测</div>'
             f'<div class="kpi-val">{fmt_rss_short(sh["peak_rss_mib_max"])} / {fmt_rss_short(ip["peak_rss_mib_max"])}</div>'
-            f'<div class="kpi-title">icexiv craft-rl-v1 (SH-Det 50ms / PUCT 20ms)</div>'
-            f'<div class="kpi-desc">内存比 CraftZero 低 {rss_ratio:.0f} 倍 · 全集 {sh["target_success_rate"]*100:.1f}% / {ip["target_success_rate"]*100:.1f}%</div>'
+            f'<div class="kpi-title">SH-Det 50ms / PUCT 20ms vs CraftZero</div>'
+            f'<div class="kpi-desc">高难单局 CPU：{fmt_ms_short(sh["expert_cpu_per_episode_ms"], "/局")} / {fmt_ms_short(ip["expert_cpu_per_episode_ms"], "/局")} vs {fmt_ms_short(cz["expert_cpu_per_episode_ms"], "/局")}（RSS {fmt_rss_short(cz["peak_rss_mib_max"])}）</div>'
             f'</div>'
         )
     if "icexiv-pure-rl" in by_id:
@@ -5217,18 +5307,19 @@ def write_mobile_report(
     chart_specs = [
         ("fig1", "fig1_hero_timeline_target_success.png", f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难）", f"统一 max_steps={rmeta['max_steps_str']} 与 {rmeta['ep_normal_str']}/{rmeta['ep_expert_str']} 局，清晰标注版本断崖与 BestCraft 7.x 静默失效。"),
         ("fig2", "fig2_all_solvers_faceted_timeline.png", f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态全景矩阵", "区分彩色格（有效支持）、暗红斜纹 B（静默失效 broken）与浅灰斜纹（明确不支持），右侧展示有效覆盖、高难均值与峰值内存。"),
-        ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：五大高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在五大高难区的完工、品质与达标差异，直观呈现静态宏的伪完工现象与 BestCraft broken 断崖。"),
-        ("fig4", "fig4_memory_rss_timeline.png", "图 4：11 版本里程碑峰值内存 RSS（对数纵轴）", "对比 GiB 级大模型/搜索与 16 MiB 以下轻量原生方案的内存开销。"),
-        ("fig5", "fig5_latency_and_cpu_timeline.png", "图 5：11 版本里程碑求解延迟与单局等效 CPU 核时（对数纵轴）", "上栏对比单步延迟与整宏耗时，下栏按单局等效 CPU 核时公平对比算力成本。"),
-        ("fig6", "fig6_zone_heatmap_and_pareto.png", "图 6：11 分区数值热力图与高难-峰值内存 Pareto 前沿（含 95% CI）", "左图区分正常值、静默失效 B 与不支持；右图带配方级自助法 95% CI 竖向误差棒。"),
+        ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：五大高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在五大高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
+        ("fig4", "fig4_memory_rss_timeline.png", "图 4：11 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
+        ("fig5", "fig5_latency_and_cpu_timeline.png", "图 5：11 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
+        ("fig6", "fig6_zone_heatmap_and_pareto.png", "图 6：11 分区数值热力图与高难-峰值内存 Pareto 前沿（含 95% CI）", "左图区分正常值、0 进展失效 B 与不支持；右图带配方级自助法 95% CI 竖向误差棒。"),
         ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。"),
     ]
     if has_fig8:
         chart_specs.append(
-            ("fig8", "fig8_sensitivity_and_waterway.png", "图 8：球色模型敏感性对照与 7.55 水道 200 局高精测试", "左栏对比 dataset 与 community 两套球色模型下的高难达标率变化；右栏展示 7.55 水道 200 局及 Wilson 95% 置信区间。")
+            ("fig8", "fig8_sensitivity_and_waterway.png", "图 8：球色权重敏感性对照与 7.55 水道 200 局高精测试", "左栏对比 dataset 与 community 两套球色权重下的高难达标率变化；右栏展示 7.55 水道 200 局及 Wilson 95% 置信区间。")
         )
+    n_multi_m = int(solvers[0]["stats"]["collectable_total"])
     chart_specs.append(
-        ("fig9", "fig9_objective_scoring_and_tiers.png", "图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层", "对比二元最高目标达标率与按品质规则综合得分，拆解 18 道多档收藏品/宇宙探索的金档与保底分层以及 4 类品质目标分项表现。")
+        ("fig9", "fig9_objective_scoring_and_tiers.png", "图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层", f"对比二元最高目标达标率与按品质规则综合得分，拆解 {n_multi_m} 道多档收藏品/宇宙探索的金档与保底分层以及 4 类品质目标分项表现。")
     )
 
     figures_html_parts: list[str] = []
@@ -5270,7 +5361,7 @@ def write_mobile_report(
             f'  <td class="mono">{ex_steps}</td>'
             f'  <td class="mono">{st["max_steps_hits"]}</td>'
             f'  <td class="mono">{fmt_ms_short(st["mean_latency_ms"])}</td>'
-            f'  <td class="mono">{fmt_ms_short(st["mean_cpu_per_episode_ms"], "/局")}</td>'
+            f'  <td class="mono">{fmt_ms_short(st["mean_cpu_per_episode_ms"], st["cpu_unit"])}</td>'
             f'  <td class="mono">{fmt_rss_short(st["peak_rss_mib_max"])}</td>'
             f'</tr>'
         )
@@ -5309,7 +5400,7 @@ def write_mobile_report(
                     f'<td class="mono">{ex_s}</td><td class="mono">{ex_ci}</td><td>{xml_escape(ex["verdict"])}</td><td class="mono">{ov_s}</td></tr>'
                 )
             parts.append(
-                '<section class="table-card"><p class="table-note">dataset（cn_live_755 + 2-turn HMM）vs community（社区标准球色 · 无 HMM），Δ = 社区 − 校准。</p>'
+                '<section class="table-card"><p class="table-note">dataset（cn_live_755 校准权重）vs community（社区标准权重），两套口径均保留 11 态可观测 Robust，Δ = 社区 − 校准。</p>'
                 '<div class="table-scroll"><table><thead><tr><th class="sticky-col">求解器</th><th>高难变化</th><th>高难 95% CI</th><th>高难判定</th><th>全集变化</th></tr></thead>'
                 f'<tbody>{"".join(srows)}</tbody></table></div></section>'
             )
@@ -5327,8 +5418,8 @@ def write_mobile_report(
                     f'<td class="mono">{ds_s}</td><td class="mono">{cm_s}</td><td class="mono">{hits}</td></tr>'
                 )
             parts.append(
-                '<section class="table-card"><p class="table-note">7.55 损毁的水道（dt_7_55_aqueduct_5star）200 局高精对照，区间为 Wilson 95% CI。</p>'
-                '<div class="table-scroll"><table><thead><tr><th class="sticky-col">求解器</th><th>dataset (含 HMM)</th><th>community (无 HMM)</th><th>触顶</th></tr></thead>'
+                '<section class="table-card"><p class="table-note">7.55 损毁的水道（dt_7_55_aqueduct_5star）200 局高精对照（均含 11 态可观测 Robust），区间为 Wilson 95% CI。</p>'
+                '<div class="table-scroll"><table><thead><tr><th class="sticky-col">求解器</th><th>dataset (校准权重)</th><th>community (社区权重)</th><th>触顶</th></tr></thead>'
                 f'<tbody>{"".join(wrows)}</tbody></table></div></section>'
             )
         sens_section_html = "\n".join(parts)
@@ -5423,7 +5514,7 @@ def write_mobile_report(
       <table>
         <thead><tr>
           <th class="sticky-col">求解器</th><th>模式</th><th>有效覆盖</th><th>全集达标</th><th>规则得分</th><th>完工率</th>
-          <th>高难 ({n_expert}) & 95% CI</th><th>高难步数</th><th>触顶</th><th>均值延迟</th><th>单局 CPU</th><th>峰值 RSS</th>
+          <th>高难 ({n_expert}) & 95% CI</th><th>高难步数</th><th>触顶</th><th>均值延迟</th><th>单局/单宏 CPU</th><th>峰值 RSS</th>
         </tr></thead>
         <tbody>{''.join(summary_rows_html)}</tbody>
       </table>
@@ -5495,7 +5586,7 @@ document.addEventListener('DOMContentLoaded', () => {{
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Generate charts (fig1-fig8), statistical tables, REPORT.md, dashboard.html, and report.html from benchmark JSONs.",
+        description="Generate charts (fig1-fig9), statistical tables, REPORT.md, dashboard.html, and report.html from benchmark JSONs.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH, help="Path to recipes_2x_to_7x.json.")

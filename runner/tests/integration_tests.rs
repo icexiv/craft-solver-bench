@@ -471,7 +471,7 @@ fn test_utility_hq_table_and_hard_threshold_scoring() {
 fn test_load_real_dataset_all_56_recipes_both_profiles() {
     let ds = DatasetFile::load(&dataset_path()).expect("dataset load failed");
     assert_eq!(ds.recipes.len(), ds.recipe_count);
-    assert_eq!(ds.recipes.len(), 56);
+    assert_eq!(ds.recipes.len(), 57);
     assert_eq!(ds.seed_protocol.episode_seeds.len(), 200);
 
     for profile in ["era_bis", "current_lv100"] {
@@ -1815,4 +1815,73 @@ fn test_proc_monitor_instant_finish_and_rng_and_standard_markov_zero_weight() {
         let v = rng.next_f32();
         assert!((0.0..1.0).contains(&v), "next_f32 out of [0, 1): {v}");
     }
+}
+
+#[test]
+fn test_step_graceful_timeout_and_no_action_not_mislabeled_illegal() {
+    // Episode #0: returns graceful TimedOut (ok=true, action=null, solver_status="TimedOut") -> timeout_count += 1, illegal_count == 0
+    // Episode #1: returns graceful no_action (ok=true, action=null, reason="no_action") -> timeout_count == 0, illegal_count == 0
+    // Episode #2: returns unannotated action=null (ok=true, action=null) -> illegal_count += 1
+    let py_step = r##"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "mock-timeout", "solver_name": "Mock Timeout",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicSynthesis"], "version": "0.1"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        ep = msg["episode_id"]
+        if ep.endswith("#0"):
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": None, "solver_status": "TimedOut", "solve_wall_us": 1000}), flush=True)
+        elif ep.endswith("#1"):
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": None, "reason": "no_action", "solve_wall_us": 1000}), flush=True)
+        else:
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": None, "solve_wall_us": 1000}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+    let cmd = format!("python3 -u -c '{}'", py_step.replace('\'', "'\"'\"'"));
+    let cfg = RunConfig {
+        dataset_path: dataset_path(),
+        profile: "era_bis".to_string(),
+        solver_cmd: cmd,
+        solver_id: "mock-timeout".to_string(),
+        solver_label: "Mock Timeout".to_string(),
+        episodes_normal: 3,
+        episodes_expert: 1,
+        budget_ms: 50,
+        macro_budget_ms: 2000,
+        prepare_timeout_ms: 5000,
+        step_timeout_grace_ms: 500,
+        macro_timeout_grace_ms: 1000,
+        hello_timeout_ms: 5000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_recipe: false,
+        only_recipes: Some(vec!["arr_2_0_normal_lv50".to_string()]),
+        max_steps: 250,
+        sample_interval_ms: 15,
+        force_specialist: false,
+        condition_model_override: None,
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+    };
+    let rep = run_benchmark(&cfg).expect("mock-timeout benchmark failed");
+    let r = &rep.per_recipe[0];
+    assert_eq!(r.episodes_run, 3);
+    assert_eq!(r.timeout_count, 1, "graceful TimedOut must increment timeout_count");
+    assert_eq!(r.illegal_count, 1, "only unannotated action=null must increment illegal_count");
+    assert_eq!(r.max_steps_hits, 0);
+    assert_eq!(r.effective_status, EffectiveStatus::Supported);
 }

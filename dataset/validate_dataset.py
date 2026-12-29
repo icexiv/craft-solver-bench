@@ -180,10 +180,10 @@ def main() -> int:
 
     # 1. Top-level checks
     check(dataset.get("recipe_count") == len(recipes), f"recipe_count mismatch: {dataset.get('recipe_count')} != {len(recipes)}")
-    check(len(recipes) == 56, f"Expected exactly 56 distinct recipes (37 normal/master + 19 expert), got {len(recipes)}")
+    check(len(recipes) == 57, f"Expected exactly 57 distinct recipes (37 normal/master + 20 expert), got {len(recipes)}")
     normal_cnt = sum(1 for r in recipes if not r.get("is_expert"))
     expert_cnt = sum(1 for r in recipes if r.get("is_expert"))
-    check(normal_cnt == 37 and expert_cnt == 19, f"Expected 37 normal + 19 expert recipes, got {normal_cnt} normal + {expert_cnt} expert")
+    check(normal_cnt == 37 and expert_cnt == 20, f"Expected 37 normal + 20 expert recipes, got {normal_cnt} normal + {expert_cnt} expert")
     check("current_lv100" in profiles, "Missing current_lv100 player stat profile")
 
     # 2. Seed protocol checks

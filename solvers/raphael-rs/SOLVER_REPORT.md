@@ -103,13 +103,13 @@ env -u NIX_LDFLAGS -u NIX_CFLAGS_LINK -u NIX_CFLAGS_COMPILE \
 | 类别 | 内置 `raphael-data` | 自定义参数输入 | 实际可用性 |
 | --- | --- | --- | --- |
 | 5.x / 6.x / 7.x 普通 & 秘籍配方 | 完整覆盖（含至 7.4/7.55 共 800 条 `RLVLS`） | 支持 `--custom-recipe` + `--override-base-increases` 或直接构造 `raphael_sim::Settings` | **强项**：可稳定求出全局确定性最优静态宏 |
-| 5.x 天穹街高难（如 `34473`） | 仅存数值与 `is_expert: true`，**丢失 `ConditionsFlag`** | 数值可输入，球色分布无法输入 | **不可用**：静态宏满配仅 7298/15474（47.2%） |
-| 7.55 损毁的水道高难（如 `38246`） | 同上，收录于 `recipes.rs`（rLvl 776） | 数值可输入，球色分布无法输入 | **不可用**：静态宏仅 16251/31520（51.6%），开专精也仅 17662/31520（56.0%），远低于 31500 门槛 |
-| 7.x 宇宙探索（含 `StellarSteadyHand`） | 完整收录 `STELLAR_MISSIONS` 与稳手次数（如 `37520`, `37506`） | 支持 `--stellar-steady-hand`（CLI 上限截断 3，crate 支持 `u8`） | **部分强项**：数值足够用静态宏+宇宙稳手压线的任务表现极好（如 `37520` 22 步满品）；强依赖高难特球/仓促博弈的极难任务仍不适用 |
+| 5.x 天穹街高难（如 `34473`） | 存数值与 `is_expert: true`，不含 `ConditionsFlag` | 数值可输入，不含球色分布参数 | 静态宏实测品质 7298/15474（47.2%） |
+| 7.55 损毁的水道高难（如 `38246`） | 同上，收录于 `recipes.rs`（rLvl 776） | 数值可输入，不含球色分布参数 | 静态宏实测品质 16251/31520（51.6%），开启专精为 17662/31520（56.0%） |
+| 7.x 宇宙探索（含 `StellarSteadyHand`） | 完整收录 `STELLAR_MISSIONS` 与稳手次数（如 `37520`, `37506`） | 支持 `--stellar-steady-hand`（CLI 上限截断 3，crate 支持 `u8`） | 静态宏+宇宙稳手可达标的配方可求满品最优解（如 `37520` 22 步满品）；依赖高难特殊球或概率技能的配方品质受静态宏边界限制 |
 
-### 4.2 确定性静态宏的硬边界与断崖
+### 4.2 确定性静态宏的建模边界
 
-1. **球色建模缺失**：`raphael_sim::Condition` 仅定义 4 种状态（`Normal` / `Good` / `Excellent` / `Poor`）；高难 6 种特殊球（`Centered` 安定、`Sturdy` 结实、`Pliant` 高效、`Malleable` 大进展、`Primed` 长持续、`GoodOmen` 好兆头）在模拟器、数据提取器与求解器中均不存在。`Recipe.is_expert` 在整个代码库中**唯一的作用就是禁用 `TrainedEye`**。
+1. **球色建模范围**：`raphael_sim::Condition` 定义 4 种常规状态（`Normal` / `Good` / `Excellent` / `Poor`）；高难 7 种特殊球（`Centered` 安定、`Sturdy` 结实、`Pliant` 高效、`Malleable` 大进展、`Primed` 长持续、`GoodOmen` 好兆头、`Robust` 强韧）不在其模拟器与求解器模型内。`Recipe.is_expert` 在代码中用于禁用 `TrainedEye`。
 2. **非 100% 技能硬拒绝**：`RapidSynthesis`、`HastyTouch`、`DaringTouch` 在 `precondition` 中硬编码检查 `stellar_steady_hand() != 0`，否则直接返回 `ActionError::UnreliableAction`。高难核心技能 `CarefulObservation`（设计变动）未实现。
 3. **不支持残局/在线续算**：`MacroSolver::solve` 写死了从 `SimulationState::new` 起步，无法从任意制作中状态（剩余耐久/CP/Buff/实时球色）在线求下一步动作；也不支持肝武/宇宙工具的 `Good 1.75×` 被动，也不支持多档收藏/宇宙三档期望效用目标。
 4. **数值与接口硬限**：
@@ -137,7 +137,7 @@ env -u NIX_LDFLAGS -u NIX_CFLAGS_LINK -u NIX_CFLAGS_COMPILE \
   - 通过 `AtomicFlag` 挂独立定时器线程实现硬超时中断（返回 `SolverException::Interrupted`），避免高难满品全搜索卡死或 OOM。
   - 在评测 harness 中同时记录 `backload_progress = false`（精确最优基线）与 `backload_progress = true`（低内存工程模式），并通过 `solver.runtime_stats()` 直接采样节点数与 DP 状态数。
 - **输出映射**：
-  - 将返回的 `Vec<raphael_sim::Action>` 逐一映射到 `icexiv_craft::ExpertAction`（34 个通用/专精/宇宙动作完全 1:1 对应；`raphael_sim::Action::TrainedEye` 单独处理或在高难基准中已禁用），再送入统一模拟器（`icexiv-craft::craft-sim`）做多随机种子回放评测（含普通球序与高难特球序下的真实成功率、平均品质、档位达成率）。
+  - 将返回的 `Vec<raphael_sim::Action>` 逐一映射到统一评测协议的 38 个标准动作（`raphael_sim::Action` 覆盖其中 35 个，不含 `CarefulObservation`、`MaterialMiracle` 与 `FinalAppraisal` 外的其余映射一一对应），再送入统一模拟器做多随机种子回放评测（记录常规与高难球序下的完工率、达标率、平均品质与档位达成率）。
 
 ### 5.2 方案 B：CLI 胶水调用（适合零编译跨语言 benchmark 脚本）
 

@@ -346,6 +346,14 @@ pub struct StepResp {
     #[serde(default)]
     pub iterations: Option<u64>,
     #[serde(default)]
+    pub timed_out: Option<bool>,
+    #[serde(default)]
+    pub truncated: Option<bool>,
+    #[serde(default)]
+    pub solver_status: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
     pub notes: Option<String>,
     #[serde(default)]
     pub error: Option<String>,

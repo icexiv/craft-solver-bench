@@ -155,18 +155,18 @@ env -u NIX_CFLAGS_COMPILE -u NIX_CFLAGS_LINK -u NIX_LDFLAGS \
 | 普通配方（Lv50–100） | 完整（13,892 条，`rlvl 0..799`） | 完整（含 `TrainedEye`、4 球强制回退白球） | `default_condition_probs` + 宇宙四球特判 | Lv100 覆盖充分；`job_level < 50`、`quality=0`、`max_level_scaling != 0` 未进入训练池 |
 | 5.x 天穹街高难（Lv80） | 56 条（`rlvl 481, 511–516`） | 完整 | `conditions.rs` 已收录 Grade 2/3/4 实测表 | 规则与接口可跑通，但 `exit44_soup` 主采样偏重 Lv100，旧版本仅少量覆盖 |
 | 6.x 无人岛/肝武高难（Lv90） | 48 条（`rlvl 611, 621, 641–644`） | 完整 | `conditions.rs` 已收录无人岛与 6.x 肝武共 10 组 | 同上，可跑通但非核心门控集 |
-| 7.x 损毁的水道高难（Lv100） | 8 条（`38246..38253`, `rlvl=776`, `flag=1523`） | 完整支持 1523 全部球色含 `Robust=10` | **未收录进社区表**，回退到 `teamcraft` 近似均匀分布 | 接口跑通正常；但 `Robust` 在 CraftZero 中是可观测球色而非隐状态 HMM |
+| 7.x 损毁的水道高难（Lv100） | 8 条（`38246..38253`, `rlvl=776`, `flag=1523`） | 完整支持 1523 全部球色含 `Robust=10` | 内置目录未单独收录社区权重表，HTTP 模式下回退到 `teamcraft` 近似均匀分布；Rust crate 适配器可直接注入评测数据集的精确权重 | 接口跑通正常；原生支持 11 种可观测球色（含 `Robust -> Sturdy` 100% 转移） |
 | 7.x 宇宙探索（月/法/奥/奥克） | 1,584 条（含 432 高难、184 条带稳手） | 完整支持 `StellarSteadyHand`、`MaterialMiracle`、专家 3 技 | 收录 50 组社区实测表 + `MIRACLE_DIST` 6 球覆写 | **核心训练与门控主战场**（`val_7x` 18 组均来自 7.x Lv100） |
 
-### 明确不支持或会触发退化的边界
+### 实现边界与参数约束
 
-1. **`u16` 数值上限静默退化**：`ScenarioOracle::new_with_cache` 判断 `progress/target_quality/durability/cp <= 65535`。任意一项超过 `65535` 时 `handle_norm` 变为 `None`，不会报错，但 `qub` 坍塌为当前品质、`slb` 恒为 `255`，神经网络 12 维符号特征失真，Raphael 接管彻底关闭；`progress > 65535` 时还会失去 `CoreFinishSolver` 加速。
-2. **80 步硬截断**：`build_context` 将 `max_steps` 写死为 `80`，`state.step >= 80` 直接按终局返回 `action: null`。
-3. **HTTP 层不支持传入自定义球色概率分布**：`/advise` 仅接受 `conditions_flag` 位掩码，具体概率由 `calibrated()` 查表写死（无法注入自定义转移矩阵、无法传入 `RobustHmm` 连续结实计数 `sturdy_streak`、无法关闭普通四球的 `force_normal`）。
-4. **单阈值目标函数**：优化目标为 `P(quality >= target_quality) * (1 - 0.001 * step)`（未达标即 0 分），不支持收藏品多档期望收益最大化或“尽量拉高连续品质”目标。
-5. **专家制作图与设计变动限制**：HTTP 协议没有 `delineations` 字段，内部固定为 `3`；`CarefulObservation` 在网络先验中被 `-25.0` 硬抑制，除唯一合法动作外几乎不会被选中。
-6. **Raphael 原生表不含 `MaterialMiracle` 与 `FinalAppraisal`**：两者仅在 CraftZero 模拟器与外层前缀搜索（`solve_with_final_appraisal` 最多 2 层深度 / 24 次子调用）中处理，不参与 `PersistentSolver` 的 QUB/SLB 预计算。
-7. **并发与内存上限**：`craftzero-serve` 用单把全局 `Mutex<InferenceEngine>` 串行处理请求，无并发推理能力；内部场景缓存上限 `MAX_SCENARIO_CACHE = 8`，但在 `specialist=true` 且 `ssh > 0` 的高难配方下，仅 2 个场景即可吃到 ~5.7 GiB RSS，连续切换 8 个此类场景有 OOM 风险。
+1. **`u16` 数值上限**：`ScenarioOracle::new_with_cache` 判断 `progress/target_quality/durability/cp <= 65535`。任意一项超过 `65535` 时 `handle_norm` 返回 `None`（不报错），`qub` 取当前品质、`slb` 取 `255`，同时关闭 Raphael 接管；`progress > 65535` 时不使用 `CoreFinishSolver`。
+2. **80 步默认上限（HTTP 服务端）**：`build_context` 将 `max_steps` 设为 `80`，`state.step >= 80` 按终局返回 `action: null`（Rust crate 适配器可通过 `RecipeSpec` 配置 `max_steps`）。
+3. **HTTP 层球色配置范围**：`/advise` 接受 `conditions_flag` 位掩码，具体概率由 `calibrated()` 查表确定（不支持在 HTTP 层注入自定义转移概率或关闭普通四球的 `force_normal`）；通过 Rust crate 适配器可直接传入自定义 `condition_probs`。
+4. **单阈值目标函数**：优化目标为 `P(quality >= target_quality) * (1 - 0.001 * step)`（未达 `target_quality` 计 0 分），面向单阈值达标率而非多档收藏品期望权重。
+5. **专家制作图与设计变动设置**：HTTP 协议不含 `delineations` 字段，内部固定为 `3`；`CarefulObservation` 在网络先验中带有 `-25.0` logit 偏移，通常仅在唯一合法动作时被选中。
+6. **Raphael 预计算表的技能边界**：`MaterialMiracle` 与 `FinalAppraisal` 由 CraftZero 模拟器与外层前缀搜索（`solve_with_final_appraisal` 最多 2 层深度 / 24 次子调用）处理，不进入 `PersistentSolver` 的 QUB/SLB 预计算。
+7. **并发与缓存占用**：`craftzero-serve` 使用全局 `Mutex<InferenceEngine>` 串行处理请求；内部场景缓存上限 `MAX_SCENARIO_CACHE = 8`，在 `specialist=true` 且 `ssh > 0` 的高难配方下，单个场景表可占 1–3 GiB RSS，批量离线评测建议按配方释放缓存。
 
 ### 离线自定义配方调用能力
 
@@ -197,8 +197,8 @@ env -u NIX_CFLAGS_COMPILE -u NIX_CFLAGS_LINK -u NIX_LDFLAGS \
 | `7` | `Malleable` | 大进展（进展 1.5×） | `1` | `Good` | 高品质 |
 | `2` | `Excellent` | 最高品质（下步必 Poor） | `8` | `Primed` | 长持续（Buff +2） |
 | `3` | `Poor` | 低品质 | `9` | `GoodOmen` | 好兆头（下步必 Good） |
-| `4` | `Centered` | 安定（成功率 +25%） | `10` | `Robust` | 强结实（耐久减半，下步必 Sturdy） |
-| `5` | `Sturdy` | 结实（耐久减半） | | | |
+| `4` | `Centered` | 安定（成功率 +25%） | `9` | `GoodOmen` | 好兆头（下步必 Good） |
+| `5` | `Sturdy` | 结实（耐久减半） | `10` | `Robust` | 强韧（耐久减半，下步必 Sturdy） |
 
 动作 ID `0..=37` 完整表见 `repo/docs/serve-api.md`。
 
@@ -213,13 +213,12 @@ env -u NIX_CFLAGS_COMPILE -u NIX_CFLAGS_LINK -u NIX_LDFLAGS \
      - 可直接把 Benchmark 题目源的精确 `ConditionWeights` 写入 `RecipeSpec.condition_probs` 与 `force_normal`，消除不同球色先验带来的评测偏差；
      - 可按题目分组复用 `Arc<MidstateSolver>` + `oracle.fork_worker()`，参考 `craftzero-bench` 用 `std::thread::scope` 开多 OS 线程并行跑多种子（切勿在外层 Rayon 中持写锁调用 `PersistentSolver`，会死锁）；
      - 每组题目跑完立刻 `drop(oracle)` 释放数 GB 的 `BumpPool`，避免服务端 8 场景 LRU 常驻爆内存。
-2. **动作空间对齐（35 vs 38）**
-   - `icexiv-craft` 的 `ExpertAction` 为 35 动作，比 CraftZero 少 `FinalAppraisal (29)`、`TrainedEye (36)`、`MaterialMiracle (37)`。
-   - 若统一评测集限定 35 动作：在 `state` 中保持 `material_miracle_available=false`、`material_miracle_remaining_seconds=0.0`；若评测非高难低级配方或需禁用最终确认/神速，在适配器层屏蔽动作 29/36（或在评测模拟器侧决定是否开放 `FinalAppraisal`）。
-   - 注意命名差异：`MastersMend` ↔ `MasterMend`、`WasteNotII` ↔ `WasteNot2`；建议全程用数值 ID 映射表，避免字符串拼写分歧。
-3. **球色与零作弊信息隔离（非常关键）**
-   - `icexiv-craft` 为 10 球（`0..=9`），对 7.x `flag=1523` 的 `Robust` 采用隐状态 `RobustHmm`，玩家与求解器只能观测到 `Sturdy`（不提前知道是否为强结实首回合）。
-   - 适配器映射状态时，**严禁将评测环境的隐藏 `Robust` 状态转成 `condition=10` 传给 CraftZero**，必须按实机可观测界面统一传 `condition=5 (Sturdy)`，否则 CraftZero 会获得其他求解器没有的“预知下一回合必结实”优势。
+2. **动作空间对齐（完整 38 动作）**
+   - 统一基准模拟器与 CraftZero 均支持完整 38 个技能（ID `0..=37`，含 `FinalAppraisal (29)`、`TrainedEye (36)`、`MaterialMiracle (37)`、`StellarSteadyHand`）。
+   - 注意命名映射差异：`MastersMend` ↔ `MasterMend`、`WasteNotII` ↔ `WasteNot2`；适配器通过显式映射表对接，确保与协议名称完全一致。
+3. **球色对齐（11 种可观测状态球）**
+   - 统一基准模拟器与 CraftZero 均支持 FFXIV 全部 11 种客户端可观测状态球（`0..=10`，包含 `Robust = 10` 强韧及其确定性转移 `Robust -> Sturdy`）。
+   - 适配器直接 1:1 映射全部 11 种球色，并可通过 `RecipeSpec.condition_probs` 接收数据集提供的精确球色分布。
 4. **会话模式与缓存参数**
    - 走 HTTP 完整对局评测时，必须设置 `"state_source": "live"` 并为每局分配唯一 `"craft_id"`，同时每步回传上一步实际执行的 `"observed_action"`；不要误用 `"preview"`（会禁用树复用与 Raphael `mpc_handoff`，显著拉低真实表现）。
    - 批量评测开启 `--cache-dir <bench_cache>` 并合理设置 `--threads 4..8`（避免 32 核下 Tokio 与 Rayon 线程过度争抢），且务必按 `(recipe, stats, target_quality)` 聚类排序后再依次请求，最大化复用预计算表。

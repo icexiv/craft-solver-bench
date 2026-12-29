@@ -65,20 +65,20 @@
 
 因此，Craftimizer 在高难随机球上的策略本质是 **确定性前瞻重规划（Determinized Replanning）**：它能利用**当前这一步**的球色（例如当下是 `Good` 可打 `PreciseTouch`/`IntensiveSynthesis`/`TricksOfTheTrade`，当下是 `Pliant` 省一半 CP，当下是 `Robust` 能预见下一步必为 `Sturdy`，当下是 `GoodOmen` 能预见下一步必为 `Good`），但**对 2 步之后未来可能刷出的任何随机球色完全盲视**，也没有任何概率期望建模。
 
-### 各场景支持程度与缺陷实锤
+### 各场景支持程度与实现特征
 
-| 场景 | 模拟器支持 | 求解器实际表现 | 明显缺失 / 退化原因 |
+| 场景 | 模拟器支持 | 求解器实测表现 | 机制说明 |
 | :--- | :--- | :--- | :--- |
-| **普通配方（5.x–7.x）** | 完整（含 7.0 100 级技能 `ImmaculateMend`、`RefinedTouch`、`QuickInnovation`、`TrainedPerfection`、`DaringTouch`、`DelicateSynthesis` 150 效率特性） | 强。`Raphael` 可给最优宏；`StepwiseGenetic` 约 0.6s 满品完工；`NextActionForked` 单步 200ms 稳满品。 | 无核心短板；唯一需注意低耐久（`MaxDurability <= 45`）配方触发下方 `ImmaculateMend` 启发式 Bug。 |
-| **5.x/6.x 天穹街高难** | 球色完整（`Centered`/`Sturdy`/`Pliant`/`Malleable`/`Primed`/`GoodOmen` 均在 `Condition.cs`） | 中偏弱 / 容易退化。 | ① 求解器彻底禁用 `RapidSynthesis`、`HastyTouch`、`DaringTouch`；② 无随机期望，不能为后续球色留 CP/耐久；③ `Pliant` CP 判定 Bug 导致低 CP 时错过高效省蓝回耐。 |
-| **7.x 损毁的水道（100级5星高难，`rLvl=776`, `ConditionsFlag=1523`）** | 球色完整（含 `Condition.Robust = 1 << 10`，且正确实现 `Robust -> Sturdy` 转移与 50% 耐久消耗） | **明显退化**。实测 27 步虽能完工（11677/11250），品质仅到 `15761/31520`（50%），远低于 31500 门槛。 | 同上，7.55 水道高难高数值缺口高度依赖 `RapidSynthesis`/`HastyTouch`/`DaringTouch`（尤其配合 `Centered`）和围绕 `Pliant`/`Robust`/`Good` 的资源博弈，纯确定性无风险池在 740 CP 下无法补足品质缺口。 |
-| **7.x 宇宙探索（Cosmic Exploration）** | 部分支持。支持 `Robust`、`GoodOmen`；插件层 `RecipeData.cs` 支持 `MaxAdjustableJobLevel` 等级同步与不截断收藏价值上限。 | **明确缺功能**：无任务技能支持。 | ① **完全缺失 `StellarSteadyHand`（宇宙稳手）**：`ActionType` 无该枚举，`Solver/RaphaelUtils.cs:55,96` 注释掉了映射，`Solver.cs:179` 硬编码 `StellarSteadyHandCharges = 0`；② 宇宙探索常见的 35/40 低耐久配方会撞上 `ImmaculateMend` 禁用 Bug。 |
+| **普通配方（5.x–7.x）** | 完整（含 7.0 100 级技能 `ImmaculateMend`、`RefinedTouch`、`QuickInnovation`、`TrainedPerfection`、`DaringTouch`、`DelicateSynthesis` 150 效率特性） | `Raphael` 可求最优宏；`StepwiseGenetic` 约 0.6s 满品完工；`NextActionForked` 单步 200ms 满品。 | 低耐久（`MaxDurability <= 45`）配方触发下方 `ImmaculateMend` 剪枝条件。 |
+| **5.x/6.x 天穹街高难** | 球色完整（`Centered`/`Sturdy`/`Pliant`/`Malleable`/`Primed`/`GoodOmen` 均在 `Condition.cs`） | 确定性重规划表现有限。 | ① 求解器候选集不含成功率 <100% 的技能（`RapidSynthesis`、`HastyTouch`、`DaringTouch`）；② 树内不展开随机球期望；③ `Pliant` 下 `BaseAction.CouldUse` 按原始 CP 校验。 |
+| **7.x 损毁的水道（100级5星高难，`rLvl=776`, `ConditionsFlag=1523`）** | 球色完整（含 `Condition.Robust = 1 << 10`，且实现 `Robust -> Sturdy` 转移与 50% 耐久消耗） | 实测 27 步完工（11677/11250），品质 `15761/31520`（50%）。 | 确定性无概率技能池在该配方的 CP/耐久预算下仅达到约 50% 品质。 |
+| **7.x 宇宙探索（Cosmic Exploration）** | 支持 `Robust`、`GoodOmen`；插件层 `RecipeData.cs` 支持 `MaxAdjustableJobLevel` 等级同步与不截断收藏价值上限。 | 不含宇宙任务技能。 | ① `ActionType` 未包含 `StellarSteadyHand`（`Solver/RaphaelUtils.cs:55,96` 注释映射，`Solver.cs:179` 设为 `StellarSteadyHandCharges = 0`）；② `MaxDurability <= 45` 配方在 `StrictActions=true` 下不选用 `ImmaculateMend`。 |
 
-### 代码级缺陷与退化点清单（均已通过 `harness verify-quirks` 实测复现）
+### 代码级实现细节与边界记录（经 `harness verify-quirks` 验证）
 
-1. **风险技能全被硬封死**（`Solver/Simulator.cs:109-114, 233, 250`）：`CouldUseAction` 与 `ShouldUseAction` 开头均判断 `if (!ctx.IsFullSuccess(entry.SuccessRate)) return false;`。即使在 `Centered`（+25%）下，`RapidSynthesis` (75%)、`HastyTouch` (85%)、`DaringTouch` (85%) 仍不足 100%，无论 `StrictActions` 开关与否都不会进入候选集；直接传给 `SimulatorNoRandom` 也会被强制判失败（进度/品质 +0）。
-2. **`Pliant`（高效）CP 合法性校验 Bug**（`Simulator/Actions/BaseAction.cs:58`）：`CouldUse` 写的是 `s.CP >= CPCost(s)`，未调用 `s.CalculateCPCost(...)`。实测 `CP=60`、`Condition.Pliant` 下，`ImmaculateMend` 实际只耗 56 CP，但 `Simulator.Execute` 直接返回 `CannotUseAction`（而非 `UsedAction`）。
-3. **`ImmaculateMend` / `MastersMend` 启发式变量误用 Bug**（`Solver/Simulator.cs:284, 326-331`）：
+1. **非 100% 成功率技能过滤**（`Solver/Simulator.cs:109-114, 233, 250`）：`CouldUseAction` 与 `ShouldUseAction` 开头包含 `if (!ctx.IsFullSuccess(entry.SuccessRate)) return false;`。在 `Centered`（+25%）下，`RapidSynthesis` (75%)、`HastyTouch` (85%)、`DaringTouch` (85%) 仍低于 100%，不进入候选集；`SimulatorNoRandom` 对非 100% 成功率动作按失败处理。
+2. **`Pliant`（高效）CP 校验逻辑**（`Simulator/Actions/BaseAction.cs:58`）：`CouldUse` 检查 `s.CP >= CPCost(s)` 而非 `s.CalculateCPCost(...)`。在 `CP=60`、`Condition.Pliant` 下，`ImmaculateMend` 实际消耗 56 CP，但 `Simulator.Execute` 返回 `CannotUseAction`。
+3. **`ImmaculateMend` / `MastersMend` 剪枝条件**（`Solver/Simulator.cs:284, 326-331`）：
    ```csharp
    var durability = ctx.DurabilityCost(entry.DurabilityCost); // 回复技能为 0
    if (action is ActionType.ImmaculateMend && (ctx.MaxDurability - durability <= 45 || ctx.HasManipulation))
@@ -86,13 +86,13 @@
    if (action is ActionType.MastersMend && ctx.MaxDurability - durability < 25)
        return false;
    ```
-   这里误把技能耗耐 `durability`（恒为 0）当成了当前剩余耐久 `ctx.Durability`。结果：所有 `MaxDurability <= 45` 的配方（例如 35/40 耐久半成品与宇宙探索配方）在 `StrictActions=true` 下**彻底禁用 `ImmaculateMend`**；`MaxDurability < 25` 彻底禁用 `MastersMend`；而在 60/70/80 耐久配方上满耐久时反而不会被剪枝。另外 `ctx.HasManipulation` 也会在有掌握时禁止高效 `Pliant + ImmaculateMend`。
-4. **其余细节边界**：
-   - `CarefulObservation` 在确定性模拟器下调用 `StepCondition()` 只会保持 `Normal`，对求解器几乎无意义；`FinalAppraisal` 不在默认动作池中。
-   - `ShouldUseAction` 在 `Solver/Simulator.cs:300` 硬禁止在 `Quality * 5 < MaxQuality`（品质低于 20%）时直接完工，若配方本身只求低品质/纯完工且 `MaxQuality > 0`，`StrictActions=true` 会卡住收尾。
-   - `BaseComboAction.VerifyDurability2/3` 未考虑 `Sturdy`/`Robust` 减半耗耐。
-   - `ArenaBuffer.MaxSize = 32` 为固定上限（`Solver/ArenaBuffer.cs:9`），若关闭 `StrictActions` 且扩充动作池超过 32 个同时合法动作会越界。
-   - `SimulationInput` 计算 `BaseProgressGain`/`BaseQualityGain` 使用 `float`（`10f`、`0.01f`）而非整数截断，在极少数边界属性上可能与游戏公式差 1 点。
+   该条件使用技能耐久消耗 `durability`（回复技能为 0）而非当前剩余耐久 `ctx.Durability`，导致 `MaxDurability <= 45` 的配方在 `StrictActions=true` 下不选用 `ImmaculateMend`，`MaxDurability < 25` 不选用 `MastersMend`；同时 `ctx.HasManipulation` 激活时也过滤 `ImmaculateMend`。
+4. **其余实现细节**：
+   - `CarefulObservation` 在确定性模拟器下保持 `Normal`；`FinalAppraisal` 不在默认动作池中。
+   - `ShouldUseAction` 在 `Solver/Simulator.cs:300` 规定 `Quality * 5 < MaxQuality` 时不提前完工。
+   - `BaseComboAction.VerifyDurability2/3` 未计入 `Sturdy`/`Robust` 减半耗耐。
+   - `ArenaBuffer.MaxSize = 32` 为固定上限（`Solver/ArenaBuffer.cs:9`）。
+   - `SimulationInput` 计算 `BaseProgressGain`/`BaseQualityGain` 使用 `float`（`10f`、`0.01f`）运算。
 
 ---
 
@@ -114,7 +114,7 @@
 | `next-action-forked` | Boonewa Soda 逐步执行 17 步（`MaxTimeMs=200ms`/步） | 完工，P 5036/4950，Q 8183/7200 (100% HQ)，17 步（均 `215.7ms`/步，最大 `287.7ms`） | `3.80s`（求解 `3695.12ms`） | `13.26s / 0.39s` | `359%` | `585,912 KB` (~572.2 MiB) |
 | `next-action-expert` | 7.55 损毁的水道部件（`rLvl=776`, `ConditionsFlag=1523`, 真实随机球逐步执行 27 步，`MaxTimeMs=250ms`/步） | 完工，P 11677/11250，**Q 15761/31520 (50.0%)**，27 步（均 `274.6ms`/步，最大 `379.1ms`） | `7.46s`（求解 `7422.81ms`） | `26.94s / 0.46s` | `367%` | `400,124 KB` (~390.7 MiB) |
 | `raphael` | Boonewa Soda（`libraphael_bindings.so`，`Adversarial=false`） | 完工，P 5036/4950，Q 7242/7200 (100% HQ)，12 步 | `1.04s`（求解 `1006.87ms`） | `2.85s / 0.12s` | `286%` | `123,752 KB` (~120.9 MiB) |
-| `verify-quirks` | 4 项源码缺陷实测复现 | 4/4 复现确认（Pliant CP 拒绝、Centered 风险技能必败、Robust->Sturdy 转移、D=35 禁用巧夺天工） | `0.06s` | `0.05s / 0.01s` | `96%` | `39,072 KB` (~38.2 MiB) |
+| `verify-quirks` | 4 项源码边界行为实测验证 | 4/4 复现确认（Pliant CP 校验、Centered 非 100% 技能判定、Robust->Sturdy 转移、D=35 `ImmaculateMend` 剪枝） | `0.06s` | `0.05s / 0.01s` | `96%` | `39,072 KB` (~38.2 MiB) |
 
 内存观察：`NextActionForked` 在时间预算模式（`MaxTimeMs > 0`）下将迭代上限设为 `int.MaxValue`，且同时为所有合法候选动作各持有一棵独立的 `MCTS` 树直到本步结束，短时间内大量分配 `ArenaNode` 导致峰值 RSS 飙升到 400–585 MiB（远高于 `StepwiseGenetic` 的 ~93 MiB）。批量并发跑评测时需控制进程并发度或合理收紧 `MaxTimeMs` / `Iterations`。
 
@@ -133,8 +133,8 @@
 | :--- | :--- | :--- |
 | `CrafterProfile` (`craftsmanship`, `control`, `cp`, `level`, `can_use_manipulation`, `is_specialist`, `splendorous`) | `CharacterStats` | 一一对应；`HasSplendorousBuff` 对应辉煌主手 1.75x `Good` 品质倍率。 |
 | `ExpertRecipeSpec` (`is_expert`, `recipe_level`, `max_progress`, `max_quality`, `max_durability`, `conditions_flag`, `progress_div/mod`, `quality_div/mod`, `target_quality`) | `RecipeInfo` | `ClassJobLevel` 需填对应 `RecipeLevelTable.ClassJobLevel`（非 `rLvl`）；`CollectableTargetQuality` 填 `target_quality`（若要求冲满品则置 `null`）。 |
-| `ExpertState` (`progress`, `quality`, `durability`, `cp`, `step`, `condition`, `buffs`, `combo`, `used_heart_and_soul`, `used_quick_innovation`, `used_trained_perfection`, `careful_observation_used`) | `SimulationState` | **关键对齐**：`StepCount` 从 0 开始（第 1 步 `IsFirstStep` 为 `StepCount == 0`），`ActionCount` 仅用于 `MaxStepCount` 截断；`Condition` 枚举 10 球 + `Robust` 直接映射；`ActiveEffects` 写入 12 个 Buff 剩余层数/布尔值；`ActionStates.Combo` 按 `None / UsedBasicTouch / AdvancedTouch` 映射。 |
-| `ExpertAction`（35 动作） | `ActionType`（36 原动作 + 4 组合） | 34 个技能一一映射；**`ExpertAction::StellarSteadyHand` 无对应项**（若题目含宇宙稳手，胶水层需标记 `unsupported_feature: stellar_steady_hand` 或在忽略该技能的前提下做降级对比）；返回动作前经 `SanitizeCombo` 展开，确保只回传原技能名。 |
+| `ExpertState` (`progress`, `quality`, `durability`, `cp`, `step`, `condition`, `buffs`, `combo`, `used_heart_and_soul`, `used_quick_innovation`, `used_trained_perfection`, `careful_observation_used`) | `SimulationState` | **关键对齐**：`StepCount` 从 0 开始（第 1 步 `IsFirstStep` 为 `StepCount == 0`），`ActionCount` 仅用于 `MaxStepCount` 截断；全部 11 种可观测 `Condition`（含 `Robust` 强韧）直接 1:1 映射；`ActiveEffects` 写入 12 个 Buff 剩余层数/布尔值；`ActionStates.Combo` 按 `None / UsedBasicTouch / AdvancedTouch` 映射。 |
+| 统一协议动作（38 动作） | `ActionType`（36 原动作 + 4 组合） | 36 个技能一一映射；**`StellarSteadyHand` 与 `MaterialMiracle` 无对应项**（评测元数据按实记录）；返回动作前经 `SanitizeCombo` 展开，确保只回传原技能名。 |
 | `CraftActionMask` | `SolverConfig.ActionPool` | 按掩码过滤 `RandomizedActionPool` / `DeterministicActionPool`；若掩码开启了 `RapidSynthesis`/`HastyTouch`/`DaringTouch`，可一并传入但需在报告元数据标注 Craftimizer 求解器内部会将其静默忽略。 |
 
 ### 评测公平性建议

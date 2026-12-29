@@ -469,6 +469,7 @@ CURATED_SPECS: list[dict[str, Any]] = [
     {"id": "dt_7_41_cosmic_oizys_explus_iii", "recipe_id": 37531, "patch": "7.41", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Oizys"},
     # 7.51 Cosmic Exploration: Auxesia (奥克塞西亚)
     {"id": "dt_7_51_cosmic_auxesia_normal_ssh2", "recipe_id": 37984, "patch": "7.51", "expansion": "7.x", "category": "cosmic_normal", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
+    {"id": "dt_7_51_cosmic_auxesia_explus_robust", "recipe_id": 37986, "patch": "7.51", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
     {"id": "dt_7_51_cosmic_auxesia_master_ii_ssh4", "recipe_id": 38199, "patch": "7.51", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
     {"id": "dt_7_51_cosmic_auxesia_master_iii_mm4", "recipe_id": 38200, "patch": "7.51", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
     # 7.55 Non-Expert Hard-Threshold + 5★ Waterway Expert (3 identical WVR/BSM/ALC recipes merged into 1 canonical entry)
@@ -535,6 +536,7 @@ COMMUNITY_EXPERT_PROBS: dict[tuple[int, int, int, int], tuple[str, dict[str, flo
     (70, 9700, 17300, 499): ("r/ffxiv:gid=1704064263:row19 (Oizys EX A Steady Hand)", _vec(Good=0.12, Centered=0.13, Sturdy=0.10, Pliant=0.10, Malleable=0.10, Primed=0.15)),
     (70, 12500, 33500, 1523): ("r/ffxiv:gid=1704064263:row16 (Oizys EX+ III Main)", _vec(Good=0.12, Centered=0.15, Sturdy=0.08, Pliant=0.15, Malleable=0.10, Primed=0.10, Robust=0.10)),
     # 7.51 Auxesia
+    (50, 7700, 26000, 1491): ("r/ffxiv:gid=1704064263:row4 (Auxesia EX+ Weather, Robust-only bit 10 / p_S=0)", _vec(Good=0.12, Centered=0.15, Pliant=0.10, Malleable=0.12, Primed=0.14, Robust=0.05)),
     (45, 6900, 22100, 995): ("r/ffxiv:gid=1704064263:row8 (Auxesia Mastery II Steady Hand)", _vec(Good=0.12, Sturdy=0.15, Pliant=0.10, Malleable=0.15, Primed=0.10, GoodOmen=0.10)),
     (80, 7400, 26300, 515): ("r/ffxiv:gid=1704064263:row9 (Auxesia Mastery III Miracle)", _vec(Good=0.25, GoodOmen=0.25)),
     # 7.55 Crumbling Aqueduct (CN 7.55 live-calibrated fresh-draw weights for 11-state observable Robust)

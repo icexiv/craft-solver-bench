@@ -3,7 +3,7 @@ use bench_runner::sim::{
     Action, Condition, ConditionModel, CrafterSpec, ObjectiveType, RecipeSpec, SimEngine, SimState,
     ff14_hq_prob,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn to_craft_sim_cond(c: Condition) -> craft_sim::types::CraftCondition {
     use craft_sim::types::CraftCondition as CC;
@@ -18,6 +18,7 @@ fn to_craft_sim_cond(c: Condition) -> craft_sim::types::CraftCondition {
         Condition::Malleable => CC::Malleable,
         Condition::Primed => CC::Primed,
         Condition::GoodOmen => CC::GoodOmen,
+        Condition::Robust => CC::Robust,
     }
 }
 
@@ -154,7 +155,7 @@ fn sample_recipe_and_crafter(
         is_cosmic: ssh_charges > 0 || mm_charges > 0,
         can_hq: !is_expert,
         conditions_flag: 1523,
-        condition_model: ConditionModel::from_dataset_spec("robust_hmm", &probs, level, 776),
+        condition_model: ConditionModel::from_dataset_spec("expert_markov", &probs, level, 776),
         objective_type: if is_expert {
             ObjectiveType::HardThreshold
         } else {
@@ -223,6 +224,7 @@ fn test_differential_zero_error_against_craft_sim() {
             job_level: crafter.level,
             max_cp: crafter.max_cp,
             is_expert,
+            is_collectable: recipe.is_collectable,
             manipulation_unlocked: crafter.manipulation,
             specialist: crafter.specialist,
             conditions: ConditionWeights::calibrated_from_conditions_flag(
@@ -296,18 +298,12 @@ fn test_differential_zero_error_against_craft_sim() {
             let next_cond = if act == Action::CarefulObservation {
                 recipe.condition_model.sample_fresh(u_cond)
             } else {
-                recipe
-                    .condition_model
-                    .sample_next(st.condition, st.sturdy_streak, u_cond)
+                recipe.condition_model.sample_next(st.condition, u_cond)
             };
             let cs_next_cond = if act == Action::CarefulObservation {
                 cs_spec.conditions.sample_fresh(u_cond)
             } else {
-                cs_spec.conditions.sample_next_with_streak(
-                    cs_st.condition,
-                    cs_st.sturdy_streak,
-                    u_cond,
-                )
+                cs_spec.conditions.sample_next(cs_st.condition, u_cond)
             };
             assert_eq!(to_craft_sim_cond(next_cond), cs_next_cond);
 
@@ -330,7 +326,6 @@ fn test_differential_zero_error_against_craft_sim() {
             assert_eq!(st.quality, cs_st.quality);
             assert_eq!(st.cp, cs_st.cp);
             assert_eq!(to_craft_sim_cond(st.condition), cs_st.condition);
-            assert_eq!(st.sturdy_streak, cs_st.sturdy_streak);
             assert_eq!(st.steady_hand_left, cs_st.steady_hand_left);
             assert_eq!(st.steady_hand_charges, cs_st.steady_hand_charges);
             assert_eq!(st.material_miracle_left, cs_st.material_miracle_left);
@@ -483,7 +478,7 @@ fn test_differential_zero_error_against_raphael_sim() {
 }
 
 #[test]
-fn test_robust_hmm_belief_and_hq_table_match_craft_sim() {
+fn test_observable_robust_distribution_and_hq_table_match_craft_sim() {
     use craft_sim::sim::{CalibratedOrbModel, ConditionWeights};
 
     let mut probs = BTreeMap::new();
@@ -496,7 +491,7 @@ fn test_robust_hmm_belief_and_hq_table_match_craft_sim() {
     probs.insert("Primed".to_string(), 0.1092);
     probs.insert("Robust".to_string(), 0.0924);
 
-    let model = ConditionModel::from_dataset_spec("robust_hmm", &probs, 100, 776);
+    let model = ConditionModel::from_dataset_spec("expert_markov", &probs, 100, 776);
     let cs_weights = ConditionWeights::calibrated_from_conditions_flag(
         1523,
         100,
@@ -504,10 +499,24 @@ fn test_robust_hmm_belief_and_hq_table_match_craft_sim() {
         &CalibratedOrbModel::cn_live_755(),
     );
 
-    for k in 0..=12u8 {
-        let b1 = model.robust_belief_given_streak(Condition::Sturdy, k);
-        let b2 = cs_weights.robust_belief_given_streak(craft_sim::types::CraftCondition::Sturdy, k);
-        assert!((b1 - b2).abs() < 1e-6, "belief mismatch at streak {k}: {b1} vs {b2}");
+    for cond in Condition::ALL {
+        let d1: HashMap<_, _> = model
+            .next_distribution(cond)
+            .into_iter()
+            .map(|(c, p)| (to_craft_sim_cond(c), p))
+            .collect();
+        let d2: HashMap<_, _> = cs_weights
+            .next_distribution(to_craft_sim_cond(cond))
+            .into_iter()
+            .collect();
+        assert_eq!(d1.len(), d2.len(), "dist len mismatch for {cond:?}");
+        for (c, p1) in d1 {
+            let p2 = d2.get(&c).copied().unwrap_or(0.0);
+            assert!(
+                (p1 - p2).abs() < 1e-5,
+                "next_distribution mismatch for {cond:?} -> {c:?}: {p1} vs {p2}"
+            );
+        }
     }
 
     for q in 0..=1000 {
@@ -550,6 +559,7 @@ fn test_differential_zero_error_material_miracle_against_craft_sim() {
             job_level: crafter.level,
             max_cp: crafter.max_cp,
             is_expert: true,
+            is_collectable: recipe.is_collectable,
             manipulation_unlocked: crafter.manipulation,
             specialist: crafter.specialist,
             conditions: ConditionWeights::calibrated_from_conditions_flag(
@@ -612,9 +622,7 @@ fn test_differential_zero_error_material_miracle_against_craft_sim() {
             } else if act == Action::CarefulObservation {
                 recipe.condition_model.sample_fresh(u_cond)
             } else {
-                recipe
-                    .condition_model
-                    .sample_next(st.condition, st.sturdy_streak, u_cond)
+                recipe.condition_model.sample_next(st.condition, u_cond)
             };
             let cs_next_cond = to_craft_sim_cond(next_cond);
 
@@ -631,7 +639,6 @@ fn test_differential_zero_error_material_miracle_against_craft_sim() {
             assert_eq!(st.quality, cs_st.quality);
             assert_eq!(st.cp, cs_st.cp);
             assert_eq!(to_craft_sim_cond(st.condition), cs_st.condition);
-            assert_eq!(st.sturdy_streak, cs_st.sturdy_streak);
             assert_eq!(st.material_miracle_left, cs_st.material_miracle_left);
             assert_eq!(st.material_miracle_charges, cs_st.material_miracle_charges);
             assert_eq!(st.buffs.final_appraisal, cs_st.buffs.final_appraisal);

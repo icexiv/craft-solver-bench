@@ -937,6 +937,8 @@ fn eval_recipe_step_with_respawn(
         let mut executed_actions: u16 = 0;
         let mut illegal = false;
         let mut timeout = false;
+        let mut no_action = false;
+        let mut rpc_desynced = false;
         let mut outcome_str = "incomplete";
         let max_total_actions = cfg.max_steps.saturating_mul(2);
 
@@ -981,8 +983,44 @@ fn eval_recipe_step_with_respawn(
                     }
 
                     let Some(act_name) = resp.action.as_deref() else {
-                        illegal = true;
-                        outcome_str = "illegal_action";
+                        let is_graceful_timeout = resp.timed_out == Some(true)
+                            || resp.truncated == Some(true)
+                            || resp.solver_status.as_deref().is_some_and(|s| {
+                                let low = s.to_ascii_lowercase();
+                                low.contains("timedout") || low.contains("timeout")
+                            })
+                            || resp.reason.as_deref().is_some_and(|r| {
+                                let low = r.to_ascii_lowercase();
+                                low.contains("timed_out")
+                                    || low.contains("timedout")
+                                    || low.contains("timeout")
+                            });
+                        let is_graceful_no_action = resp.reason.as_deref().is_some_and(|r| {
+                            matches!(
+                                r.to_ascii_lowercase().as_str(),
+                                "no_action" | "no_solution" | "infeasible" | "aborted"
+                            )
+                        }) || resp.solver_status.as_deref().is_some_and(|s| {
+                            matches!(
+                                s.to_ascii_lowercase().as_str(),
+                                "nosolution"
+                                    | "no_solution"
+                                    | "infeasible"
+                                    | "failed"
+                                    | "noaction"
+                                    | "no_action"
+                            )
+                        });
+                        if is_graceful_timeout {
+                            timeout = true;
+                            outcome_str = "timeout";
+                        } else if is_graceful_no_action {
+                            no_action = true;
+                            outcome_str = "no_action";
+                        } else {
+                            illegal = true;
+                            outcome_str = "illegal_action";
+                        }
                         break;
                     };
                     let Ok(action) = Action::from_str(act_name) else {
@@ -1013,11 +1051,13 @@ fn eval_recipe_step_with_respawn(
                 }
                 Err(RpcError::Timeout(_)) => {
                     timeout = true;
+                    rpc_desynced = true;
                     outcome_str = "timeout";
                     break;
                 }
                 Err(_) => {
                     illegal = true;
+                    rpc_desynced = true;
                     outcome_str = "protocol_error";
                     break;
                 }
@@ -1025,7 +1065,8 @@ fn eval_recipe_step_with_respawn(
         }
 
         let ep_wall_ms = ep_instant.elapsed().as_secs_f64() * 1000.0;
-        let progress_completed = !illegal && !timeout && state.is_completed(&case.recipe_spec);
+        let progress_completed =
+            !illegal && !timeout && !no_action && state.is_completed(&case.recipe_spec);
         let score = evaluate_episode_score(
             progress_completed,
             state.quality,
@@ -1038,7 +1079,7 @@ fn eval_recipe_step_with_respawn(
         );
 
         let mut max_steps_hit = false;
-        if !illegal && !timeout {
+        if !illegal && !timeout && !no_action {
             if progress_completed {
                 outcome_str = if score.in_game_completed {
                     "completed"
@@ -1053,8 +1094,8 @@ fn eval_recipe_step_with_respawn(
             }
         }
 
-        if timeout || outcome_str == "protocol_error" {
-            // Process stdout may be out of sync after a timeout; tear down and respawn cleanly.
+        if rpc_desynced {
+            // Process stdout may be out of sync after a hard RPC timeout or protocol error; tear down and respawn cleanly.
             monitor.retire_current_process();
             if let Some(mut c) = client_slot.take() {
                 c.kill_tree();

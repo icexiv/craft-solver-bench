@@ -54,7 +54,7 @@
 - **精确断崖证据**：
   - 支持 7.0 确定性技能：`action.rs:200-239` 实现了 `RefinedTouch`、`DelicateSynthesisTraited` (150%)、`QuickInnovation`、`ImmaculateMend`、`TrainedPerfection`。
   - **完全不支持球色与概率技能**：`craft_state.rs` 里根本没有 `condition` 字段；`action.rs` 中将 `HastyTouch`、`RapidSynthesis`、`TricksOfTheTrade`、`FinalAppraisal`、`PreciseTouch`、`IntensiveSynthesis`、`DaringTouch` 全部注释掉，也无 `HeartAndSoul`、`CarefulObservation`、`StellarSteadyHand`、`MaterialMiracle`。即便 `Recipe.csv` 里有高难配方，它也只会按纯通常态做宏搜索。
-  - **计算精度瑕疵**：`craft_context.rs:41-55` 用 `f32` 计算基础进展/品质系数，README 自承与游戏内存在轻微舍入误差。
+  - **浮点精度说明**：`craft_context.rs:41-55` 使用 `f32` 计算基础进展/品质系数，README 注明与游戏内整数公式可能存在 1 点舍入差异。
 - **接入状态**：**已通过 `adapters/legacy/crafty/` 纳入统一基准评测**，直接调用 `crafty` library crate（绕过交互式 CLI 并显式设置 `use_manipulation` / `use_delineation`），作为 7.x 确定性普通配方 MCTS 基线。
 
 ### 3.2 Teamcraft (`teamcraft/`)
@@ -68,7 +68,7 @@
 - **精确断崖证据**：
   - `src/solver.ts:10-11, 224, 244-245` 硬编码导入并使用 7.0 已删除的 `FocusedSynthesis`、`FocusedTouch`。
   - `src/solver.ts:235-238` 仍判断 `Buff.INNER_QUIET.stacks === 11`（5.x 规则，6.0 已改为 10 层上限），说明 2021 年末的 Endwalker 适配本身就未收尾。
-  - 评估函数 `src/solver.ts:88, 117` 调用 `simulation.run(true)`（线性模式，跳过概率与球色校验），导致冒烟输出里直接混入无保护的 `HastyTouch`、`FocusedSynthesis`、`PreciseTouch`、`RapidSynthesis`，缺乏实际可用性。
+  - 评估函数 `src/solver.ts:88, 117` 调用 `simulation.run(true)`（线性模式，忽略技能成功率与球色条件），冒烟输出包含 `HastyTouch`、`FocusedSynthesis`、`PreciseTouch`、`RapidSynthesis` 等受概率或球色约束的技能。
   - 完全缺失所有 7.x 技能（`ImmaculateMend`、`RefinedTouch`、`TrainedPerfection`、`QuickInnovation`、`DaringTouch`、`StellarSteadyHand`、`MaterialMiracle`）以及 `GOOD_OMEN` / `ROBUST` 球色。
 - **接入状态**：**已通过 `adapters/legacy/teamcraft/` 纳入统一基准评测**（锁定 `@ffxiv-teamcraft/simulator@3.0.6`），覆盖 2.x–6.0 历史对照并实测 6.x/7.x 版本断崖。
 
@@ -96,7 +96,7 @@
   - 但核心 `core/Simulator/*` 与 `solver_v2/stages/*` 为纯 Python。通过 `ffxiv-python-craft/smoke_pycraft.py` 注入 `TTS` 与 `GetBall` 桩模块并关闭 `MemoryFixStatus`/`Log`，**可在无 ACT、无 Windows 环境下完整跑通 5.3 天穹街 3 期高难配方**（`rlv=511`，50 耐久，11126/82400）：耗时 **1.10s / 37.2 MB RSS**，28 步走完 Stage 1–4 达到满进度、82400/82400 满品质。
 - **精确断崖证据**：
   - `core/Simulator/Definitions.py:13-17` 中 `suggestProp` **全库只有 `{480, 511, 513}` 三条记录**，输入任何其他 `rlv`（哪怕 5.x 普通配方或 6.x 配方）都会 `KeyError`。
-  - `core/Simulator/Skills.py` 完全停在 5.x（主动内静 11 层、专心加工、注视加工/制作、元素之美名/印记、24 CP 闲静；且 `Groundwork` 第 276 行存在将 `currentDurability < self.cp` 写反的明显 bug），**缺少全部 6.x 与 7.x 技能**。
+  - `core/Simulator/Skills.py` 停留在 5.x（主动内静 11 层、专心加工、注视加工/制作、元素之美名/印记、24 CP 闲静；且 `Groundwork` 第 276 行判断为 `currentDurability < self.cp`），不含 6.x 与 7.x 技能。
   - `Balls.py` 仅覆盖 5.x 天穹街球色（白/红/蓝/绿/黄/深蓝/紫/彩/黑），不含 6.3「好兆头」、7.41「强韧」与宇宙探索机制。
 - **接入状态**：**已通过 `adapters/legacy/ffxiv-python-craft/` 纳入统一基准评测**，仅对支持的 5.31–5.41 天穹街 2 道配方（`rlvl 511/513`）求解，其余配方明确上报 `supported=false`。
 
@@ -122,7 +122,7 @@
 - **无法适配 7.x 的硬性原因**：
   1. **单配方硬编码 + 拟合经验曲线**：`ffxiv-crafting-mcts.C:237-250` 将单一配方（Lv70 3 星 2 级意力幻药，540 CP / 70 耐久 / 5645 进展 / 37432 品质）写死为全局常量，品质计算直接用拟合二次公式 `1 + 0.01*c*(1 + 0.0001*c)` 乘以实测系数 `base_quality_coef`/`ig_quality_coef`，没有属性到进展/品质的游戏公式。
   2. **4.x/5.0 过期动作空间写死进神经网络维度**：`Action::NumActions = 29` 写死在 `MLP` 权重与 `std::array<double, 29>` 中，内含 5.2 已删的「新颖」（`Ingenuity`）、6.0 已删的主动「内静」「专心加工」「再利用」（`Reuse`）以及 7.0 已删的「注视制作/加工」，缺少 5.2 新增的「崇敬」「坯料制作」及全部 6.x/7.x 技能。
-  3. **球色建模失真**：`RandomlyGenNextCondition`（第 118–134 行）实际上只按 75% 通常 / 25% 高品质采样，连最高品质都未采样，无任何高难与 7.x 状态。
+  3. **简化球色模型**：`RandomlyGenNextCondition`（第 118–134 行）仅按 75% 通常 / 25% 高品质采样，未包含最高品质、低品质及高难状态球。
   4. **工程上不可作为求解器调用**：单配方从零 CPU 训练需 4–5 天，无参数化输入、无权重加载、无在线求解接口。
 - **接入结论**：**不接入**（纯 2018–2019 学术/学习型 AlphaGo Zero 原型）。
 

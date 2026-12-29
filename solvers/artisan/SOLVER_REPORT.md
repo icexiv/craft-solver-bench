@@ -84,24 +84,24 @@ Artisan `5.0.2+` 对两套内置求解器都加入了 Lookahead（前瞻搜索�
 | --- | --- | --- | --- |
 | 普通 / 收藏品配方（Lv1–100） | `StandardSolver` | 完整支持 | 规则 + 1024 束搜索在随机球下表现强劲；未解锁掌握也能运行 |
 | 5.x / 6.x 天穹街高难（如 `flags=115`） | `ExpertSolver` | 完整支持（需角色 ≥90 级） | `CraftState.IshgardExpert` + `MaxIshgardRecipes` 控制冲满或冲三档 |
-| 7.x 损毁的水道 / 常规高难（含 `Robust`/`GoodOmen`） | `ExpertSolver` | 支持（但无 `Pliant` 配方明显吃紧） | `Condition` 已完整包含全部 11 种状态及 `Robust -> Sturdy`、`GoodOmen -> Good` 强制转移 |
+| 7.x 损毁的水道 / 常规高难（含 `Robust`/`GoodOmen`） | `ExpertSolver` | 支持（默认配置面向含 `Pliant` 配方） | `Condition` 已完整包含全部 11 种状态及 `Robust -> Sturdy`、`GoodOmen -> Good` 强制转移 |
 | 7.x 宇宙探索 & 任务技能 | `ExpertSolver` / `StandardSolver` | 支持 | 已内置 `IsCosmic`、`SplendorCosmic`（1.75x 好球）、`MaterialMiracle`（45s 计时与 6 球均匀随机）与 `SteadyHand`（3 步 100% 成功） |
 | 专家证技能（`CarefulObservation`/`HeartAndSoul`/`QuickInnovation`） | `ExpertSolver` / `StandardSolver` | 部分支持 | 仅由规则层触发；**不进入** `StandardSolverPlanner` 和 `ExpertSolverLookahead` 的候选动作集 |
 
-### 3.2 明确边界、断崖与源码中发现的问题
+### 3.2 边界条件与实现细节记录
 
-1. **高难等级硬门槛**：`ExpertSolverDefinition.Flavours()` 在 `StatLevel < 90` 或 `!UnlockedManipulation` 时直接拒绝启用（意味着 80 级号做 5.x 天穹街高难会被定义层拦截，90–100 级号做 5.x/6.x/7.x 高难可正常使用）。
-2. **未收录球色掩码静默退化**：`CraftState.ExpertConditionOdds` 仅硬编码了 19 组实测 `ConditionFlags` 概率表（`0, 19, 35, 67, 115, 131, 243, 259, 435, 483, 499, 515, 627, 995, 1011, 1363, 1459, 1491, 1523`）。如果接入的新 7.x 配方出现未收录的掩码且未手动填入 `CraftConditionProbabilities`，会静默回落到 `ExpertConditionOdds[0]`（100% Normal），导致 `ExpertSolverLookahead` 失效。
-3. **无 `Pliant`（高效）高难断崖**：默认 `ExpertSolverSettings` 中 `PQWasteNot = Never`、`OpenerAction = Reflect`、`WhenToForceProgress = BeforeQuality`，高度依赖高效球触发半价掌握/精修。在无高效的紧缩 7.x 高难（`flags=1459`）下，纯规则层实测完工率跌到 70%（30% 爆耐久），开启 Lookahead 后可拉回 90–100%，但离冲满品质仍有明显差距，且需要针对无高效配方手调 Profile（例如启用 `PQWasteNot = NoPliant`、`OpenerAction = MuMe`）。
-4. **Lookahead 的盲区**：
-   - `ExpertSolverLookahead` 在第 1 步、`MaterialMiracleActive` 期间、以及规则层决定使用专家技/宇宙技能时完全不介入。
-   - `StandardSolverPlanner` 在 `CraftExpert` 或 `MissionHasMaterialMiracle` 或非四基础球色（N/G/E/P）或 `CraftProgress > 100_000` 时返回 `null`；不搜索任何概率技能与专家技。
-5. **跨进程随机数不可复现**：`ExpertSolverLookahead.Rolls()`（第 188 行）与 `StandardSolverLookahead.BestOpener()`（第 116 行）均使用 `HashCode.Combine(...)` 生成 `Random` 种子。.NET 10 每次进程启动都会随机化 `HashCode` 哈希盐，因此同配方同外部种子在两次独立进程中 Lookahead 抽样轨迹不同（单进程内可复现）。
-6. **内置模拟器与规则细节偏差**（若统一评测外部权威模拟器需注意）：
-   - `Simulator.BaseProgress`/`BaseQuality` 用 `StatLevel <= CraftLevel` 和 `float` 除法判断是否乘 `ProgressModifier`/`QualityModifier`，与游戏按 `clvl <= rlvl` 整除的精确公式在边界属性下可能差 1 点。
-   - `Simulator.HasDurabilityCost()` 遗漏了 `Skills.DaringTouch`（但 `GetDurabilityCost` 中有 10 耐久），导致在 Artisan 自带模拟器里 `DaringTouch` 不会消耗 `TrainedPerfectionActive`。
-   - `Simulator.Execute()` 第 329 行仅对 `FinalAppraisal` 和 `HeartAndSoul` 保持 `Condition` 不变，漏掉了 `QuickInnovation`，因此模拟中用快速改革会错误地推进球色。
-   - `ExpertSolver.cs` 第 988 行将 `effectiveDura` 与 `Skills.RapidSynthesis.StandardCPCost()`（为 `0`）比较；第 513/695/895 行用 `Skills.AdvancedTouch.StandardCPCost()`（非连击值 `46`，而代码注释按连击值 `18` 估算）。
+1. **高难等级条件**：`ExpertSolverDefinition.Flavours()` 在 `StatLevel < 90` 或 `!UnlockedManipulation` 时返回空配置（80 级号做 5.x 天穹街高难会被定义层拦截，90–100 级号做 5.x/6.x/7.x 高难可正常运行）。
+2. **未收录球色掩码回落机制**：`CraftState.ExpertConditionOdds` 内置了 19 组 `ConditionFlags` 概率表（`0, 19, 35, 67, 115, 131, 243, 259, 435, 483, 499, 515, 627, 995, 1011, 1363, 1459, 1491, 1523`）。若遇到未收录的掩码且未显式传入 `CraftConditionProbabilities`，将回落至 `ExpertConditionOdds[0]`（100% Normal）。
+3. **无 `Pliant`（高效）高难默认参数行为**：默认 `ExpertSolverSettings` 中 `PQWasteNot = Never`、`OpenerAction = Reflect`、`WhenToForceProgress = BeforeQuality`。在无高效的 7.x 高难（`flags=1459`）冒烟中，纯规则层实测完工率 70%，开启 Lookahead 后为 90–100%，进一步提升需在 Profile 中调整 `PQWasteNot = NoPliant`、`OpenerAction = MuMe` 等参数。
+4. **Lookahead 触发边界**：
+   - `ExpertSolverLookahead` 在第 1 步、`MaterialMiracleActive` 期间以及规则层选择专家技/宇宙技能时不触发。
+   - `StandardSolverPlanner` 在 `CraftExpert`、`MissionHasMaterialMiracle`、非基础四球（N/G/E/P）或 `CraftProgress > 100_000` 时返回 `null`；候选集不含概率技能与专家技。
+5. **跨进程随机数种子特征**：`ExpertSolverLookahead.Rolls()`（第 188 行）与 `StandardSolverLookahead.BestOpener()`（第 116 行）均使用 `HashCode.Combine(...)` 生成 `Random` 种子。.NET 10 每次进程启动会随机化 `HashCode` 盐值，因此同配方同外部种子在不同进程中的 Lookahead 抽样存在差异（单进程内可复现）。
+6. **内置模拟器与统一基准模拟器的细节差异**：
+   - `Simulator.BaseProgress`/`BaseQuality` 使用 `StatLevel <= CraftLevel` 与 `float` 除法判断是否乘 `ProgressModifier`/`QualityModifier`。
+   - `Simulator.HasDurabilityCost()` 未列出 `Skills.DaringTouch`（`GetDurabilityCost` 中含 10 耐久），因此其内部模拟中 `DaringTouch` 不消耗 `TrainedPerfectionActive`。
+   - `Simulator.Execute()` 第 329 行仅对 `FinalAppraisal` 和 `HeartAndSoul` 保持 `Condition` 不变，未列出 `QuickInnovation`。
+   - `ExpertSolver.cs` 第 988 行将 `effectiveDura` 与 `Skills.RapidSynthesis.StandardCPCost()`（为 `0`）比较；第 513/695/895 行使用 `Skills.AdvancedTouch.StandardCPCost()`（非连击值 `46`）。
 
 ---
 

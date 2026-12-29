@@ -2107,6 +2107,46 @@
         "fail_if_below_min": true,
         "source": "XIVAPI v2 Recipe/38252.RequiredQuality"
       }
+    },
+    "37986": {
+      "recipe_id": 37986,
+      "item_id": 52503,
+      "name_en": "Purified Biofuel",
+      "job_id": 0,
+      "recipe_level": 772,
+      "class_job_level": 100,
+      "stars": 4,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 77,
+      "quality_factor": 260,
+      "durability_factor": 63,
+      "progress_divider": 170,
+      "quality_divider": 150,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1491,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true,
+      "garland_patch": "7.51",
+      "duty_actions": [],
+      "grade_thresholds": {
+        "type": "cosmic_collectable",
+        "quality_tiers": [
+          13000,
+          19500,
+          26000
+        ],
+        "min_quality": 13000,
+        "target_quality": 26000,
+        "source": "Cosmic Exploration collectable scoring (full quality = max_quality)"
+      }
     }
   }
 }
