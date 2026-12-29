@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use bench_runner::evaluator::{RunConfig, run_benchmark};
 use bench_runner::mission::{
-    MissionPolicy, MissionRunConfig, TimingModelKind, run_mission_benchmark,
+    CosmicSweepConfig, CosmicSweepReport, MissionDatasetFile, MissionPolicy, MissionRunConfig,
+    TimingModelKind, evaluate_cosmic_sweep_dp, run_cosmic_sweep, run_mission_benchmark,
 };
 use bench_runner::sim::OrbModelOverride;
 
@@ -28,6 +29,10 @@ fn parse_u64_hex_or_dec(s: &str) -> Result<u64, String> {
 enum BenchMode {
     Single,
     Mission,
+    #[value(name = "cosmic-sweep", alias = "cosmic_sweep")]
+    CosmicSweep,
+    #[value(name = "cosmic-dp", alias = "cosmic_dp")]
+    CosmicDp,
 }
 
 #[derive(Debug, Parser)]
@@ -48,21 +53,25 @@ struct Cli {
     #[arg(long)]
     mission_dataset: Option<PathBuf>,
 
+    /// Path to Pass 1 cosmic sweep JSON input (for --mode cosmic-dp)
+    #[arg(long)]
+    sweep_input: Option<PathBuf>,
+
     /// Crafter stat profile group or key (e.g. era_bis, current_lv100, current_lv100_175tool, era_bis_bare)
-    #[arg(long, default_value = "era_bis")]
+    #[arg(long, alias = "gear-profile", default_value = "era_bis")]
     profile: String,
 
     /// Shell command to launch the NDJSON solver adapter
     #[arg(long)]
-    solver_cmd: String,
+    solver_cmd: Option<String>,
 
     /// Stable solver identifier for output metadata
     #[arg(long)]
-    solver_id: String,
+    solver_id: Option<String>,
 
     /// Human-readable solver label for reports and charts
     #[arg(long)]
-    solver_label: String,
+    solver_label: Option<String>,
 
     /// Episodes per non-expert recipe (single-craft mode)
     #[arg(long, default_value_t = 20)]
@@ -75,6 +84,10 @@ struct Cli {
     /// Episodes per Cosmic mission (mission mode)
     #[arg(long, default_value_t = 50)]
     episodes_mission: usize,
+
+    /// Episodes per `(recipe, init_quality, c)` case in cosmic-sweep mode
+    #[arg(long, alias = "episodes-sweep", default_value_t = 50)]
+    episodes: usize,
 
     /// Optional per-craft duty action charge cap in single-craft mode (truncates stellar_steady_hand_charges & material_miracle_charges to min(original, cap))
     #[arg(long)]
@@ -194,7 +207,9 @@ fn main() -> Result<()> {
     let effective_mode = match cli.mode {
         Some(m) => m,
         None => {
-            if cli.mission_dataset.is_some() {
+            if cli.sweep_input.is_some() {
+                BenchMode::CosmicDp
+            } else if cli.mission_dataset.is_some() {
                 BenchMode::Mission
             } else {
                 BenchMode::Single
@@ -207,12 +222,21 @@ fn main() -> Result<()> {
             let dataset_path = cli.dataset.ok_or_else(|| {
                 anyhow!("single-craft mode requires --dataset <path> (or pass --mission-dataset for mission mode)")
             })?;
+            let solver_cmd = cli
+                .solver_cmd
+                .ok_or_else(|| anyhow!("single-craft mode requires --solver-cmd"))?;
+            let solver_id = cli
+                .solver_id
+                .ok_or_else(|| anyhow!("single-craft mode requires --solver-id"))?;
+            let solver_label = cli
+                .solver_label
+                .ok_or_else(|| anyhow!("single-craft mode requires --solver-label"))?;
             let cfg = RunConfig {
                 dataset_path,
                 profile: cli.profile,
-                solver_cmd: cli.solver_cmd,
-                solver_id: cli.solver_id,
-                solver_label: cli.solver_label,
+                solver_cmd,
+                solver_id,
+                solver_label,
                 episodes_normal: cli.episodes_normal,
                 episodes_expert: cli.episodes_expert,
                 budget_ms: cli.budget_ms,
@@ -271,14 +295,23 @@ fn main() -> Result<()> {
             let mission_dataset_path = cli.mission_dataset.ok_or_else(|| {
                 anyhow!("mission mode requires --mission-dataset <path>")
             })?;
+            let solver_cmd = cli
+                .solver_cmd
+                .ok_or_else(|| anyhow!("mission mode requires --solver-cmd"))?;
+            let solver_id = cli
+                .solver_id
+                .ok_or_else(|| anyhow!("mission mode requires --solver-id"))?;
+            let solver_label = cli
+                .solver_label
+                .ok_or_else(|| anyhow!("mission mode requires --solver-label"))?;
             let cfg = MissionRunConfig {
                 mission_dataset_path,
                 profile: cli.profile,
                 timing_model: cli.timing_model,
                 mission_policy: cli.mission_policy,
-                solver_cmd: cli.solver_cmd,
-                solver_id: cli.solver_id,
-                solver_label: cli.solver_label,
+                solver_cmd,
+                solver_id,
+                solver_label,
                 episodes_mission: cli.episodes_mission,
                 budget_ms: cli.budget_ms,
                 macro_budget_ms: cli.macro_budget_ms,
@@ -323,6 +356,107 @@ fn main() -> Result<()> {
                 report.meta.total_cpu_core_ms,
                 cli.out.display(),
             );
+        }
+        BenchMode::CosmicSweep => {
+            if cli.duty_charge_cap.is_some() {
+                return Err(anyhow!(
+                    "--duty-charge-cap is not valid in cosmic-sweep mode; charge caps are derived automatically from the mission dataset"
+                ));
+            }
+            let mission_dataset_path = cli.mission_dataset.ok_or_else(|| {
+                anyhow!("cosmic-sweep mode requires --mission-dataset <path>")
+            })?;
+            let solver_cmd = cli
+                .solver_cmd
+                .ok_or_else(|| anyhow!("cosmic-sweep mode requires --solver-cmd"))?;
+            let solver_id = cli
+                .solver_id
+                .ok_or_else(|| anyhow!("cosmic-sweep mode requires --solver-id"))?;
+            let solver_label = cli
+                .solver_label
+                .ok_or_else(|| anyhow!("cosmic-sweep mode requires --solver-label"))?;
+            let cfg = CosmicSweepConfig {
+                mission_dataset_path,
+                profile: cli.profile,
+                solver_cmd,
+                solver_id,
+                solver_label,
+                episodes: cli.episodes,
+                budget_ms: cli.budget_ms,
+                macro_budget_ms: cli.macro_budget_ms,
+                prepare_timeout_ms: cli.prepare_timeout_ms,
+                step_timeout_grace_ms: cli.step_timeout_grace_ms,
+                macro_timeout_grace_ms: cli.macro_timeout_grace_ms,
+                hello_timeout_ms: cli.hello_timeout_ms,
+                threads: cli.threads,
+                max_sims: cli.max_sims,
+                seed: cli.seed,
+                solver_args,
+                isolate_per_case: cli.isolate_per_recipe,
+                only_missions: cli.only_missions,
+                only_recipes: cli.only_recipes,
+                max_steps: cli.max_steps,
+                sample_interval_ms: cli.sample_interval_ms,
+                force_specialist: cli.specialist,
+                condition_model_override: cli.condition_model_override,
+                env_salt: cli.env_salt,
+                random_env_salt: cli.random_env_salt,
+                orb_model_override: cli.orb_model_override,
+            };
+
+            let report = run_cosmic_sweep(&cfg)?;
+            write_json_output(&cli.out, &report)?;
+
+            eprintln!(
+                "[bench-runner:cosmic-sweep] {} ({:?}, profile={}) done in {:.1}ms | cases={}/{} supported | ep={} | peak_rss={:.1}MiB | cpu={:.1}ms -> {}",
+                report.meta.solver_id,
+                report.meta.solver_mode,
+                report.meta.profile,
+                report.meta.total_wall_ms,
+                report.meta.supported_cases,
+                report.meta.total_cases,
+                report.meta.episodes_per_case,
+                report.meta.global_peak_rss_mib,
+                report.meta.total_cpu_core_ms,
+                cli.out.display(),
+            );
+        }
+        BenchMode::CosmicDp => {
+            let mission_dataset_path = cli.mission_dataset.ok_or_else(|| {
+                anyhow!("cosmic-dp mode requires --mission-dataset <path>")
+            })?;
+            let sweep_path = cli.sweep_input.ok_or_else(|| {
+                anyhow!("cosmic-dp mode requires --sweep-input <path>")
+            })?;
+            let ds = MissionDatasetFile::load(&mission_dataset_path)?;
+            let sweep = CosmicSweepReport::load(&sweep_path)?;
+            let report = evaluate_cosmic_sweep_dp(
+                &ds,
+                &sweep,
+                &sweep_path,
+                &mission_dataset_path,
+                cli.only_missions.as_deref(),
+            )?;
+            write_json_output(&cli.out, &report)?;
+
+            if let Some(std_blk) = report.timings.get("standard_live")
+                && let Some(opt_blk) = std_blk.policies.get("dp_optimal")
+            {
+                let ov = &opt_blk.summary.overall;
+                eprintln!(
+                    "[bench-runner:cosmic-dp] {} (profile={}) done in {:.2}ms | supported={}/{} | dp_opt(std_live): gold={:.1}% s1={:.1}% s2={:.1}% score={:.1} -> {}",
+                    report.meta.solver_id,
+                    report.meta.profile,
+                    report.meta.dp_compute_wall_ms,
+                    ov.supported_count,
+                    ov.mission_count,
+                    ov.mean_gold_rate * 100.0,
+                    ov.mean_stage1_rate * 100.0,
+                    ov.mean_stage2_rate * 100.0,
+                    ov.mean_expected_score,
+                    cli.out.display(),
+                );
+            }
         }
     }
 

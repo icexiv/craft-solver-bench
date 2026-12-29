@@ -13,7 +13,7 @@ use bench_runner::rng::{DEFAULT_ENV_SALT, EpisodeRng};
 use bench_runner::sim::{OrbModelOverride, SimEngine, SimState};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -2738,4 +2738,788 @@ for line in sys.stdin:
         }
     }
     assert_eq!(shadow_score, ep.realtime_adjusted_mission_score);
+}
+
+#[test]
+fn test_cosmic_sweep_derivation_and_h1_grade_thresholds_parity() {
+    use bench_runner::mission::{
+        CosmicSweepConfig, MissionResolutionOptions, TimingModelKind, derive_sweep_cases,
+        sweep_max_charges_for_mission,
+    };
+
+    let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
+    for profile in ["current_lv100_175tool", "era_bis", "era_bis_bare"] {
+        let opts = MissionResolutionOptions {
+            profile: profile.to_string(),
+            max_steps: 250,
+            force_specialist: false,
+            condition_model_override: None,
+            orb_model_override: OrbModelOverride::Dataset,
+            timing_model: TimingModelKind::StandardLive,
+        };
+        let planned = derive_sweep_cases(&ds, &opts, None, None).unwrap();
+        // 4 chains (2 recipes * 2 caps = 16) + U582(2) + U1060(2) + U1392(3) + U1395(5) + U1396(7) + U1397(5) = 40
+        assert_eq!(
+            planned.len(),
+            40,
+            "expected exactly 40 (recipe, init_q, c) sweep cases for profile {profile}"
+        );
+
+        // Verify per-mission charge bounds & exact H1 grade_thresholds alignment with MissionSimEngine
+        for m in &ds.missions {
+            let expected_c_max = match m.mission_id {
+                31 | 586 | 1065 | 1067 | 582 | 1060 => 1,
+                1392 => 2,
+                1395 | 1397 => 4,
+                1396 => 6,
+                other => panic!("unexpected mission_id {other}"),
+            };
+            assert_eq!(sweep_max_charges_for_mission(m), expected_c_max);
+
+            let resolved = ds.resolve_mission(m, &opts).unwrap();
+            for r in &resolved.recipes {
+                let matching: Vec<_> = planned
+                    .iter()
+                    .filter(|p| p.recipe.recipe_spec.recipe_id == r.recipe_spec.recipe_id)
+                    .collect();
+                assert_eq!(matching.len(), usize::from(expected_c_max) + 1);
+                for (idx, p) in matching.iter().enumerate() {
+                    assert_eq!(p.charge_cap, idx as u8);
+                    assert_eq!(p.init_quality, 0);
+                    assert_eq!(
+                        p.recipe.recipe_spec.grade_thresholds,
+                        r.recipe_spec.grade_thresholds
+                    );
+                    assert_eq!(p.recipe.recipe_spec.min_quality, r.recipe_spec.min_quality);
+                    assert_eq!(
+                        p.recipe.protocol_case.recipe.grade_thresholds,
+                        r.protocol_case.recipe.grade_thresholds
+                    );
+                }
+            }
+        }
+    }
+    let _ = std::mem::size_of::<CosmicSweepConfig>();
+}
+
+#[test]
+fn test_cosmic_sweep_step_and_macro_modes_raw_fields() {
+    use bench_runner::mission::{CosmicSweepConfig, run_cosmic_sweep};
+
+    // Mock step adapter: spends at most 1 SSH (even when cap=2 on U1392) to verify actual charges_used < charges_cap,
+    // rejects recipe 36205 as unsupported to verify unsupported handling, and handles U31/36206 NormalHqFinal hq_prob.
+    let py_step = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "sweep-step", "solver_name": "Sweep Step",
+            "mode": "step", "device": "cpu",
+            "supported_actions": ["StellarSteadyHand", "BasicTouch", "BasicSynthesis", "Groundwork"],
+            "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        rid = msg["case"]["recipe_id"]
+        if rid == 36205:
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": False, "reason": "skip_36205"}), flush=True)
+        else:
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "prepare_wall_ms": 0.5}), flush=True)
+    elif op == "step":
+        st = msg["state"]
+        legal = set(msg["legal_actions"])
+        if st["step"] == 1 and "StellarSteadyHand" in legal:
+            act = "StellarSteadyHand"
+        elif st["step"] <= 2 and "BasicTouch" in legal:
+            act = "BasicTouch"
+        elif "Groundwork" in legal:
+            act = "Groundwork"
+        else:
+            act = "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let cfg_step = CosmicSweepConfig {
+        mission_dataset_path: mission_dataset_path(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_step),
+        solver_id: "sweep-step".to_string(),
+        solver_label: "Sweep Step".to_string(),
+        episodes: 3,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 10000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 10000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: Some(vec!["U31".to_string(), "U1392".to_string()]),
+        only_recipes: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+    };
+    let rep_step = run_cosmic_sweep(&cfg_step).expect("step sweep failed");
+    // U31: 36205 (c=0,1 unsupported) + 36206 (c=0,1 supported) + U1392: 37984 (c=0,1,2 supported) = 7 cases
+    assert_eq!(rep_step.cases.len(), 7);
+    assert_eq!(rep_step.meta.supported_cases, 5);
+    assert_eq!(rep_step.meta.unsupported_cases, 2);
+
+    // Check U1392 c=2: cap is 2, actual charges_used must be 1 (only spent on step 1!)
+    let u1392_c2 = rep_step
+        .cases
+        .iter()
+        .find(|c| c.recipe_id == 37984 && c.charge_cap == 2)
+        .unwrap();
+    assert!(u1392_c2.supported);
+    assert_eq!(u1392_c2.episodes.len(), 3);
+    for ep in &u1392_c2.episodes {
+        assert_eq!(ep.charges_cap, 2);
+        assert_eq!(ep.charges_used, 1);
+        assert!(ep.buff_actions >= 1);
+        assert!(ep.action_steps >= 1);
+        assert!(ep.standard_live_sim_sec > ep.ideal_gcd_sim_sec);
+        assert!(ep.wall_ms >= 0.0);
+    }
+
+    // Check macro mode sweep: 1 solve_macro per case replayed across 3 episodes
+    let py_macro = r#"
+import json, sys
+calls = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "sweep-macro", "solver_name": "Sweep Macro",
+            "mode": "macro", "device": "cpu",
+            "supported_actions": ["StellarSteadyHand", "BasicTouch", "Groundwork"],
+            "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        calls += 1
+        acts = ["StellarSteadyHand", "BasicTouch", "Groundwork", "Groundwork", "Groundwork", "Groundwork"]
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "actions": acts}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    let mut cfg_macro = cfg_step.clone();
+    cfg_macro.solver_cmd = py_cmd(py_macro);
+    cfg_macro.solver_id = "sweep-macro".to_string();
+    cfg_macro.only_missions = Some(vec!["U1392".to_string()]);
+    let rep_macro = run_cosmic_sweep(&cfg_macro).expect("macro sweep failed");
+    assert_eq!(rep_macro.cases.len(), 3);
+    for c in &rep_macro.cases {
+        assert!(c.supported);
+        assert!(c.macro_solve_wall_ms.is_some());
+        assert_eq!(c.episodes.len(), 3);
+        // c=0 skips SSH as 1 skipped duty action; c=1 and c=2 spend 1 SSH
+        if c.charge_cap == 0 {
+            assert_eq!(c.episodes[0].charges_used, 0);
+            assert_eq!(c.episodes[0].macro_skipped_duty_actions, 1);
+        } else {
+            assert_eq!(c.episodes[0].charges_used, 1);
+            assert_eq!(c.episodes[0].macro_skipped_duty_actions, 0);
+        }
+    }
+}
+
+#[test]
+fn test_cosmic_dp_parity_against_online_mission_engine() {
+    use bench_runner::mission::{
+        CosmicSweepConfig, DpPolicyKind, evaluate_cosmic_sweep_dp, run_cosmic_sweep,
+    };
+
+    // Build a scaled deterministic dataset with the exact real topologies of U31, U586, U1065, U1060, U1392, U1396
+    // so every craft finishes in 2-5 steps deterministically and charge caps meaningfully change quality/score.
+    let raw = fs::read_to_string(mission_dataset_path()).unwrap();
+    let mut ds_json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let target_ids: [u64; 6] = [31, 586, 1065, 1060, 1392, 1396];
+    let mut selected = Vec::new();
+    for m in ds_json["missions"].as_array().unwrap() {
+        let mid = m["mission_id"].as_u64().unwrap();
+        if !target_ids.contains(&mid) {
+            continue;
+        }
+        let mut mc = m.clone();
+        if mid == 1396 {
+            // Short timed window so Stage 0 -> Stage 1 -> Stage 2 transitions and deadline cutoff are exercised
+            mc["time_limit_sec"] = json!(18);
+            mc["stages"][0]["recover_time_sec"] = json!(12);
+            mc["stages"][1]["recover_time_sec"] = json!(15);
+            mc["supply_items"][0]["initial_qty"] = json!(999);
+        }
+        for r in mc["recipes"].as_array_mut().unwrap() {
+            r["max_progress"] = json!(100);
+            r["difficulty"] = json!(100);
+            r["max_quality"] = json!(2000);
+            r["target_quality"] = json!(2000);
+            if r["required_quality"].as_u64().unwrap() > 0 {
+                r["required_quality"] = json!(1000);
+            }
+            if r["refin_thresholds"].is_array() {
+                r["grade_thresholds"] = json!({"quality_tiers": [1000, 1700, 2000]});
+            }
+        }
+        selected.push(mc);
+    }
+    assert_eq!(selected.len(), 6);
+    ds_json["missions"] = json!(selected);
+    ds_json["mission_count"] = json!(6);
+    let tmp_ds = unique_temp_path("dp_online_parity", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds_json).unwrap()).unwrap();
+
+    // Charge-sensitive deterministic mock adapter:
+    // - If craft has >=1 SSH or MM charge available, spend 1 charge -> perform PreparatoryTouch (hits full 2000 quality -> 1000 pts / 100% HQ) -> BasicSynthesis.
+    // - If craft has 0 charges -> perform 1 BasicTouch (~1100 quality: passes reqQ=1000, collectable=110 >= 100 -> 100 pts; or for U31 final ~55% quality -> exact hq_prob) -> BasicSynthesis.
+    // Note: on U31 final (36206), if c==0 do 0 touches (quality=0 -> hq_prob=0.01? Wait: FF14 0% quality has hq_prob=0.01!).
+    // To test BOTH exact zero-variance parity (0.0 tol on 5 missions) AND exact HQ expectation parity on U31 (with 100% HQ when c>=1, and 1% HQ when c==0):
+    let py_parity = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "parity-mock", "solver_name": "Parity Mock",
+            "mode": "step", "device": "cpu",
+            "supported_actions": ["StellarSteadyHand", "MaterialMiracle", "PreparatoryTouch", "BasicTouch", "BasicSynthesis"],
+            "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        cur_case = msg["case"]
+        cur_rid = cur_case["recipe_id"]
+        cur_ssh = cur_case["recipe"]["stellar_steady_hand_charges"]
+        cur_mm = cur_case["recipe"]["material_miracle_charges"]
+        has_duty = (cur_ssh > 0) or (cur_mm > 0)
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        st = msg["state"]
+        legal = set(msg["legal_actions"])
+        if has_duty and st["step"] == 1:
+            if "StellarSteadyHand" in legal:
+                act = "StellarSteadyHand"
+            elif "MaterialMiracle" in legal:
+                act = "MaterialMiracle"
+            else:
+                act = "BasicSynthesis"
+        elif has_duty and st["quality"] < 2000 and "PreparatoryTouch" in legal:
+            act = "PreparatoryTouch"
+        elif (not has_duty) and cur_rid != 36206 and st["quality"] < 1000 and "BasicTouch" in legal:
+            act = "BasicTouch"
+        else:
+            act = "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let sweep_cfg = CosmicSweepConfig {
+        mission_dataset_path: tmp_ds.clone(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_parity),
+        solver_id: "parity-mock".to_string(),
+        solver_label: "Parity Mock".to_string(),
+        episodes: 2,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 10000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 10000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: None,
+        only_recipes: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+    };
+    let sweep = run_cosmic_sweep(&sweep_cfg).expect("parity sweep failed");
+    let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
+    let dp_report = evaluate_cosmic_sweep_dp(
+        &loaded_ds,
+        &sweep,
+        Path::new("parity_sweep.json"),
+        &tmp_ds,
+        None,
+    )
+    .expect("parity DP failed");
+
+    // Compare offline DP vs online MissionSimEngine on ALL 6 missions x ALL 3 policies under ideal_gcd (exact integer sec)
+    for (policy_online, policy_dp) in [
+        (MissionPolicy::Passthrough, DpPolicyKind::Passthrough),
+        (MissionPolicy::EvenCap, DpPolicyKind::EvenCap),
+        (MissionPolicy::ZeroDuty, DpPolicyKind::ZeroDuty),
+    ] {
+        let mut mcfg = base_mission_cfg(py_cmd(py_parity), "parity-mock");
+        mcfg.mission_dataset_path = tmp_ds.clone();
+        mcfg.timing_model = TimingModelKind::IdealGcd;
+        mcfg.mission_policy = policy_online;
+        mcfg.episodes_mission = 40; // large enough that U31 1% HQ roll matches DP expectation tightly
+        mcfg.condition_model_override = Some("deterministic_normal".to_string());
+        let online_rep = run_mission_benchmark(&mcfg).expect("online parity run failed");
+
+        let dp_blk = &dp_report.timings["ideal_gcd"].policies[policy_dp.as_str()];
+        for om in &online_rep.per_mission {
+            let dm = dp_blk
+                .per_mission
+                .iter()
+                .find(|x| x.mission_id == om.mission_id)
+                .unwrap();
+            assert!(dm.supported && om.supported);
+
+            if om.mission_id == 31 && policy_dp == DpPolicyKind::ZeroDuty {
+                // U31 with 0 quality has hq_prob = 0.01 (1% per final craft), so 40 MC episodes match within 3 sigma (~70 pts)
+                assert!(
+                    (dm.expected_score - om.mean_mission_score).abs() <= 75.0,
+                    "U31 zero_duty score mismatch: dp={} online={}",
+                    dm.expected_score,
+                    om.mean_mission_score
+                );
+            } else {
+                // Exact zero-variance match across U31(with duty), U586, U1065, U1060, U1392, U1396!
+                assert!(
+                    (dm.expected_score - om.mean_mission_score).abs() < 1e-6,
+                    "mission U{} policy {} score mismatch: dp={} online={}",
+                    om.mission_id,
+                    policy_dp.as_str(),
+                    dm.expected_score,
+                    om.mean_mission_score
+                );
+                assert!(
+                    (dm.gold_rate - om.gold_rate).abs() < 1e-6,
+                    "mission U{} policy {} gold_rate mismatch: dp={} online={}",
+                    om.mission_id,
+                    policy_dp.as_str(),
+                    dm.gold_rate,
+                    om.gold_rate
+                );
+                assert!(
+                    (dm.stage1_rate - om.stage1_clear_rate).abs() < 1e-6,
+                    "mission U{} policy {} stage1 mismatch: dp={} online={}",
+                    om.mission_id,
+                    policy_dp.as_str(),
+                    dm.stage1_rate,
+                    om.stage1_clear_rate
+                );
+                assert!(
+                    (dm.stage2_rate - om.stage2_clear_rate).abs() < 1e-6,
+                    "mission U{} policy {} stage2 mismatch: dp={} online={}",
+                    om.mission_id,
+                    policy_dp.as_str(),
+                    dm.stage2_rate,
+                    om.stage2_clear_rate
+                );
+                assert!(
+                    (dm.avg_crafts - om.attempted_crafts_mean).abs() < 1e-6,
+                    "mission U{} policy {} avg_crafts mismatch: dp={} online={}",
+                    om.mission_id,
+                    policy_dp.as_str(),
+                    dm.avg_crafts,
+                    om.attempted_crafts_mean
+                );
+            }
+        }
+    }
+
+    // Verify dp_optimal >= every baseline on all 6 missions
+    let std_policies = &dp_report.timings["ideal_gcd"].policies;
+    let dp_opt = &std_policies["dp_optimal"];
+    for m_opt in &dp_opt.per_mission {
+        for base_name in ["passthrough", "even_cap", "zero_duty", "cap_first", "cap_second"] {
+            let m_base = std_policies[base_name]
+                .per_mission
+                .iter()
+                .find(|x| x.mission_id == m_opt.mission_id)
+                .unwrap();
+            if m_opt.mission_type == MissionType::ScoreTimed3Stage {
+                assert!(
+                    m_opt.expected_score + 1e-9 >= m_base.expected_score,
+                    "dp_optimal ({}) < {} ({}) on U{}",
+                    m_opt.expected_score,
+                    base_name,
+                    m_base.expected_score,
+                    m_opt.mission_id
+                );
+            } else {
+                assert!(
+                    m_opt.gold_rate + 1e-9 >= m_base.gold_rate,
+                    "dp_optimal gold ({}) < {} ({}) on U{}",
+                    m_opt.gold_rate,
+                    base_name,
+                    m_base.gold_rate,
+                    m_opt.mission_id
+                );
+            }
+        }
+    }
+
+    let _ = fs::remove_file(&tmp_ds);
+}
+
+#[test]
+fn test_cosmic_dp_optimality_shadow_clock_and_unclamped_charges() {
+    use bench_runner::mission::{
+        CosmicSweepCaseResult, CosmicSweepEpisode, CosmicSweepMeta, CosmicSweepReport,
+        MissionResolutionOptions, TimingModelKind, derive_sweep_cases, evaluate_cosmic_sweep_dp,
+    };
+    use bench_runner::proc_monitor::HardwareInfo;
+    use bench_runner::protocol::{SolverCapabilities, SolverMode};
+
+    let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
+    let opts = MissionResolutionOptions {
+        profile: "era_bis".to_string(),
+        max_steps: 250,
+        force_specialist: false,
+        condition_model_override: None,
+        orb_model_override: OrbModelOverride::Dataset,
+        timing_model: TimingModelKind::StandardLive,
+    };
+    let planned = derive_sweep_cases(&ds, &opts, None, None).unwrap();
+
+    // Synthesize a sweep report across all 10 missions where:
+    // - On U1067 (37530 -> 37531, 1 SSH): 37530 succeeds 100% even at c=0 (saving SSH for 37531!);
+    //   37531 succeeds 0% at c=0 and 100% at c=1!
+    //   -> passthrough/cap_first burn SSH on 37530 (0% Gold), while dp_optimal chooses c*=0 on 37530 -> 100% Gold!
+    // - On U1396 (38199, 240s, 4 SSH, +2/+6 refunds):
+    //   - c=0 -> 300 pts (65% quality), 55s std_live, 48s ideal_gcd, 0 charges used
+    //   - c=1 -> 1000 pts (100% quality), 55s std_live, 48s ideal_gcd, 1 charge used, 40s gcd_overrun_sec!
+    //   - c>=2 -> 1000 pts (100% quality), 55s std_live, 48s ideal_gcd, burns ALL cap charges (wasting pool!)
+    //   -> dp_optimal picks c=1 per craft (strictly beating passthrough which burns 4 on craft 1 and zero_duty!)
+    //   -> standard_live_shadow has +40s overrun/craft (100s/craft instead of 60s/craft), strictly lowering score!
+    //   -> ideal_gcd (51s/craft vs 60s/craft) achieves strictly higher score than standard_live!
+    let mut cases = Vec::new();
+    for p in &planned {
+        let rid = p.recipe.recipe_spec.recipe_id;
+        let max_q = p.recipe.recipe_spec.max_quality;
+        let max_p = p.recipe.recipe_spec.max_progress;
+        let cap = p.charge_cap;
+
+        let (completed, quality, used, std_sec, ideal_sec, overrun_sec) = match rid {
+            37530 => (true, max_q, cap.min(1), 50.0, 45.0, 0.0),
+            37531 => {
+                if cap >= 1 {
+                    (true, max_q, 1, 60.0, 54.0, 0.0)
+                } else {
+                    (false, 0, 0, 60.0, 54.0, 0.0)
+                }
+            }
+            38199 => {
+                if cap == 0 {
+                    (true, (max_q * 65) / 100, 0, 55.0, 48.0, 40.0)
+                } else if cap == 1 {
+                    (true, max_q, 1, 55.0, 48.0, 40.0)
+                } else {
+                    (true, max_q, cap, 55.0, 48.0, 40.0)
+                }
+            }
+            _ => (true, max_q, cap.min(1), 40.0, 35.0, 0.0),
+        };
+
+        let ep = CosmicSweepEpisode {
+            episode_idx: 0,
+            seed: 1,
+            outcome: if completed { "completed" } else { "failed" }.to_string(),
+            completed,
+            final_progress: if completed { max_p } else { 0 },
+            max_progress: max_p,
+            quality,
+            max_quality: max_q,
+            hq_prob: if completed && p.recipe.item_eval_kind.uses_hq_roll() {
+                1.0
+            } else {
+                0.0
+            },
+            charges_cap: cap,
+            charges_used: used,
+            steps: 20,
+            action_steps: 15,
+            buff_actions: 5,
+            standard_live_sim_sec: std_sec,
+            ideal_gcd_sim_sec: ideal_sec,
+            gcd_overrun_sec: overrun_sec,
+            wall_ms: 10.0,
+            prepare_wall_ms: 0.0,
+            illegal_attempts: 0,
+            timeouts: 0,
+            max_steps_hit: false,
+            macro_skipped: 0,
+            macro_skipped_duty_actions: 0,
+        };
+        cases.push(CosmicSweepCaseResult {
+            case_key: p.case_key.clone(),
+            mission_id: p.mission_id.clone(),
+            mission_unit_id: p.mission_unit_id,
+            recipe_id: rid,
+            recipe_key: p.recipe.recipe_spec.id.clone(),
+            role: p.recipe.role,
+            crafter_profile: p.resolved_profile_key.clone(),
+            splendorous_good_bonus: p.splendorous_good_bonus,
+            init_quality: p.init_quality,
+            duty_action: p.duty_action,
+            charge_cap: cap,
+            max_progress: max_p,
+            max_quality: max_q,
+            required_quality: p.recipe.recipe_spec.required_quality,
+            grade_thresholds: p.recipe.recipe_spec.grade_thresholds,
+            supported: true,
+            unsupported_reason: None,
+            episodes_run: 1,
+            completion_rate: if completed { 1.0 } else { 0.0 },
+            max_quality_rate: if completed && quality >= max_q { 1.0 } else { 0.0 },
+            mean_quality_ratio: if completed {
+                f64::from(quality) / f64::from(max_q)
+            } else {
+                0.0
+            },
+            mean_charges_used: f64::from(used),
+            mean_standard_live_sim_sec: std_sec,
+            mean_ideal_gcd_sim_sec: ideal_sec,
+            mean_gcd_overrun_sec: overrun_sec,
+            mean_wall_ms: 10.0,
+            macro_solve_wall_ms: None,
+            illegal_count: 0,
+            timeout_count: 0,
+            max_steps_hits: 0,
+            illegal_events: Vec::new(),
+            peak_rss_mib: 10.0,
+            cpu_core_ms: 10.0,
+            cpu_pct: 10.0,
+            max_threads: 1,
+            episodes: vec![ep],
+        });
+    }
+
+    let sweep = CosmicSweepReport {
+        meta: CosmicSweepMeta {
+            schema_version: "cosmic_sweep_v1".to_string(),
+            generated_at_utc: "2026-01-01T00:00:00Z".to_string(),
+            solver_id: "synth".to_string(),
+            solver_label: "Synthetic".to_string(),
+            solver_name: "Synthetic".to_string(),
+            solver_mode: SolverMode::Step,
+            solver_device: "cpu".to_string(),
+            solver_version: "1.0".to_string(),
+            solver_capabilities: SolverCapabilities::default(),
+            solver_cmd: "synth".to_string(),
+            mission_dataset_path: mission_dataset_path().display().to_string(),
+            profile: "era_bis".to_string(),
+            episodes_per_case: 1,
+            max_steps: 250,
+            seed_isolation: "test".to_string(),
+            seed_domain_env: "cosmic-sweep-env-v1:".to_string(),
+            seed_domain_solver: "cosmic-sweep-solver-v1:".to_string(),
+            env_salt_mode: "default_public_salt".to_string(),
+            orb_model_override: OrbModelOverride::Dataset,
+            budget_ms: 50,
+            macro_budget_ms: 15000,
+            threads: 1,
+            isolate_per_case: false,
+            only_missions: None,
+            only_recipes: None,
+            hardware: HardwareInfo::collect(),
+            total_cases: cases.len(),
+            supported_cases: cases.len(),
+            unsupported_cases: 0,
+            total_wall_ms: 100.0,
+            global_peak_rss_mib: 10.0,
+            total_cpu_core_ms: 10.0,
+            total_cpu_core_hours: 0.0,
+        },
+        cases,
+    };
+
+    let dp = evaluate_cosmic_sweep_dp(
+        &ds,
+        &sweep,
+        Path::new("synth.json"),
+        &mission_dataset_path(),
+        None,
+    )
+    .expect("synthetic DP failed");
+
+    // 1) U1067: dp_optimal saves SSH for final (c*=0 on 37530) -> 100% Gold vs passthrough 0% Gold!
+    let std_live = &dp.timings["standard_live"].policies;
+    let u1067_opt = std_live["dp_optimal"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1067)
+        .unwrap();
+    let u1067_pt = std_live["passthrough"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1067)
+        .unwrap();
+    assert_eq!(u1067_opt.optimal_first_craft_c, Some(0));
+    assert_eq!(u1067_opt.gold_rate, 1.0);
+    assert_eq!(u1067_pt.gold_rate, 0.0);
+
+    // 2) U1396: dp_optimal picks c=1 per craft, clears Stage 1 & 2 (unclamped +2/+6 -> 12 total charges!),
+    //    strictly beats passthrough and zero_duty!
+    let u1396_opt_std = std_live["dp_optimal"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1396)
+        .unwrap();
+    let u1396_pt_std = std_live["passthrough"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1396)
+        .unwrap();
+    let u1396_zd_std = std_live["zero_duty"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1396)
+        .unwrap();
+    let u1396_opt_shadow = dp.timings["standard_live_shadow"].policies["dp_optimal"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1396)
+        .unwrap();
+    let u1396_opt_ideal = dp.timings["ideal_gcd"].policies["dp_optimal"]
+        .per_mission
+        .iter()
+        .find(|m| m.mission_id == 1396)
+        .unwrap();
+
+    assert_eq!(u1396_opt_std.optimal_first_craft_c, Some(1));
+    assert_eq!(u1396_opt_std.stage1_rate, 1.0);
+    assert_eq!(u1396_opt_std.stage2_rate, 1.0);
+    assert_eq!(u1396_opt_std.avg_charges_unlocked, 12.0);
+    assert!(u1396_opt_std.expected_score > u1396_pt_std.expected_score);
+    assert!(u1396_opt_std.expected_score > u1396_zd_std.expected_score);
+    assert!(
+        u1396_opt_shadow.expected_score < u1396_opt_std.expected_score,
+        "shadow clock with +40s overrun/craft must yield strictly lower score than standard_live"
+    );
+    assert!(
+        u1396_opt_ideal.expected_score > u1396_opt_std.expected_score,
+        "ideal_gcd (51s/craft) must beat standard_live (60s/craft) on timed 3-stage U1396"
+    );
+}
+
+#[test]
+fn test_cosmic_sweep_and_dp_cli_end_to_end() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_bench-runner");
+    let py_mock = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "cli-mock", "solver_name": "CLI Mock",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "BasicSynthesis"}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let sweep_out = unique_temp_path("cli_sweep_out", "json");
+    let dp_out = unique_temp_path("cli_dp_out", "json");
+
+    let s_status = Command::new(bin)
+        .args([
+            "--mode",
+            "cosmic-sweep",
+            "--mission-dataset",
+            mission_dataset_path().to_str().unwrap(),
+            "--gear-profile",
+            "era_bis_bare",
+            "--episodes",
+            "2",
+            "--only-missions",
+            "U1060,U1392",
+            "--solver-cmd",
+            &py_cmd(py_mock),
+            "--solver-id",
+            "cli-mock",
+            "--solver-label",
+            "CLI Mock",
+            "--out",
+            sweep_out.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to execute bench-runner cosmic-sweep");
+    assert!(
+        s_status.status.success(),
+        "cosmic-sweep CLI failed: {}",
+        String::from_utf8_lossy(&s_status.stderr)
+    );
+
+    let d_status = Command::new(bin)
+        .args([
+            "--mode",
+            "cosmic-dp",
+            "--mission-dataset",
+            mission_dataset_path().to_str().unwrap(),
+            "--sweep-input",
+            sweep_out.to_str().unwrap(),
+            "--only-missions",
+            "U1060,U1392",
+            "--out",
+            dp_out.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to execute bench-runner cosmic-dp");
+    assert!(
+        d_status.status.success(),
+        "cosmic-dp CLI failed: {}",
+        String::from_utf8_lossy(&d_status.stderr)
+    );
+
+    let dp_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dp_out).unwrap()).unwrap();
+    assert_eq!(dp_json["meta"]["schema_version"], "cosmic_dp_v1");
+    assert_eq!(dp_json["meta"]["profile"], "era_bis_bare");
+    for tv in ["standard_live", "standard_live_shadow", "ideal_gcd"] {
+        assert!(dp_json["timings"][tv].is_object(), "missing timing view {tv}");
+        for pol in ["dp_optimal", "passthrough", "even_cap", "zero_duty"] {
+            assert_eq!(
+                dp_json["timings"][tv]["policies"][pol]["per_mission"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+        }
+    }
+
+    let _ = fs::remove_file(&sweep_out);
+    let _ = fs::remove_file(&dp_out);
 }

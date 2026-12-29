@@ -201,7 +201,24 @@ python3 viz/generate_all.py
 # 离线校验宇宙任务数据集
 python3 dataset/validate_cosmic_missions.py
 
-# 完整宇宙任务在线评测示例（支持 current_lv100_175tool / era_bis / era_bis_bare、standard_live / ideal_gcd 与 5 种统一包装策略 + NDJSON v2 native）
+# 第 1 回：全员 (recipe, c) 单炉扫测 -> 离线 Bellman DP 最优分配（同时产出 standard_live / standard_live_shadow / ideal_gcd）
+./runner/target/release/bench-runner \
+  --mode cosmic-sweep \
+  --mission-dataset dataset/cosmic_missions_7x.json \
+  --gear-profile era_bis \
+  --episodes 50 \
+  --solver-cmd "..." --solver-id my-solver --solver-label "My Solver" --out /tmp/my-solver.sweep.json
+
+./runner/target/release/bench-runner \
+  --mode cosmic-dp \
+  --mission-dataset dataset/cosmic_missions_7x.json \
+  --sweep-input /tmp/my-solver.sweep.json \
+  --out /tmp/my-solver.dp.json
+
+# 第 1 回批量编排（13 求解器 × 3 档装备，支持 --dry-run / --list-solvers / --solvers / --profiles / --episodes / --resume）
+python3 scripts/run_cosmic_sweep_suite.py --dry-run
+
+# 第 2 回：完整宇宙任务在线评测（支持 current_lv100_175tool / era_bis / era_bis_bare、standard_live / ideal_gcd 与 5 种统一包装策略 + NDJSON v2 native）
 ./runner/target/release/bench-runner \
   --mode mission \
   --mission-dataset dataset/cosmic_missions_7x.json \
@@ -211,7 +228,7 @@ python3 dataset/validate_cosmic_missions.py
   --episodes-mission 50 \
   --solver-cmd "..." --solver-id my-solver --solver-label "My Solver" --out /tmp/cosmic_mission.json
 
-# 批量编排多求解器宇宙任务横评（支持 --dry-run / --list-solvers / --profiles / --timings / --policies / --only-solvers）
+# 第 2 回批量编排（支持 --dry-run / --list-solvers / --profiles / --timings / --policies / --only-solvers）
 python3 scripts/run_cosmic_mission_suite.py --dry-run
 ```
 
