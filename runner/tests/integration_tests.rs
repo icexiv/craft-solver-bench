@@ -468,10 +468,10 @@ fn test_utility_hq_table_and_hard_threshold_scoring() {
 }
 
 #[test]
-fn test_load_real_dataset_all_56_recipes_both_profiles() {
+fn test_load_real_dataset_all_45_recipes_both_profiles() {
     let ds = DatasetFile::load(&dataset_path()).expect("dataset load failed");
     assert_eq!(ds.recipes.len(), ds.recipe_count);
-    assert_eq!(ds.recipes.len(), 57);
+    assert_eq!(ds.recipes.len(), 45);
     assert_eq!(ds.seed_protocol.episode_seeds.len(), 200);
 
     for profile in ["era_bis", "current_lv100"] {
@@ -530,24 +530,8 @@ fn test_load_real_dataset_all_56_recipes_both_profiles() {
     assert_eq!(res_ww.recipe_spec.min_quality, 31500);
     assert_eq!(res_ww.recipe_spec.objective_type, ObjectiveType::HardThreshold);
 
-    // - Cosmic duty actions extracted properly
-    let ssh_r = ds
-        .recipes
-        .iter()
-        .enumerate()
-        .find(|(_, r)| r.id == "dt_7_51_cosmic_auxesia_master_ii_ssh4")
-        .unwrap();
-    let res_ssh = ds.resolve_recipe(ssh_r.0, ssh_r.1, &opts).unwrap();
-    assert_eq!(res_ssh.recipe_spec.stellar_steady_hand_charges, 4);
-
-    let mm_r = ds
-        .recipes
-        .iter()
-        .enumerate()
-        .find(|(_, r)| r.id == "dt_7_51_cosmic_auxesia_master_iii_mm4")
-        .unwrap();
-    let res_mm = ds.resolve_recipe(mm_r.0, mm_r.1, &opts).unwrap();
-    assert_eq!(res_mm.recipe_spec.material_miracle_charges, 4);
+    // - Regular single-craft dataset contains zero cosmic recipes
+    assert!(ds.recipes.iter().all(|r| !r.is_cosmic));
 
     // - Deterministic paired seed formula check
     let s_a = EpisodeRng::derive_seed(
@@ -1104,7 +1088,7 @@ fn test_orb_model_override_dataset_vs_community() {
 
         match r.id.as_str() {
             // 6.x/7.x regular recipes originally using cn_live_755 (86/12/2%) -> community QA (71/25/4%)
-            "ew_6_0_normal_lv90" | "dt_7_0_normal_lv100" | "dt_7_31_cosmic_phaenna_normal_995" => {
+            "ew_6_0_normal_lv90" | "dt_7_0_normal_lv100" => {
                 let p_ds = c_ds.recipe_spec.condition_model.to_protocol_probs();
                 assert!((p_ds["Normal"] - 0.86).abs() < 1e-5);
                 assert!((p_ds["Good"] - 0.12).abs() < 1e-5);
@@ -1125,25 +1109,9 @@ fn test_orb_model_override_dataset_vs_community() {
                 assert!((p_cm["Good"] - 0.20).abs() < 1e-5);
                 assert!((p_cm["Excellent"] - 0.04).abs() < 1e-5);
             }
-            // flag=1523 expert recipes:
-            // - 7.41 Oizys EX+ III already uses community r/ffxiv row 16 weights in dataset -> unchanged under community override
+            // flag=1523 expert recipe:
             // - 7.55 Waterway uses cn_live_755 weights in dataset -> overridden to community r/ffxiv row 16 weights under community override
-            // Both preserve conditions_flag=1523 and 11-state observable Robust (Robust -> Sturdy 100%).
-            "dt_7_41_cosmic_oizys_explus_iii" => {
-                assert_eq!(c_ds.recipe_spec.conditions_flag, 1523);
-                assert_eq!(c_cm.recipe_spec.conditions_flag, 1523);
-                assert_eq!(c_cm.orb_override_applied, None);
-                assert_eq!(c_ds.recipe_spec.condition_model, c_cm.recipe_spec.condition_model);
-                let p_ds = c_ds.recipe_spec.condition_model.to_protocol_probs();
-                assert!((p_ds["Sturdy"] - 0.08).abs() < 1e-5);
-                assert!((p_ds["Robust"] - 0.10).abs() < 1e-5);
-                assert_eq!(
-                    c_ds.recipe_spec
-                        .condition_model
-                        .next_distribution(Condition::Robust),
-                    vec![(Condition::Sturdy, 1.0)]
-                );
-            }
+            // Preserves conditions_flag=1523 and 11-state observable Robust (Robust -> Sturdy 100%).
             "dt_7_55_aqueduct_5star" => {
                 assert_eq!(c_ds.recipe_spec.condition_model.protocol_name(), "iid");
                 assert_eq!(c_ds.recipe_spec.conditions_flag, 1523);
@@ -1174,7 +1142,7 @@ fn test_orb_model_override_dataset_vs_community() {
                 );
             }
             // Non-1523 community expert recipes remain unchanged
-            "shb_5_21_ishgard_p2_expert" | "dt_7_21_cosmic_moon_explus_iii" => {
+            "shb_5_21_ishgard_p2_expert" | "ew_6_51_splendorous_shishi_odoshi" => {
                 assert_eq!(c_cm.orb_override_applied, None);
                 assert_eq!(c_ds.recipe_spec.condition_model, c_cm.recipe_spec.condition_model);
             }
@@ -1188,7 +1156,10 @@ fn test_orb_model_override_dataset_vs_community() {
         }
     }
 
-    assert_eq!(std_overridden, 17, "expected all 17 6.x/7.x cn_live_755 regular recipes to be overridden");
+    assert_eq!(
+        std_overridden, 14,
+        "expected all 14 6.x/7.x cn_live_755 regular non-cosmic recipes to be overridden"
+    );
     assert_eq!(
         flag1523_overridden, 1,
         "expected only cn_live_755 Waterway flag=1523 recipe to be overridden to community row 16 weights"

@@ -206,13 +206,6 @@ HIGHLIGHT_ZONES_STYLE: list[dict[str, Any]] = [
         "tier": 0, "align": "center",
     },
     {
-        "dataset_key": "7.x 宇宙探索（Cosmic Exploration）",
-        "label": "7.x 宇宙探索", "short": "7.x 宇宙探索",
-        "fill": "#CCFBF1", "fill_opacity": 0.54,
-        "tag_bg": "#F0FDFA", "tag_border": "#2DD4BF", "tag_text": "#0F766E",
-        "tier": 0, "align": "center",
-    },
-    {
         "dataset_key": "7.x 损毁的水道高难",
         "label": "7.55 损毁的水道高难", "short": "7.55 水道",
         "fill": "#FFE4E6", "fill_opacity": 0.68,
@@ -221,7 +214,7 @@ HIGHLIGHT_ZONES_STYLE: list[dict[str, Any]] = [
     },
 ]
 
-# 11 chronological version / expert zones (disjoint cover: normal + expert = full dataset)
+# 10 chronological version / expert zones (disjoint cover: normal + expert = full 45-recipe non-cosmic dataset)
 ZONE_DEFS: list[dict[str, Any]] = [
     {"key": "2.x 常规", "line1": "2.x", "line2": "常规", "csv": "2.x常规", "highlight": False, "tint": None},
     {"key": "3.x 常规", "line1": "3.x", "line2": "常规", "csv": "3.x常规", "highlight": False, "tint": None},
@@ -232,7 +225,6 @@ ZONE_DEFS: list[dict[str, Any]] = [
     {"key": "6.x 常规", "line1": "6.x", "line2": "常规", "csv": "6.x常规", "highlight": False, "tint": None},
     {"key": "6.x 莫雯/辉煌工具与水城高难", "line1": "6.x", "line2": "莫雯高难", "csv": "6.x莫雯水城高难", "highlight": True, "tint": "#FEF3C7"},
     {"key": "7.x 常规", "line1": "7.x", "line2": "常规", "csv": "7.x常规", "highlight": False, "tint": None},
-    {"key": "7.x 宇宙探索（Cosmic Exploration）", "line1": "7.x", "line2": "宇宙高难", "csv": "7.x宇宙探索高难", "highlight": True, "tint": "#CCFBF1"},
     {"key": "7.x 损毁的水道高难", "line1": "7.55", "line2": "水道高难", "csv": "7.55水道高难", "highlight": True, "tint": "#FFE4E6"},
 ]
 
@@ -1772,7 +1764,7 @@ def summarize_run_meta(solvers: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # =============================================================================
-# Chart 1: Dual-Track Hero Timeline (37 Normal + 19 Expert, max_steps=250)
+# Chart 1: Dual-Track Hero Timeline (34 Normal + 11 Expert, max_steps=250)
 # =============================================================================
 
 NORMAL_BUCKETS: list[tuple[str, str, Any]] = [
@@ -1781,18 +1773,14 @@ NORMAL_BUCKETS: list[tuple[str, str, Any]] = [
     ("4.x 常规", "4.0–4.4", lambda r: (not r["is_expert"]) and r["expansion"] == "4.x"),
     ("5.x 常规", "5.0–5.4", lambda r: (not r["is_expert"]) and r["expansion"] == "5.x"),
     ("6.x 常规", "6.0–6.45", lambda r: (not r["is_expert"]) and r["expansion"] == "6.x"),
-    ("7.0–7.21 常规", "DT 前半", lambda r: (not r["is_expert"]) and r["expansion"] == "7.x" and r["patch"] in ("7.0", "7.05", "7.1", "7.2", "7.21")),
-    ("7.3–7.55 常规", "DT 后半", lambda r: (not r["is_expert"]) and r["expansion"] == "7.x" and r["patch"] in ("7.3", "7.31", "7.4", "7.51", "7.55")),
+    ("7.0–7.2 常规", "DT 前半", lambda r: (not r["is_expert"]) and r["expansion"] == "7.x" and r["patch"] in ("7.0", "7.05", "7.1", "7.2")),
+    ("7.3–7.55 常规", "DT 后半", lambda r: (not r["is_expert"]) and r["expansion"] == "7.x" and r["patch"] in ("7.3", "7.4", "7.55")),
 ]
 
 EXPERT_STAGES: list[dict[str, Any]] = [
     {"l1": "5.21–5.41", "l2": "天穹街高难", "tint": "#DBEAFE", "group": "5.x 天穹街", "pred": lambda r: r["is_expert"] and r.get("highlight_zone") == "5.x 天穹街高难"},
     {"l1": "5.51", "l2": "辉煌高难", "tint": "#EDE9FE", "group": "5.51 辉煌", "pred": lambda r: r["is_expert"] and r.get("highlight_zone") == "5.51 辉煌工具高难"},
     {"l1": "6.3–6.51", "l2": "莫雯/水城", "tint": "#FEF3C7", "group": "6.x 莫雯水城", "pred": lambda r: r["is_expert"] and r.get("highlight_zone") == "6.x 莫雯/辉煌工具与水城高难"},
-    {"l1": "7.21", "l2": "憧憬湾", "tint": "#CCFBF1", "group": "7.x 宇宙探索高难", "pred": lambda r: r["is_expert"] and r["patch"] == "7.21"},
-    {"l1": "7.31", "l2": "法恩娜", "tint": "#CCFBF1", "group": "7.x 宇宙探索高难", "pred": lambda r: r["is_expert"] and r["patch"] == "7.31"},
-    {"l1": "7.41", "l2": "俄匊斯", "tint": "#CCFBF1", "group": "7.x 宇宙探索高难", "pred": lambda r: r["is_expert"] and r["patch"] == "7.41"},
-    {"l1": "7.51", "l2": "奥克塞西亚", "tint": "#CCFBF1", "group": "7.x 宇宙探索高难", "pred": lambda r: r["is_expert"] and r["patch"] == "7.51"},
     {"l1": "7.55", "l2": "损毁的水道", "tint": "#FFE4E6", "group": "7.55 水道", "pred": lambda r: r["is_expert"] and r.get("highlight_zone") == "7.x 损毁的水道高难"},
 ]
 
@@ -1941,7 +1929,7 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
         "ruri-cs-search", "bestcraft-dp", "ffxiv-python-craft",
     ])
     t2_title_y = py1 + ph1 + 64.0
-    svg.text(36, t2_title_y, f"下轨：5 大高难与宇宙探索专家配方（{n_exp} 道，按 8 个版本阶段排布）", size=14.0, weight="bold", fill=C_TEXT)
+    svg.text(36, t2_title_y, f"下轨：4 大常规高难专家配方（{n_exp} 道，按 4 个版本阶段排布）", size=14.0, weight="bold", fill=C_TEXT)
     leg2_y = draw_legend_row(svg, t2_solvers, x0=36.0, y0=t2_title_y + 20.0, max_x=W - 32.0, font_size=10.4, row_h=19.0)
 
     py2 = leg2_y + 32.0
@@ -1960,8 +1948,7 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
         (0, 0, "5.x 天穹街", "#EFF6FF", "#60A5FA", "#1D4ED8"),
         (1, 1, "5.51 辉煌", "#F5F3FF", "#A78BFA", "#6D28D9"),
         (2, 2, "6.x 莫雯/水城", "#FFFBEB", "#F59E0B", "#B45309"),
-        (3, 6, "7.x 宇宙探索四星球高难（Cosmic Exploration）", "#F0FDFA", "#2DD4BF", "#0F766E"),
-        (7, 7, "7.55 水道", "#FFF1F2", "#FB7185", "#BE123C"),
+        (3, 3, "7.55 水道", "#FFF1F2", "#FB7185", "#BE123C"),
     ]
     for s_i, e_i, glbl, bg, bd, fg in top_groups:
         gx1 = x0 + s_i * step2 + 3.0
@@ -2315,18 +2302,17 @@ def build_fig3_expert_triple(
         "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
         "artisan-expert", "raphael-optimal", "craftimizer-step-50ms", "bestcraft-dp",
     ])
-    zones5_meta = [
+    zones4_meta = [
         ("5.x 天穹街高难", "5.x 天穹街高难", "#EFF6FF", "#60A5FA", "#1D4ED8"),
         ("5.51 辉煌工具高难", "5.51 辉煌高难", "#F5F3FF", "#A78BFA", "#6D28D9"),
         ("6.x 莫雯/辉煌工具与水城高难", "6.x 莫雯/水城高难", "#FFFBEB", "#F59E0B", "#B45309"),
-        ("7.x 宇宙探索（Cosmic Exploration）", "7.x 宇宙探索高难", "#F0FDFA", "#2DD4BF", "#0F766E"),
         ("7.x 损毁的水道高难", "7.55 损毁的水道高难", "#FFF1F2", "#FB7185", "#BE123C"),
     ]
 
     W, H = 1520.0, 840.0
     svg = SvgCanvas(W, H)
 
-    svg.text(32, 36, "五大高难区拆解：完工率 vs 平均品质比 vs 最终达标率", size=20.5, weight="bold", fill=C_TEXT)
+    svg.text(32, 36, "四大常规高难区拆解：完工率 vs 平均品质比 vs 最终达标率", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         32, 58,
         f"聚焦全部 {n_exp} 道高难专家配方（max_steps={rmeta['max_steps_str']}，全求解器累计触顶 {rmeta['total_max_steps_hits']} 次）；静态宏与 Craftimizer 在高难常出现「高完工、低品质、零达标」",
@@ -2351,7 +2337,7 @@ def build_fig3_expert_triple(
     gx0 = 32.0
     gy0 = 104.0
 
-    for zi, (zkey, zname, hbg, hbd, hfg) in enumerate(zones5_meta):
+    for zi, (zkey, zname, hbg, hbd, hfg) in enumerate(zones4_meta):
         col = zi % 3
         row = zi // 3
         cx = gx0 + col * (card_w + gap_x)
@@ -2417,12 +2403,13 @@ def build_fig3_expert_triple(
 
                 svg.text(val_x, ry + 16.0, f"{_fmt_t3(comp)}/{_fmt_t3(qual)}/{_fmt_t3(tgt)}%", size=9.2, weight="bold", fill=tgt_col if tgt == 0 else C_TEXT, anchor="end", font=FONT_MONO)
 
-    # Slot 6: Dynamic Takeaways Card
-    kx = gx0 + 2 * (card_w + gap_x)
+    # Slots 5-6 (2-column wide): Dynamic Takeaways Card
+    kx = gx0 + 1 * (card_w + gap_x)
     ky = gy0 + (card_h + gap_y)
-    svg.rect(kx, ky, card_w, card_h, fill="#F8FAFC", stroke=C_BORDER, stroke_width=1.1, rx=8.0)
-    svg.text(kx + 18.0, ky + 28.0, f"核心观察（{n_exp} 道高难 · max_steps={rmeta['max_steps_str']}）", size=13.2, weight="bold", fill=C_TEXT)
-    svg.line(kx + 16.0, ky + 39.0, kx + card_w - 16.0, ky + 39.0, stroke=C_BORDER, stroke_width=1.0)
+    kw = 2 * card_w + gap_x
+    svg.rect(kx, ky, kw, card_h, fill="#F8FAFC", stroke=C_BORDER, stroke_width=1.1, rx=8.0)
+    svg.text(kx + 18.0, ky + 28.0, f"核心观察（{n_exp} 道常规高难 · max_steps={rmeta['max_steps_str']}）", size=13.2, weight="bold", fill=C_TEXT)
+    svg.line(kx + 16.0, ky + 39.0, kx + kw - 16.0, ky + 39.0, stroke=C_BORDER, stroke_width=1.0)
 
     by_id = {s["id"]: s for s in solvers}
     def aq_triple(sid: str) -> tuple[float, float, float] | None:
@@ -2499,12 +2486,13 @@ def build_fig3_expert_triple(
         pr_s = by_id["icexiv-pure-rl"]["stats"]
         cz_s = by_id["craftzero-192"]["stats"]
         if pr_s["mean_utility"] is not None and cz_s["mean_utility"] is not None:
+            cmp_word = "领先" if pr_s["mean_utility"] >= cz_s["mean_utility"] else "对比"
             bullets.append((
                 "#0F4C81",
                 "4. 按品质规则综合得分（mean_utility，详见图 9）",
                 [
                     f"craft-rl-v1 Pure RL 全集 {pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%，",
-                    f"反超 4T CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
+                    f"{cmp_word} 4T CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
                 ],
             ))
 
@@ -2574,10 +2562,10 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
     W, H = 1440.0, 680.0
     svg = SvgCanvas(W, H)
 
-    svg.text(36, 38, "系统资源对比（一）：11 版本里程碑峰值内存占用 RSS（对数纵轴）", size=20.5, weight="bold", fill=C_TEXT)
+    svg.text(36, 38, f"系统资源对比（一）：{len(ZONE_DEFS)} 版本里程碑峰值内存占用 RSS（对数纵轴）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
-        f"按 11 个版本与高难里程碑取最大峰值 RSS（精选 {len(rep)} 条代表曲线）；CraftZero 与 Raphael-RS 达 GiB 级，icexiv craft-rl-v1 系列全程低于 16 MiB",
+        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取最大峰值 RSS（精选 {len(rep)} 条代表曲线）；CraftZero 与 Raphael-RS 达 GiB 级，icexiv craft-rl-v1 系列全程低于 16 MiB",
         size=12.0, fill=C_SUBTEXT,
     )
 
@@ -2645,7 +2633,7 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
     svg.text(x0 + 17.0, y_16m + 16.0, "16 MiB 轻量级线", size=9.8, fill="#047857", weight="bold")
 
     draw_right_direct_labels(svg, rlabels, x0 + plot_w, y0 + 10.0, y0 + plot_h - 10.0, min_gap=22.0, font_size=10.6)
-    svg.text(36, H - 10.0, f"注：带 ★ 彩色底列为 5 大高难/宇宙探索区间；右侧数值为全集 {len(recipes)} 道配方最高峰值 RSS，静态宏均按单配方独立进程隔离采集。", size=10.0, fill=C_MUTED)
+    svg.text(36, H - 10.0, f"注：带 ★ 彩色底列为 4 大常规高难区间；右侧数值为全集 {len(recipes)} 道配方最高峰值 RSS，静态宏均按单配方独立进程隔离采集。", size=10.0, fill=C_MUTED)
     save_svg_and_png(svg, "fig4_memory_rss_timeline", out, png_width=2600)
 
 
@@ -2663,10 +2651,10 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
     W, H = 1440.0, 880.0
     svg = SvgCanvas(W, H)
 
-    svg.text(36, 38, "系统资源对比（二）：11 版本里程碑求解延迟与 CPU 核时（单局 / 单宏）", size=20.5, weight="bold", fill=C_TEXT)
+    svg.text(36, 38, f"系统资源对比（二）：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（单局 / 单宏）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
-        "按 11 个版本与高难里程碑取支持配方均值（精选 9 条代表曲线）；实线=在线单步求解器，虚线=静态宏求解器",
+        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取支持配方均值（精选 9 条代表曲线）；实线=在线单步求解器，虚线=静态宏求解器",
         size=12.0, fill=C_SUBTEXT,
     )
 
@@ -2847,7 +2835,7 @@ def build_fig6_heatmap_pareto(recipes: list[dict[str, Any]], solvers: list[dict[
     svg.text(30, 36, f"分版本/高难区间数值热力图与峰值内存 Pareto 前沿（全量 {n_rows} 个求解器）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         30, 58,
-        f"左：全部求解器 × 11 分区目标达标率（灰底 — 为不支持，红斜纹 B 为静默失效）；右：{n_exp} 道高难达标率（含 95% CI 误差棒）vs 峰值内存",
+        f"左：全部求解器 × {len(ZONE_DEFS)} 分区目标达标率（灰底 — 为不支持，红斜纹 B 为静默失效）；右：{n_exp} 道高难达标率（含 95% CI 误差棒）vs 峰值内存",
         size=11.6, fill=C_SUBTEXT,
     )
 
@@ -2857,7 +2845,7 @@ def build_fig6_heatmap_pareto(recipes: list[dict[str, Any]], solvers: list[dict[
     hm_w = col_w * len(ZONE_DEFS)
     hm_y0 = 132.0
 
-    svg.text(30, 88, "11 分区目标达标率 (%)", size=13.4, weight="bold", fill=C_TEXT)
+    svg.text(30, 88, f"{len(ZONE_DEFS)} 分区目标达标率 (%)", size=13.4, weight="bold", fill=C_TEXT)
 
     for ci, zd in enumerate(ZONE_DEFS):
         cx = hm_x0 + ci * col_w + col_w / 2.0
@@ -3620,7 +3608,8 @@ def build_fig8_sensitivity_and_waterway(
         svg.text(rx_card + 22.0, ry_card + rh_card - 48.0, ww_line1, size=8.6, weight="bold", fill=C_TEXT)
         svg.text(rx_card + 22.0, ry_card + rh_card - 25.0, ww_line2, size=8.5, fill=C_SUBTEXT)
 
-    svg.text(32, H - 12.0, "注：左侧 Artisan Standard 仅支持 37 道常规配方，故展示其常规达标率变化；右侧单题 200 局采用同一组 200 个配对域分离种子。", size=10.3, fill=C_MUTED)
+    n_nor_sens = sum(1 for r in recipes if not r["is_expert"])
+    svg.text(32, H - 12.0, f"注：左侧 Artisan Standard 仅支持 {n_nor_sens} 道常规配方，故展示其常规达标率变化；右侧单题 200 局采用同一组 200 个配对域分离种子。", size=10.3, fill=C_MUTED)
     save_svg_and_png(svg, "fig8_sensitivity_and_waterway", out, png_width=2840)
     return True
 
@@ -3647,10 +3636,11 @@ def build_fig9_objective_scoring(
     W, H = 1600.0, 956.0
     svg = SvgCanvas(W, H)
 
-    svg.text(30, 36, f"按配方真实品质规则综合得分与多档收藏品分层（{n_tot} 题 / 4 类目标）", size=20.5, weight="bold", fill=C_TEXT)
+    n_cat_obj = 4 if n_cos_c > 0 else 3
+    svg.text(30, 36, f"按配方真实品质规则综合得分与多档收藏品分层（{n_tot} 题 / {n_cat_obj} 类目标）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         30, 59,
-        f"左：严格二元最高达标率 vs 按品质规则综合得分（mean_utility）；右上：{n_multi} 道多档收藏品/宇宙探索金档与保底分层；右下：4 类品质目标分项矩阵",
+        f"左：严格二元最高达标率 vs 按品质规则综合得分（mean_utility）；右上：{n_multi} 道多档收藏品金档与保底分层；右下：{n_cat_obj} 类品质目标分项对比",
         size=11.6, fill=C_SUBTEXT,
     )
 
@@ -3766,7 +3756,7 @@ def build_fig9_objective_scoring(
     # ==================== PANEL B (TOP RIGHT): 18 MULTI-TIER STACKED BARS ====================
     bx_c, by_c, bw_c, bh_c = 812.0, 82.0, 760.0, 412.0
     svg.rect(bx_c, by_c, bw_c, bh_c, fill="#FFFFFF", stroke=C_BORDER, stroke_width=1.1, rx=8.0)
-    svg.text(bx_c + 16.0, by_c + 26.0, f"B. {n_multi} 道多档收藏品 & 宇宙探索分层（金档 / 保底 / 未达标）", size=13.2, weight="bold", fill=C_TEXT)
+    svg.text(bx_c + 16.0, by_c + 26.0, f"B. {n_multi} 道多档收藏品分层（金档 / 保底 / 未达标）", size=13.2, weight="bold", fill=C_TEXT)
 
     # Legend for Panel B
     blx = bx_c + 18.0
@@ -3846,14 +3836,15 @@ def build_fig9_objective_scoring(
     # ==================== PANEL C (BOTTOM RIGHT): 4-CATEGORY OBJECTIVE MATRIX ====================
     cx_c, cy_c, cw_c, ch_c = 812.0, 512.0, 760.0, 394.0
     svg.rect(cx_c, cy_c, cw_c, ch_c, fill="#FFFFFF", stroke=C_BORDER, stroke_width=1.1, rx=8.0)
-    svg.text(cx_c + 16.0, cy_c + 26.0, "C. 四类品质目标分项表现矩阵（10 核心求解器）", size=13.2, weight="bold", fill=C_TEXT)
+    svg.text(cx_c + 16.0, cy_c + 26.0, f"C. {n_cat_obj} 类品质目标分项表现（10 核心求解器）", size=13.2, weight="bold", fill=C_TEXT)
 
     c_cols = [
         (f"HQ 配方 ({n_hq})", "期望概率 mean_hq_prob", "hq_mean_prob", "hq_supported", n_hq),
         (f"多档收藏品 ({n_coll_t})", "阶梯得分 utility", "coll_tiers_utility", "coll_tiers_supported", n_coll_t),
-        (f"宇宙探索 ({n_cos_c})", "阶梯得分 utility", "cosmic_coll_utility", "cosmic_coll_supported", n_cos_c),
-        (f"硬门槛高难 ({n_hard})", "达标率 target", "hard_target_success", "hard_supported", n_hard),
     ]
+    if n_cos_c > 0:
+        c_cols.append((f"宇宙探索 ({n_cos_c})", "阶梯得分 utility", "cosmic_coll_utility", "cosmic_coll_supported", n_cos_c))
+    c_cols.append((f"硬门槛高难 ({n_hard})", "达标率 target", "hard_target_success", "hard_supported", n_hard))
     c_lbl_w = 224.0
     c_x0 = cx_c + c_lbl_w
     c_col_w = (cw_c - c_lbl_w - 16.0) / len(c_cols)
@@ -3899,7 +3890,7 @@ def build_fig9_objective_scoring(
 
     svg.text(
         30, H - 14.0,
-        f"计分规则：HQ {n_hq} 题 = FF14 官方非线性 HQ 概率查表；2/3 档收藏品与宇宙探索 {n_multi} 题 = 阶梯得分（2 档 {{0, 0.5, 1}}，3 档 {{0, 1/3, 2/3, 1}}）；硬门槛高难 {n_hard} 题 = 低于 min_quality 归 0。",
+        f"计分规则：HQ {n_hq} 题 = FF14 官方非线性 HQ 概率查表；2/3 档收藏品 {n_multi} 题 = 阶梯得分（2 档 {{0, 0.5, 1}}，3 档 {{0, 1/3, 2/3, 1}}）；硬门槛高难 {n_hard} 题 = 低于 min_quality 归 0。",
         size=10.4, fill=C_SUBTEXT,
     )
     save_svg_and_png(svg, "fig9_objective_scoring_and_tiers", out, png_width=2880)
@@ -3930,7 +3921,8 @@ def write_csv_tables(
     # 1. overall_summary.csv
     with (out.tables_dir / "overall_summary.csv").open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, lineterminator="\n")
-        w.writerow([
+        has_cosmic = any(bool(r.get("is_cosmic")) for r in recipes)
+        header = [
             "solver_id", "solver_label", "family", "mode",
             "recipes_supported", "effective_supported", "broken_count", "unsupported_count",
             "recipes_total", "support_rate_pct", "effective_support_rate_pct",
@@ -3939,7 +3931,10 @@ def write_csv_tables(
             "mean_quality_ratio_pct", "mean_steps",
             "expert_supported", "expert_effective_supported", "expert_broken", "expert_total",
             "expert_target_success_pct", "expert_ci_lo_pct", "expert_ci_hi_pct", "expert_mean_steps",
-            "cosmic_supported", "cosmic_total", "cosmic_target_success_pct",
+        ]
+        if has_cosmic:
+            header += ["cosmic_supported", "cosmic_total", "cosmic_target_success_pct"]
+        header += [
             "aqueduct_supported", "aqueduct_total", "aqueduct_target_success_pct",
             "latency_kind", "mean_latency_ms", "mean_episode_wall_ms",
             "cpu_unit", "mean_cpu_per_episode_ms", "expert_cpu_per_episode_ms",
@@ -3951,13 +3946,17 @@ def write_csv_tables(
             "mean_utility_pct", "expert_utility_pct",
             "collectable_supported", "collectable_any_tier_pct", "collectable_top_tier_pct", "collectable_utility_pct",
             "hq_supported", "hq_mean_prob_pct",
-            "collectable_tiers_utility_pct", "cosmic_collectable_utility_pct", "hard_threshold_target_pct",
-        ])
+            "collectable_tiers_utility_pct",
+        ]
+        if has_cosmic:
+            header.append("cosmic_collectable_utility_pct")
+        header.append("hard_threshold_target_pct")
+        w.writerow(header)
         for s in solvers:
             st = s["stats"]
             ov_ci = st["target_success_ci"]
             ex_ci = st["expert_target_ci"]
-            w.writerow([
+            row = [
                 s["id"], s["label"], fam_name[s["family"]], s["mode"],
                 st["recipes_supported"], st["recipes_effective_supported"], st["recipes_broken"], st["recipes_unsupported"],
                 st["recipes_total"], fmt_opt(st["support_rate"], 1, 100.0), fmt_opt(st["effective_support_rate"], 1, 100.0),
@@ -3968,7 +3967,10 @@ def write_csv_tables(
                 fmt_opt(st["expert_target_success"], 2, 100.0),
                 fmt_opt(ex_ci[0], 2, 100.0) if ex_ci else "", fmt_opt(ex_ci[1], 2, 100.0) if ex_ci else "",
                 fmt_opt(st["expert_mean_steps"], 2),
-                st["cosmic_supported"], st["cosmic_total"], fmt_opt(st["cosmic_target_success"], 2, 100.0),
+            ]
+            if has_cosmic:
+                row += [st["cosmic_supported"], st["cosmic_total"], fmt_opt(st["cosmic_target_success"], 2, 100.0)]
+            row += [
                 st["aqueduct_supported"], st["aqueduct_total"], fmt_opt(st["aqueduct_target_success"], 2, 100.0),
                 st["latency_kind"], fmt_opt(st["mean_latency_ms"], 3), fmt_opt(st["mean_episode_wall_ms"], 3),
                 st["cpu_unit_csv"], fmt_opt(st["mean_cpu_per_episode_ms"], 2), fmt_opt(st["expert_cpu_per_episode_ms"], 2),
@@ -3984,9 +3986,11 @@ def write_csv_tables(
                 fmt_opt(st["collectable_utility"], 2, 100.0),
                 st["hq_supported"], fmt_opt(st["hq_mean_prob"], 2, 100.0),
                 fmt_opt(st["coll_tiers_utility"], 2, 100.0),
-                fmt_opt(st["cosmic_coll_utility"], 2, 100.0),
-                fmt_opt(st["hard_target_success"], 2, 100.0),
-            ])
+            ]
+            if has_cosmic:
+                row.append(fmt_opt(st["cosmic_coll_utility"], 2, 100.0))
+            row.append(fmt_opt(st["hard_target_success"], 2, 100.0))
+            w.writerow(row)
     written.append("overall_summary.csv")
 
     # 2. by_zone_target_success.csv
@@ -4189,7 +4193,7 @@ def write_report(
     lines.append("- **CPU 核时单位说明**：在线求解器（`step`）按每局消耗统计（`ms/局` 或 `s/局` = `cpu_core_ms_per_recipe / episodes_run`）；静态宏求解器（`macro`）每配方仅求解一次宏并复用至全部对局，按单次求宏消耗统计（`ms/宏` 或 `s/宏` = `cpu_core_ms_per_recipe`），表格与图表均显式区分 `/局` 与 `/宏`（摊销至单局的均值另记录在 `overall_summary.csv` 的 `mean_cpu_amortized_per_episode_ms` 列）。")
     lines.append(f"- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B={BOOTSTRAP_B}`，`seed={BOOTSTRAP_SEED}`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对全部 4 个 `icexiv` 配置统一对比 `CraftZero 192` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m=4`），不以 Wilson 区间是否重叠推论显著性。")
     lines.append("- **各求解器评测配置与约束透明披露**：")
-    lines.append("  - **属性档位与动作触发范围（`era_bis`）**：38 动作协议完整启用，但在 `era_bis` 同期档位下全部 57 题均设 `specialist=false`、`splendorous_good_bonus=false` 且玩家等级与配方等级同级，因此 4 个技能（`HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye`）在主基准中未被触发；`MaterialMiracle` 与 `StellarSteadyHand` 在宇宙探索对应配方中按任务次数触发。")
+    lines.append(f"  - **属性档位与动作触发范围（`era_bis`）**：38 动作协议完整启用，但在 `era_bis` 同期档位下全部 {n_total} 道非宇宙常规与高难配方均设 `specialist=false`、`splendorous_good_bonus=false` 且玩家等级与配方等级同级，因此 4 个技能（`HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye`）以及宇宙任务限定技能（`MaterialMiracle`、`StellarSteadyHand`）不在此 45 题单炉基准中触发；宇宙探索全部任务与限定技能独立归属宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`）。")
     lines.append("  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`CraftZero 192` 采用 `--sims 192 --threads 4`（服务端默认 `512` 模拟，评测以 `192` 控制批量总时长并开放 `max_steps=250`，目标函数为单阈值 `target_quality`）；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。")
     lines.append("  - **训练分布范围差异**：`icexiv craft-rl-v1` 权重训练覆盖 2.x–7.x 全版本；`CraftZero`（`exit44_soup`）权重主要针对 7.x Lv100 配方训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。\n")
 
@@ -4289,7 +4293,7 @@ def write_report(
         ro = by_id["raphael-optimal"]["stats"]
         cs = by_id["craftimizer-step-50ms"]["stats"]
         lines.append(
-            f"3. **静态宏与确定性重规划在高难的实测表现**：`Raphael-RS Optimal`（峰值 {fmt_rss_short(ro['peak_rss_mib_max'])}，常规 37 题确定性求解）高难达标率为 **{md_pct(ro['expert_target_success'])}**；`Craftimizer Step 50ms`（2 线程 / 50ms / 60 步上限，树内不含随机分支与非 100% 技能）高难达标率为 **{md_pct(cs['expert_target_success'])}**；两者在 7.55 水道上均表现为高完工率与 0.0% 硬门槛达标率。"
+            f"3. **静态宏与确定性重规划在高难的实测表现**：`Raphael-RS Optimal`（峰值 {fmt_rss_short(ro['peak_rss_mib_max'])}，常规 {n_normal} 题确定性求解）高难达标率为 **{md_pct(ro['expert_target_success'])}**；`Craftimizer Step 50ms`（2 线程 / 50ms / 60 步上限，树内不含随机分支与非 100% 技能）高难达标率为 **{md_pct(cs['expert_target_success'])}**；两者在 7.55 水道上均表现为高完工率与 0.0% 硬门槛达标率。"
         )
     if "artisan-standard" in by_id and "artisan-expert" in by_id:
         ast = by_id["artisan-standard"]["stats"]
@@ -4308,10 +4312,14 @@ def write_report(
     n_multi = int(ref_st["collectable_total"])
     lines.append("### 按配方真实品质规则综合得分（`mean_utility`）与多档收藏品分层\n")
     lines.append(
-        f"严格二元最高目标达标率要求常规 HQ 配方达到 100% 满品、多档收藏品/宇宙探索达到最高金档。按游戏内真实品质规则计分（`mean_utility`）时：HQ {n_hq} 题按 FF14 官方非线性 HQ 概率查表得分；2/3 档收藏品（{n_coll_t} 题）与宇宙探索（{n_cos_c} 题）按阶梯得分（2 档 `0 / 0.5 / 1`，3 档 `0 / ⅓ / ⅔ / 1`）；硬门槛高难（{n_hard} 题）低于 `min_quality` 归 0。需要说明的是，不同求解器的内部优化目标存在差异（例如 `CraftZero` 以单阈值 `target_quality` 达标为优化目标，而 `icexiv-craft` 在收藏品/宇宙配方上默认启用多档阶梯效用）。详见图 9。\n"
+        f"严格二元最高目标达标率要求常规 HQ 配方达到 100% 满品、多档收藏品达到最高金档。按游戏内真实品质规则计分（`mean_utility`）时：HQ {n_hq} 题按 FF14 官方非线性 HQ 概率查表得分；2/3 档收藏品（{n_coll_t} 题）按阶梯得分（2 档 `0 / 0.5 / 1`，3 档 `0 / ⅓ / ⅔ / 1`）；硬门槛高难（{n_hard} 题）低于 `min_quality` 归 0。需要说明的是，不同求解器的内部优化目标存在差异（例如 `CraftZero` 以单阈值 `target_quality` 达标为优化目标，而 `icexiv-craft` 在多档收藏品配方上默认启用多档阶梯效用）。详见图 9。\n"
     )
-    lines.append(f"| 求解器 | 全集达标率 | 全集规则得分 | 高难规则得分 | {n_multi} 题多档金档 / 保底 / 规则分 | HQ ({n_hq}) 期望概率 | 多档收藏 ({n_coll_t}) | 宇宙探索 ({n_cos_c}) | 硬门槛 ({n_hard}) |")
-    lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    if n_cos_c > 0:
+        lines.append(f"| 求解器 | 全集达标率 | 全集规则得分 | 高难规则得分 | {n_multi} 题多档金档 / 保底 / 规则分 | HQ ({n_hq}) 期望概率 | 多档收藏 ({n_coll_t}) | 宇宙探索 ({n_cos_c}) | 硬门槛 ({n_hard}) |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+    else:
+        lines.append(f"| 求解器 | 全集达标率 | 全集规则得分 | 高难规则得分 | {n_multi} 题多档金档 / 保底 / 规则分 | HQ ({n_hq}) 期望概率 | 多档收藏 ({n_coll_t}) | 硬门槛 ({n_hard}) |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     obj_ids = [
         "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms", "icexiv-pure-rl",
         "craftzero-192", "artisan-standard", "icexiv-heuristic-20ms", "artisan-expert",
@@ -4328,13 +4336,21 @@ def write_report(
             if sup == 0 or v is None:
                 return "—"
             return f"{v*100:.1f}%" + (f" ({sup}/{tot})" if sup < tot else "")
-        lines.append(
-            f"| **{s['short']}** | {md_pct(st['target_success_rate'])} | **{md_pct(st['mean_utility'])}** | {md_pct(st['expert_utility'])} | "
-            f"{c_s} | {_cell(st['hq_mean_prob'], st['hq_supported'], n_hq)} | "
-            f"{_cell(st['coll_tiers_utility'], st['coll_tiers_supported'], n_coll_t)} | "
-            f"{_cell(st['cosmic_coll_utility'], st['cosmic_coll_supported'], n_cos_c)} | "
-            f"{_cell(st['hard_target_success'], st['hard_supported'], n_hard)} |"
-        )
+        if n_cos_c > 0:
+            lines.append(
+                f"| **{s['short']}** | {md_pct(st['target_success_rate'])} | **{md_pct(st['mean_utility'])}** | {md_pct(st['expert_utility'])} | "
+                f"{c_s} | {_cell(st['hq_mean_prob'], st['hq_supported'], n_hq)} | "
+                f"{_cell(st['coll_tiers_utility'], st['coll_tiers_supported'], n_coll_t)} | "
+                f"{_cell(st['cosmic_coll_utility'], st['cosmic_coll_supported'], n_cos_c)} | "
+                f"{_cell(st['hard_target_success'], st['hard_supported'], n_hard)} |"
+            )
+        else:
+            lines.append(
+                f"| **{s['short']}** | {md_pct(st['target_success_rate'])} | **{md_pct(st['mean_utility'])}** | {md_pct(st['expert_utility'])} | "
+                f"{c_s} | {_cell(st['hq_mean_prob'], st['hq_supported'], n_hq)} | "
+                f"{_cell(st['coll_tiers_utility'], st['coll_tiers_supported'], n_coll_t)} | "
+                f"{_cell(st['hard_target_success'], st['hard_supported'], n_hard)} |"
+            )
     lines.append("")
     if "icexiv-pure-rl" in by_id and "craftzero-192" in by_id:
         pr_st = by_id["icexiv-pure-rl"]["stats"]
@@ -4356,9 +4372,9 @@ def write_report(
     z_cnts = {zd["key"]: sum(1 for r in recipes if recipe_zone_key(r) == zd["key"]) for zd in ZONE_DEFS}
     nor_desc = " / ".join(f"{zd['line1']} {z_cnts[zd['key']]}" for zd in ZONE_DEFS if not zd["highlight"])
     exp_desc = " / ".join(f"{zd['csv'].replace('高难', '')} {z_cnts[zd['key']]}" for zd in ZONE_DEFS if zd["highlight"])
-    lines.append("## 4. 按版本与高难区间目标达标率（11 分区）\n")
+    lines.append(f"## 4. 按版本与高难区间目标达标率（{len(ZONE_DEFS)} 分区）\n")
     lines.append(
-        f"11 个分区按 `is_expert` 与版本切分，互不重叠且与图 1、图 3、图 6 一致（{n_normal} 道常规：{nor_desc}；{n_expert} 道高难：{exp_desc}）。\n"
+        f"{len(ZONE_DEFS)} 个分区按 `is_expert` 与版本切分，互不重叠且与图 1、图 3、图 6 一致（{n_normal} 道常规：{nor_desc}；{n_expert} 道高难：{exp_desc}）。\n"
     )
     z_hdr = " | ".join(zd["csv"] for zd in ZONE_DEFS)
     z_sep = " | ".join(":---:" for _ in ZONE_DEFS)
@@ -4510,14 +4526,15 @@ def write_report(
     lines.append("")
 
     lines.append("### 7.3 已知动作集边界\n")
-    lines.append("- **38 动作覆盖情况**：`icexiv-craft`（`craft-rl-v1.icxv`）、`CraftZero`、`Artisan` 均支持 38 动作体系（在 `era_bis` 档位下 `HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye` 4 项因非专家证/同级配置未触发）；部分求解器仅建模子集动作（如 `Craftimizer` 不含 `StellarSteadyHand`/`MaterialMiracle` 且过滤非 100% 成功率技能，`RURI G1 ONNX` 词表不含 `TrainedFinesse`/`StellarSteadyHand`/`MaterialMiracle`，`BestCraft DP` 不含专家与宇宙探索技能）。")
+    lines.append("- **38 动作覆盖情况**：`icexiv-craft`（`craft-rl-v1.icxv`）、`CraftZero`、`Artisan` 均支持 38 动作体系（在 `era_bis` 档位下 `HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye` 4 项因非专家证/同级配置未触发，宇宙任务限定技能归属独立宇宙探索任务赛道）；部分求解器仅建模子集动作（如 `Craftimizer` 过滤非 100% 成功率技能，`RURI G1 ONNX` 词表不含 `TrainedFinesse`，`BestCraft DP` 不含专家技能）。")
     lines.append("- **模拟器合法性过滤**：评测框架每步向在线求解器下发当前合法动作列表；实际游戏客户端或桌面辅助工具中需由各工具自身的模拟器校验技能合法性。\n")
 
     # --- Section 8: Limitations ---
     lines.append("## 8. 评测局限性说明\n")
     lines.append("1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前 11 态可观测球色，**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人工/宏操作延迟。")
     lines.append("2. **球色权重来源与敏感性对照**：默认 `dataset` 口径中 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重；第 6 节已提供切换为社区标准权重（`community`）的完整对照，两套口径均完整保留 11 态可观测 `Robust -> Sturdy` 规则。")
-    lines.append(f"3. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 {n_expert} 道高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城、7.x 宇宙探索及 `flag=1491` 纯强韧配方）及 37 道常规配方一并观察。\n")
+    lines.append("3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、`COSMIC_MISSION_REPORT.md`）。")
+    lines.append(f"4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 {n_expert} 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 {n_normal} 道常规配方一并观察。\n")
 
     # --- Section 9: Figures & Artifacts ---
     lines.append("## 9. 图表与数据文件\n")
@@ -4529,10 +4546,10 @@ def write_report(
     charts: list[tuple[str, str]] = [
         (f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难，max_steps={rmeta['max_steps_str']}）", f"{out.rel_charts}/fig1_hero_timeline_target_success.png"),
         (f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态全景矩阵（有效支持 / broken 静默失效 / 不支持）", f"{out.rel_charts}/fig2_all_solvers_faceted_timeline.png"),
-        ("图 3：五大高难区完工率、平均品质比与最终达标率对比", f"{out.rel_charts}/fig3_completion_and_quality_timeline.png"),
-        ("图 4：11 版本里程碑峰值内存 RSS 对比（对数纵轴）", f"{out.rel_charts}/fig4_memory_rss_timeline.png"),
-        ("图 5：11 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）", f"{out.rel_charts}/fig5_latency_and_cpu_timeline.png"),
-        ("图 6：11 分区数值热力图与高难达标率-峰值内存 Pareto 前沿（带 95% CI）", f"{out.rel_charts}/fig6_zone_heatmap_and_pareto.png"),
+        ("图 3：四大常规高难区完工率、平均品质比与最终达标率对比", f"{out.rel_charts}/fig3_completion_and_quality_timeline.png"),
+        (f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS 对比（对数纵轴）", f"{out.rel_charts}/fig4_memory_rss_timeline.png"),
+        (f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）", f"{out.rel_charts}/fig5_latency_and_cpu_timeline.png"),
+        (f"图 6：{len(ZONE_DEFS)} 分区数值热力图与高难达标率-峰值内存 Pareto 前沿（带 95% CI）", f"{out.rel_charts}/fig6_zone_heatmap_and_pareto.png"),
         (f"图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 {n_expert} 题步数分布", f"{out.rel_charts}/fig7_multi_metric_pareto.png"),
     ]
     if has_fig8:
@@ -4605,7 +4622,6 @@ def write_dashboard(
                 "exp_tgt": round(st["expert_target_success"] * 100, 2) if st["expert_target_success"] is not None else None,
                 "exp_ci": [round(ex_ci[0] * 100, 1), round(ex_ci[1] * 100, 1)] if ex_ci else None,
                 "exp_steps": round(st["expert_mean_steps"], 1) if st["expert_mean_steps"] is not None else None,
-                "cos_tgt": round(st["cosmic_target_success"] * 100, 2) if st["cosmic_target_success"] is not None else None,
                 "aq_tgt": round(st["aqueduct_target_success"] * 100, 2) if st["aqueduct_target_success"] is not None else None,
                 "hits": st["max_steps_hits"],
                 "lat": round(st["mean_latency_ms"], 3) if st["mean_latency_ms"] is not None else None,
@@ -4788,9 +4804,9 @@ def write_dashboard(
 
 <section class="card">
   <div class="card-title">
-    <h2>多指标趋势对比（默认 11 里程碑汇总，可切换逐题视图）</h2>
+    <h2>多指标趋势对比（默认 {len(ZONE_DEFS)} 里程碑汇总，可切换逐题视图）</h2>
     <div class="btn-group" id="view-btns">
-      <button data-v="milestone" class="active">11 里程碑聚合</button>
+      <button data-v="milestone" class="active">{len(ZONE_DEFS)} 里程碑聚合</button>
       <button data-v="recipe">逐题明细 ({n_total})</button>
     </div>
   </div>
@@ -4818,7 +4834,7 @@ def write_dashboard(
 
 <section class="card">
   <div class="card-title">
-    <h2>11 分区目标达标率热力表（区分静默失效 B 与不支持 —）</h2>
+    <h2>{len(ZONE_DEFS)} 分区目标达标率热力表（区分静默失效 B 与不支持 —）</h2>
     <span class="meta">点击列标题可在下方配方明细中按分区筛选</span>
   </div>
   <div class="table-scroll"><table id="heatmap-table"></table></div>
@@ -5307,10 +5323,10 @@ def write_mobile_report(
     chart_specs = [
         ("fig1", "fig1_hero_timeline_target_success.png", f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难）", f"统一 max_steps={rmeta['max_steps_str']} 与 {rmeta['ep_normal_str']}/{rmeta['ep_expert_str']} 局，清晰标注版本断崖与 BestCraft 7.x 静默失效。"),
         ("fig2", "fig2_all_solvers_faceted_timeline.png", f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态全景矩阵", "区分彩色格（有效支持）、暗红斜纹 B（静默失效 broken）与浅灰斜纹（明确不支持），右侧展示有效覆盖、高难均值与峰值内存。"),
-        ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：五大高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在五大高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
-        ("fig4", "fig4_memory_rss_timeline.png", "图 4：11 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
-        ("fig5", "fig5_latency_and_cpu_timeline.png", "图 5：11 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
-        ("fig6", "fig6_zone_heatmap_and_pareto.png", "图 6：11 分区数值热力图与高难-峰值内存 Pareto 前沿（含 95% CI）", "左图区分正常值、0 进展失效 B 与不支持；右图带配方级自助法 95% CI 竖向误差棒。"),
+        ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：四大常规高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在四大常规高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
+        ("fig4", "fig4_memory_rss_timeline.png", f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
+        ("fig5", "fig5_latency_and_cpu_timeline.png", f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
+        ("fig6", "fig6_zone_heatmap_and_pareto.png", f"图 6：{len(ZONE_DEFS)} 分区数值热力图与高难-峰值内存 Pareto 前沿（含 95% CI）", "左图区分正常值、0 进展失效 B 与不支持；右图带配方级自助法 95% CI 竖向误差棒。"),
         ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。"),
     ]
     if has_fig8:
@@ -5319,7 +5335,7 @@ def write_mobile_report(
         )
     n_multi_m = int(solvers[0]["stats"]["collectable_total"])
     chart_specs.append(
-        ("fig9", "fig9_objective_scoring_and_tiers.png", "图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层", f"对比二元最高目标达标率与按品质规则综合得分，拆解 {n_multi_m} 道多档收藏品/宇宙探索的金档与保底分层以及 4 类品质目标分项表现。")
+        ("fig9", "fig9_objective_scoring_and_tiers.png", "图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层", f"对比二元最高目标达标率与按品质规则综合得分，拆解 {n_multi_m} 道多档收藏品的金档与保底分层以及 3 类品质目标分项表现。")
     )
 
     figures_html_parts: list[str] = []

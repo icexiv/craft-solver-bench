@@ -446,32 +446,16 @@ CURATED_SPECS: list[dict[str, Any]] = [
     {"id": "ew_6_51_splendorous_v_expert", "recipe_id": 35683, "patch": "6.51", "expansion": "6.x", "category": "expert_splendorous", "highlight_zone": "6.x 莫雯/辉煌工具与水城高难", "era_profile": "era_bis_6_4"},
     {"id": "ew_6_51_splendorous_vi_expert", "recipe_id": 35691, "patch": "6.51", "expansion": "6.x", "category": "expert_splendorous", "highlight_zone": "6.x 莫雯/辉煌工具与水城高难", "era_profile": "era_bis_6_4"},
 
-    # ===== 7.x (DT, Lv100) — 20 recipes (8 normal/master/collectable + 11 Cosmic + 1 canonical Waterway) =====
+    # ===== 7.x (DT, Lv100) — 9 non-cosmic recipes (8 normal/master/collectable + 1 canonical Waterway) =====
     {"id": "dt_7_0_normal_lv100", "recipe_id": 6118, "patch": "7.0", "expansion": "7.x", "category": "normal", "highlight_zone": None, "era_profile": "era_bis_7_0"},
     {"id": "dt_7_0_collectable_lv100", "recipe_id": 35829, "patch": "7.0", "expansion": "7.x", "category": "normal", "highlight_zone": None, "era_profile": "era_bis_7_0"},
     {"id": "dt_7_05_master_2star", "recipe_id": 35830, "patch": "7.05", "expansion": "7.x", "category": "master", "highlight_zone": None, "era_profile": "era_bis_7_0"},
     {"id": "dt_7_1_master_2star_everseeker", "recipe_id": 35959, "patch": "7.1", "expansion": "7.x", "category": "master", "highlight_zone": None, "era_profile": "era_bis_7_1"},
     {"id": "dt_7_2_master_3star", "recipe_id": 36088, "patch": "7.2", "expansion": "7.x", "category": "master", "highlight_zone": None, "era_profile": "era_bis_7_1"},
-    # 7.21 Cosmic Exploration: Sinus Ardorum (憧憬湾 / 月面)
-    {"id": "dt_7_21_cosmic_moon_normal", "recipe_id": 36193, "patch": "7.21", "expansion": "7.x", "category": "cosmic_normal", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_1", "cosmic_zone": "Sinus Ardorum"},
-    {"id": "dt_7_21_cosmic_moon_explus_20d", "recipe_id": 36205, "patch": "7.21", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_1", "cosmic_zone": "Sinus Ardorum"},
-    {"id": "dt_7_21_cosmic_moon_explus_iii", "recipe_id": 36227, "patch": "7.21", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_1", "cosmic_zone": "Sinus Ardorum"},
     # 7.3 Master XII 3★ Crafting Gear
     {"id": "dt_7_3_master_3star_goldthumb", "recipe_id": 37430, "patch": "7.3", "expansion": "7.x", "category": "master", "highlight_zone": None, "era_profile": "era_bis_7_3"},
-    # 7.31 Cosmic Exploration: Phaenna (法恩娜)
-    {"id": "dt_7_31_cosmic_phaenna_normal_995", "recipe_id": 36992, "patch": "7.31", "expansion": "7.x", "category": "cosmic_normal", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Phaenna"},
-    {"id": "dt_7_31_cosmic_phaenna_explus_i", "recipe_id": 37002, "patch": "7.31", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Phaenna"},
-    {"id": "dt_7_31_cosmic_phaenna_explus_iii", "recipe_id": 37006, "patch": "7.31", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Phaenna"},
     # 7.4 Master XII 4★ Combat Gear
     {"id": "dt_7_4_master_4star", "recipe_id": 37834, "patch": "7.4", "expansion": "7.x", "category": "master", "highlight_zone": None, "era_profile": "era_bis_7_3"},
-    # 7.41 Cosmic Exploration: Oizys (俄匊斯)
-    {"id": "dt_7_41_cosmic_oizys_ex_ssh1", "recipe_id": 37520, "patch": "7.41", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Oizys"},
-    {"id": "dt_7_41_cosmic_oizys_explus_iii", "recipe_id": 37531, "patch": "7.41", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Oizys"},
-    # 7.51 Cosmic Exploration: Auxesia (奥克塞西亚)
-    {"id": "dt_7_51_cosmic_auxesia_normal_ssh2", "recipe_id": 37984, "patch": "7.51", "expansion": "7.x", "category": "cosmic_normal", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
-    {"id": "dt_7_51_cosmic_auxesia_explus_robust", "recipe_id": 37986, "patch": "7.51", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
-    {"id": "dt_7_51_cosmic_auxesia_master_ii_ssh4", "recipe_id": 38199, "patch": "7.51", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
-    {"id": "dt_7_51_cosmic_auxesia_master_iii_mm4", "recipe_id": 38200, "patch": "7.51", "expansion": "7.x", "category": "cosmic_expert", "highlight_zone": "7.x 宇宙探索（Cosmic Exploration）", "era_profile": "era_bis_7_3", "cosmic_zone": "Auxesia"},
     # 7.55 Non-Expert Hard-Threshold + 5★ Waterway Expert (3 identical WVR/BSM/ALC recipes merged into 1 canonical entry)
     {"id": "dt_7_55_master_4star_ascendant_twine", "recipe_id": 38243, "patch": "7.55", "expansion": "7.x", "category": "master", "highlight_zone": None, "era_profile": "era_bis_7_3"},
     {
@@ -1157,13 +1141,6 @@ def main() -> None:
             "patches": ["6.3", "6.35", "6.45", "6.5", "6.51"],
             "description": "6.x 莫雯/卓越工具（Splendorous Tools）与无人岛/獭獭喷泉/魔法树（含 5★ 硬品质门槛）高难体系，引入好兆头（GoodOmen）。",
             "recipe_ids": [r["id"] for r in built_recipes if r["highlight_zone"] == "6.x 莫雯/辉煌工具与水城高难"],
-        },
-        {
-            "name": "7.x 宇宙探索（Cosmic Exploration）",
-            "expansion": "7.x",
-            "patches": ["7.21", "7.31", "7.41", "7.51"],
-            "description": "7.21 憧憬湾 / 7.31 法恩娜 / 7.41 俄匊斯 / 7.51 奥克塞西亚四星球宇宙探索配方，覆盖 20–80 耐久、多种高难球色池（含 Robust 强结实）与宇宙任务技能（材料奇迹 / 宇宙稳手 1–4 次）。",
-            "recipe_ids": [r["id"] for r in built_recipes if r["highlight_zone"] == "7.x 宇宙探索（Cosmic Exploration）"],
         },
         {
             "name": "7.x 损毁的水道高难",

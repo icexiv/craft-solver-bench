@@ -72,25 +72,38 @@ fn base_mission_cfg(solver_cmd: String, solver_id: &str) -> MissionRunConfig {
 
 #[test]
 fn test_single_craft_duty_charge_cap_resolution_and_report_meta() {
-    let ds = DatasetFile::load(&single_dataset_path()).expect("single dataset load failed");
-    let ssh4 = ds
-        .recipes
+    // Build a temporary single-craft dataset with synthetic duty_actions (SSH=4, MM=4, SSH=2)
+    // so --duty-charge-cap stays tested after cosmic recipes moved out of recipes_2x_to_7x.json.
+    let mut raw_ds: Value =
+        serde_json::from_str(&fs::read_to_string(single_dataset_path()).unwrap()).unwrap();
+    let base_rec = raw_ds["recipes"]
+        .as_array()
+        .unwrap()
         .iter()
-        .enumerate()
-        .find(|(_, r)| r.id == "dt_7_51_cosmic_auxesia_master_ii_ssh4")
-        .unwrap();
-    let mm4 = ds
-        .recipes
-        .iter()
-        .enumerate()
-        .find(|(_, r)| r.id == "dt_7_51_cosmic_auxesia_master_iii_mm4")
-        .unwrap();
-    let ssh2 = ds
-        .recipes
-        .iter()
-        .enumerate()
-        .find(|(_, r)| r.id == "dt_7_51_cosmic_auxesia_normal_ssh2")
-        .unwrap();
+        .find(|r| r["id"] == "dt_7_0_normal_lv100")
+        .unwrap()
+        .clone();
+    let mut r_ssh4_val = base_rec.clone();
+    r_ssh4_val["id"] = json!("synth_duty_ssh4");
+    r_ssh4_val["is_cosmic"] = json!(true);
+    r_ssh4_val["duty_actions"] = json!([{"action_id": 46843, "action": "stellar_steady_hand", "charges": 4}]);
+    let mut r_mm4_val = base_rec.clone();
+    r_mm4_val["id"] = json!("synth_duty_mm4");
+    r_mm4_val["is_cosmic"] = json!(true);
+    r_mm4_val["duty_actions"] = json!([{"action_id": 41269, "action": "material_miracle", "charges": 4}]);
+    let mut r_ssh2_val = base_rec;
+    r_ssh2_val["id"] = json!("synth_duty_ssh2");
+    r_ssh2_val["is_cosmic"] = json!(true);
+    r_ssh2_val["duty_actions"] = json!([{"action_id": 46843, "action": "stellar_steady_hand", "charges": 2}]);
+    raw_ds["recipes"] = json!([r_ssh4_val, r_mm4_val, r_ssh2_val]);
+    raw_ds["recipe_count"] = json!(3);
+    let tmp_ds_path = unique_temp_path("single_duty_cap_ds", "json");
+    fs::write(&tmp_ds_path, serde_json::to_string_pretty(&raw_ds).unwrap()).unwrap();
+
+    let ds = DatasetFile::load(&tmp_ds_path).expect("single dataset load failed");
+    let ssh4 = (0usize, &ds.recipes[0]);
+    let mm4 = (1usize, &ds.recipes[1]);
+    let ssh2 = (2usize, &ds.recipes[2]);
 
     for (cap, exp_ssh4, exp_mm4, exp_ssh2) in [
         (None, 4u8, 4u8, 2u8),
@@ -148,7 +161,7 @@ for line in sys.stdin:
     );
 
     let cfg = RunConfig {
-        dataset_path: single_dataset_path(),
+        dataset_path: tmp_ds_path.clone(),
         profile: "era_bis".to_string(),
         solver_cmd: py_cmd(&py),
         solver_id: "cap-check".to_string(),
@@ -167,8 +180,8 @@ for line in sys.stdin:
         solver_args: json!({}),
         isolate_per_recipe: false,
         only_recipes: Some(vec![
-            "dt_7_51_cosmic_auxesia_master_ii_ssh4".to_string(),
-            "dt_7_51_cosmic_auxesia_master_iii_mm4".to_string(),
+            "synth_duty_ssh4".to_string(),
+            "synth_duty_mm4".to_string(),
         ]),
         max_steps: 250,
         sample_interval_ms: 15,
@@ -183,9 +196,10 @@ for line in sys.stdin:
     let rep = run_benchmark(&cfg).expect("duty_charge_cap benchmark failed");
     assert_eq!(rep.meta.duty_charge_cap, Some(1));
     let seen: Value = serde_json::from_str(&fs::read_to_string(&capture_path).unwrap()).unwrap();
-    assert_eq!(seen["dt_7_51_cosmic_auxesia_master_ii_ssh4"], json!([1, 0]));
-    assert_eq!(seen["dt_7_51_cosmic_auxesia_master_iii_mm4"], json!([0, 1]));
+    assert_eq!(seen["synth_duty_ssh4"], json!([1, 0]));
+    assert_eq!(seen["synth_duty_mm4"], json!([0, 1]));
     let _ = fs::remove_file(&capture_path);
+    let _ = fs::remove_file(&tmp_ds_path);
 }
 
 #[test]

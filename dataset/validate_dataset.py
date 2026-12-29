@@ -40,8 +40,6 @@ VALID_CATEGORIES = {
     "expert_resplendent",
     "expert_splendorous",
     "expert_aqueduct",
-    "cosmic_normal",
-    "cosmic_expert",
 }
 
 VALID_EXPANSIONS = {"2.x", "3.x", "4.x", "5.x", "6.x", "7.x"}
@@ -50,7 +48,6 @@ REQUIRED_HIGHLIGHT_ZONES = {
     "5.x 天穹街高难",
     "5.51 辉煌工具高难",
     "6.x 莫雯/辉煌工具与水城高难",
-    "7.x 宇宙探索（Cosmic Exploration）",
     "7.x 损毁的水道高难",
 }
 
@@ -180,10 +177,11 @@ def main() -> int:
 
     # 1. Top-level checks
     check(dataset.get("recipe_count") == len(recipes), f"recipe_count mismatch: {dataset.get('recipe_count')} != {len(recipes)}")
-    check(len(recipes) == 57, f"Expected exactly 57 distinct recipes (37 normal/master + 20 expert), got {len(recipes)}")
+    check(len(recipes) == 45, f"Expected exactly 45 distinct non-cosmic recipes (34 normal/master + 11 expert), got {len(recipes)}")
     normal_cnt = sum(1 for r in recipes if not r.get("is_expert"))
     expert_cnt = sum(1 for r in recipes if r.get("is_expert"))
-    check(normal_cnt == 37 and expert_cnt == 20, f"Expected 37 normal + 20 expert recipes, got {normal_cnt} normal + {expert_cnt} expert")
+    check(normal_cnt == 34 and expert_cnt == 11, f"Expected 34 normal + 11 expert recipes, got {normal_cnt} normal + {expert_cnt} expert")
+    check(all(not r.get("is_cosmic") for r in recipes), "Regular single-craft dataset must contain 0 cosmic recipes (cosmic recipes belong in cosmic_missions_7x.json)")
     check("current_lv100" in profiles, "Missing current_lv100 player stat profile")
 
     # 2. Seed protocol checks
