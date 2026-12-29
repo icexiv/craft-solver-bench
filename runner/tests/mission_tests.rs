@@ -227,12 +227,12 @@ fn test_load_real_cosmic_missions_all_profiles_timings_and_orb_overrides() {
                 assert_eq!(res.splendorous_good_bonus, profile == "current_lv100_175tool");
                 if profile == "era_bis_bare" {
                     if m.mission_id == 31 {
-                        assert_eq!(res.resolved_profile_key, "era_bis_7_1_bare");
+                        assert_eq!(res.resolved_profile_key, "e71_pen_no_ns_150");
                         assert_eq!(res.recipes[0].crafter_spec.craftsmanship, 5425);
                         assert_eq!(res.recipes[0].crafter_spec.control, 5098);
                         assert_eq!(res.recipes[0].crafter_spec.max_cp, 628);
                     } else {
-                        assert_eq!(res.resolved_profile_key, "era_bis_7_3_bare");
+                        assert_eq!(res.resolved_profile_key, "e73_pen_no_ns_150");
                         assert_eq!(res.recipes[0].crafter_spec.craftsmanship, 5811);
                         assert_eq!(res.recipes[0].crafter_spec.control, 5461);
                         assert_eq!(res.recipes[0].crafter_spec.max_cp, 649);
@@ -3578,7 +3578,7 @@ for line in sys.stdin:
         break
 "#;
 
-    let target_key = "r37984__era_bis_7_3__iq0__stellar_steady_hand_c2".to_string();
+    let target_key = "r37984__e73_pen_fp_ns_150__iq0__stellar_steady_hand_c2".to_string();
     let cfg = CosmicSweepConfig {
         mission_dataset_path: mission_dataset_path(),
         profile: "era_bis".to_string(),
@@ -4125,4 +4125,171 @@ for line in sys.stdin:
         m2_opt.avg_charges_used, 0.0,
         "M2 fix must keep stage1=1.0 on Stage-1 timeout so smaller c=0 wins tie-break without burning charges"
     );
+}
+
+#[test]
+fn test_16tier_specialist_profile_propagates_to_sweep_and_engine_legal_actions() {
+    use bench_runner::mission::{CosmicSweepConfig, run_cosmic_sweep};
+
+    let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
+    assert_eq!(ds.profile_meta.len(), 16, "expected 16 orthogonal logical profiles");
+    assert_eq!(ds.player_stat_profiles.len(), 32, "expected 32 concrete profiles (16 x 2 eras)");
+
+    // 1. Verify all 16 logical profiles resolve cleanly across all 10 missions and match factor flags
+    for (logical_id, meta) in &ds.profile_meta {
+        let opts = MissionResolutionOptions {
+            profile: logical_id.clone(),
+            max_steps: 250,
+            force_specialist: false,
+            condition_model_override: None,
+            orb_model_override: OrbModelOverride::Dataset,
+            timing_model: TimingModelKind::StandardLive,
+        };
+        for m in &ds.missions {
+            let rm = ds.resolve_mission(m, &opts).unwrap();
+            assert_eq!(rm.splendorous_good_bonus, meta.tool_175);
+            for r in &rm.recipes {
+                assert_eq!(r.crafter_spec.specialist, meta.specialist);
+                assert_eq!(r.protocol_case.crafter.specialist, meta.specialist);
+                assert_eq!(r.crafter_spec.splendorous_good_bonus, meta.tool_175);
+            }
+        }
+    }
+
+    // 2. Verify legacy aliases resolve identically to their canonical 16-tier counterparts
+    for (alias, canonical) in [
+        ("era_bis_bare", "pen_no_ns_150"),
+        ("era_bis", "pen_fp_ns_150"),
+        ("current_lv100_175tool", "pen_fp_ns_175"),
+    ] {
+        for m in &ds.missions {
+            let ra = ds
+                .resolve_mission(
+                    m,
+                    &MissionResolutionOptions {
+                        profile: alias.to_string(),
+                        max_steps: 250,
+                        force_specialist: false,
+                        condition_model_override: None,
+                        orb_model_override: OrbModelOverride::Dataset,
+                        timing_model: TimingModelKind::StandardLive,
+                    },
+                )
+                .unwrap();
+            let rc = ds
+                .resolve_mission(
+                    m,
+                    &MissionResolutionOptions {
+                        profile: canonical.to_string(),
+                        max_steps: 250,
+                        force_specialist: false,
+                        condition_model_override: None,
+                        orb_model_override: OrbModelOverride::Dataset,
+                        timing_model: TimingModelKind::StandardLive,
+                    },
+                )
+                .unwrap();
+            assert_eq!(ra.resolved_profile_key, rc.resolved_profile_key);
+            assert_eq!(ra.splendorous_good_bonus, rc.splendorous_good_bonus);
+            assert_eq!(ra.recipes[0].crafter_spec.craftsmanship, rc.recipes[0].crafter_spec.craftsmanship);
+            assert_eq!(ra.recipes[0].crafter_spec.control, rc.recipes[0].crafter_spec.control);
+            assert_eq!(ra.recipes[0].crafter_spec.max_cp, rc.recipes[0].crafter_spec.max_cp);
+            assert_eq!(ra.recipes[0].crafter_spec.specialist, rc.recipes[0].crafter_spec.specialist);
+        }
+    }
+
+    // 3. End-to-end specialist propagation in BOTH sweep.rs and engine.rs on `pen_fp_sp_150`:
+    // mock adapter asserts `case.crafter.specialist == True`, asserts all 3 specialist skills
+    // (`HeartAndSoul`, `CarefulObservation`, `QuickInnovation`) appear in `legal_actions` with
+    // 3 CarefulObservation charges, and actually casts `CarefulObservation` -> `QuickInnovation` -> `BasicSynthesis`!
+    let py_spec = r#"
+import json, sys
+checked_ep = False
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "spec-check", "solver_name": "Specialist Check",
+            "mode": "step", "device": "cpu",
+            "supported_actions": ["HeartAndSoul", "CarefulObservation", "QuickInnovation", "BasicSynthesis"],
+            "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        c = msg["case"]["crafter"]
+        if not c.get("specialist", False) or c.get("craftsmanship") != 5831 or c.get("control") != 5596 or c.get("max_cp") != 791:
+            print(json.dumps({"req_id": msg["req_id"], "ok": False, "error": f"bad specialist crafter: {c}"}), flush=True)
+        else:
+            checked_ep = True
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        legal = set(msg["legal_actions"])
+        buffs = msg["state"]["buffs"]
+        if msg["state"]["step"] == 1 and buffs.get("careful_observation_charges") == 3:
+            assert checked_ep
+            if not {"HeartAndSoul", "CarefulObservation", "QuickInnovation"}.issubset(legal):
+                print(json.dumps({"req_id": msg["req_id"], "ok": False, "error": f"missing specialist skills: {sorted(legal)} {buffs}"}), flush=True)
+            else:
+                print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "CarefulObservation"}), flush=True)
+        elif buffs.get("quick_innovation_available") and "QuickInnovation" in legal:
+            assert buffs.get("careful_observation_charges") == 2
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "QuickInnovation"}), flush=True)
+        elif buffs.get("heart_and_soul_available") and "HeartAndSoul" in legal:
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "HeartAndSoul"}), flush=True)
+        else:
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "BasicSynthesis"}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let sweep_cfg = CosmicSweepConfig {
+        mission_dataset_path: mission_dataset_path(),
+        profile: "pen_fp_sp_150".to_string(),
+        solver_cmd: py_cmd(py_spec),
+        solver_id: "spec-check".to_string(),
+        solver_label: "Specialist Check".to_string(),
+        episodes: 1,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 5000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 5000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: Some(vec!["U1060".to_string()]),
+        only_recipes: None,
+        only_cases: None,
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
+    };
+    let s_rep = run_cosmic_sweep(&sweep_cfg).expect("specialist sweep failed");
+    assert_eq!(s_rep.cases.len(), 2);
+    for c in &s_rep.cases {
+        assert!(c.supported);
+        assert_eq!(c.illegal_count, 0, "specialist actions must be legal in sweep.rs");
+        assert_eq!(c.crafter_profile, "e73_pen_fp_sp_150");
+    }
+
+    let mut m_cfg = base_mission_cfg(py_cmd(py_spec), "spec-check");
+    m_cfg.profile = "pen_fp_sp_150".to_string();
+    m_cfg.only_missions = Some(vec!["U1060".to_string()]);
+    m_cfg.episodes_mission = 1;
+    m_cfg.mission_policy = MissionPolicy::ZeroDuty;
+    m_cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let m_rep = run_mission_benchmark(&m_cfg).expect("specialist mission engine failed");
+    assert_eq!(m_rep.per_mission[0].illegal_count, 0, "specialist actions must be legal in engine.rs");
+    assert_eq!(m_rep.per_mission[0].crafter_profile, "e73_pen_fp_sp_150");
 }

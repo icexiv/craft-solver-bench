@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "generated_at_utc": "2026-12-29T16:36:14Z",
+  "generated_at_utc": "2026-12-29T18:07:44Z",
   "game_version": "7.55",
   "mission_count": 10,
   "recipe_count": 14,
@@ -10,7 +10,8 @@
     "xivapi_schema": "exdschema@2:rev:e773c41a90aed788cf4c1c48469fa85618ef01fb",
     "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/",
     "local_craftzero_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
-    "condition_probabilities": "r/ffxiv community expert table (gid=1704064263); cn_live_755 86/12/2% for non-expert 7.x with --orb-model-override community sensitivity toggle"
+    "condition_probabilities": "r/ffxiv community expert table (gid=1704064263); cn_live_755 86/12/2% for non-expert 7.x with --orb-model-override community sensitivity toggle",
+    "gear_components_exd": "dataset/gear_components_7x.json (CN 7.55 SqPack EXD + XIVAPI v2)"
   },
   "condition_bit_definitions": {
     "0": {
@@ -188,107 +189,744 @@
     }
   },
   "player_stat_profiles": {
-    "era_bis_7_1": {
-      "profile_group": "era_bis",
+    "e71_unm_no_ns_150": {
+      "profile_group": "unm_no_ns_150",
       "era": "7.1-7.21",
       "expansion": "7.x",
       "level": 100,
-      "craftsmanship": 5425,
-      "control": 5195,
-      "cp": 747,
+      "craftsmanship": 5078,
+      "control": 4521,
+      "cp": 534,
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
       "bare_stats": {
-        "craftsmanship": 5425,
-        "control": 5098,
-        "cp": 628
+        "craftsmanship": 5078,
+        "control": 4521,
+        "cp": 534
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·无食药·非专家·1.5x (5078/4521/534): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_no_ns_150": {
+      "profile_group": "unm_no_ns_150",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5404,
+      "control": 4808,
+      "cp": 550,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5404,
+        "control": 4808,
+        "cp": 550
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·无食药·非专家·1.5x (5404/4808/550): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e71_unm_no_ns_175": {
+      "profile_group": "unm_no_ns_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5078,
+      "control": 4521,
+      "cp": 534,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5078,
+        "control": 4521,
+        "cp": 534
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·无食药·非专家·1.75x (5078/4521/534): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_no_ns_175": {
+      "profile_group": "unm_no_ns_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5404,
+      "control": 4808,
+      "cp": 550,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5404,
+        "control": 4808,
+        "cp": 550
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·无食药·非专家·1.75x (5404/4808/550): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e71_unm_no_sp_150": {
+      "profile_group": "unm_no_sp_150",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5098,
+      "control": 4541,
+      "cp": 549,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5098,
+        "control": 4541,
+        "cp": 549
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·无食药·专家·1.5x (5098/4541/549): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_no_sp_150": {
+      "profile_group": "unm_no_sp_150",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5424,
+      "control": 4828,
+      "cp": 565,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5424,
+        "control": 4828,
+        "cp": 565
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·无食药·专家·1.5x (5424/4828/565): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e71_unm_no_sp_175": {
+      "profile_group": "unm_no_sp_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5098,
+      "control": 4541,
+      "cp": 549,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5098,
+        "control": 4541,
+        "cp": 549
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·无食药·专家·1.75x (5098/4541/549): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_no_sp_175": {
+      "profile_group": "unm_no_sp_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5424,
+      "control": 4828,
+      "cp": 565,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5424,
+        "control": 4828,
+        "cp": 565
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·无食药·专家·1.75x (5424/4828/565): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e71_unm_fp_ns_150": {
+      "profile_group": "unm_fp_ns_150",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5078,
+      "control": 4618,
+      "cp": 653,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5078,
+        "control": 4521,
+        "cp": 534
       },
       "consumables": {
         "meal": {
           "item_id": 44091,
+          "item_food_id": 637,
           "name_en": "Rroneek Steak (HQ)",
           "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
           "control_bonus": 97,
-          "cp_bonus": 92
+          "cp_bonus": 92,
+          "caps_hit": true
         },
         "potion": {
           "item_id": 44169,
+          "item_food_id": 651,
           "name_en": "Cunning Craftsman's Tisane (HQ)",
           "name_zh": "魔匠药液 (HQ)",
-          "cp_bonus": 27
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
         }
       },
-      "gear_notes": "7.1-7.21 era BiS + Rroneek Steak HQ + Cunning Craftsman's Tisane HQ (5425/5195/747, standard 1.5x Good)."
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·食药·非专家·1.5x (5078/4618/653): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
     },
-    "era_bis_7_3": {
-      "profile_group": "era_bis",
+    "e73_unm_fp_ns_150": {
+      "profile_group": "unm_fp_ns_150",
       "era": "7.3-7.55",
       "expansion": "7.x",
       "level": 100,
-      "craftsmanship": 5811,
-      "control": 5576,
-      "cp": 776,
+      "craftsmanship": 5404,
+      "control": 4923,
+      "cp": 677,
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
       "bare_stats": {
-        "craftsmanship": 5811,
-        "control": 5461,
-        "cp": 649
+        "craftsmanship": 5404,
+        "control": 4808,
+        "cp": 550
       },
       "consumables": {
         "meal": {
           "item_id": 46253,
+          "item_food_id": 694,
           "name_en": "All i Pebre (HQ)",
           "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
           "control_bonus": 115,
-          "cp_bonus": 100
+          "cp_bonus": 100,
+          "caps_hit": true
         },
         "potion": {
           "item_id": 44169,
+          "item_food_id": 651,
           "name_en": "Cunning Craftsman's Tisane (HQ)",
           "name_zh": "魔匠药液 (HQ)",
-          "cp_bonus": 27
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
         }
       },
-      "gear_notes": "7.3-7.55 era BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ (5811/5576/776, standard 1.5x Good)."
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·食药·非专家·1.5x (5404/4923/677): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
     },
-    "current_lv100_175tool": {
-      "profile_group": "current_lv100_175tool",
-      "era": "7.3-7.55",
+    "e71_unm_fp_ns_175": {
+      "profile_group": "unm_fp_ns_175",
+      "era": "7.1-7.21",
       "expansion": "7.x",
       "level": 100,
-      "craftsmanship": 5811,
-      "control": 5576,
-      "cp": 776,
+      "craftsmanship": 5078,
+      "control": 4618,
+      "cp": 653,
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
       "bare_stats": {
-        "craftsmanship": 5811,
-        "control": 5461,
-        "cp": 649
+        "craftsmanship": 5078,
+        "control": 4521,
+        "cp": 534
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·食药·非专家·1.75x (5078/4618/653): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_fp_ns_175": {
+      "profile_group": "unm_fp_ns_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5404,
+      "control": 4923,
+      "cp": 677,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5404,
+        "control": 4808,
+        "cp": 550
       },
       "consumables": {
         "meal": {
           "item_id": 46253,
+          "item_food_id": 694,
           "name_en": "All i Pebre (HQ)",
           "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
           "control_bonus": 115,
-          "cp_bonus": 100
+          "cp_bonus": 100,
+          "caps_hit": true
         },
         "potion": {
           "item_id": 44169,
+          "item_food_id": 651,
           "name_en": "Cunning Craftsman's Tisane (HQ)",
           "name_zh": "魔匠药液 (HQ)",
-          "cp_bonus": 27
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
         }
       },
-      "gear_notes": "7.55 Lv100 BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ + 1.75x Cosmic mainhand tool (5811/5576/776, splendorous_good_bonus=true)."
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·食药·非专家·1.75x (5404/4923/677): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
     },
-    "era_bis_7_1_bare": {
-      "profile_group": "era_bis_bare",
+    "e71_unm_fp_sp_150": {
+      "profile_group": "unm_fp_sp_150",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5098,
+      "control": 4638,
+      "cp": 668,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5098,
+        "control": 4541,
+        "cp": 549
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·食药·专家·1.5x (5098/4638/668): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_fp_sp_150": {
+      "profile_group": "unm_fp_sp_150",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5424,
+      "control": 4943,
+      "cp": 692,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5424,
+        "control": 4828,
+        "cp": 565
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "item_food_id": 694,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 115,
+          "cp_bonus": 100,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·食药·专家·1.5x (5424/4943/692): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e71_unm_fp_sp_175": {
+      "profile_group": "unm_fp_sp_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5098,
+      "control": 4638,
+      "cp": 668,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5098,
+        "control": 4541,
+        "cp": 549
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 无禁断·食药·专家·1.75x (5098/4638/668): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e73_unm_fp_sp_175": {
+      "profile_group": "unm_fp_sp_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5424,
+      "control": 4943,
+      "cp": 692,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": false,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "none",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5424,
+        "control": 4828,
+        "cp": 565
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "item_food_id": 694,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 115,
+          "cp_bonus": 100,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 无禁断·食药·专家·1.75x (5424/4943/692): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 0 魔晶石白板（等价同期制作白板或橙票白板）."
+    },
+    "e71_pen_no_ns_150": {
+      "profile_group": "pen_no_ns_150",
       "era": "7.1-7.21",
       "expansion": "7.x",
       "level": 100,
@@ -298,6 +936,20 @@
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
       "bare_stats": {
         "craftsmanship": 5425,
         "control": 5098,
@@ -307,10 +959,11 @@
         "meal": null,
         "potion": null
       },
-      "gear_notes": "Derived strictly from era_bis_7_1 bare_stats with no meal and no potion (5425/5098/628)."
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·无食药·非专家·1.5x (5425/5098/628): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
     },
-    "era_bis_7_3_bare": {
-      "profile_group": "era_bis_bare",
+    "e73_pen_no_ns_150": {
+      "profile_group": "pen_no_ns_150",
       "era": "7.3-7.55",
       "expansion": "7.x",
       "level": 100,
@@ -320,6 +973,20 @@
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
       "bare_stats": {
         "craftsmanship": 5811,
         "control": 5461,
@@ -329,7 +996,670 @@
         "meal": null,
         "potion": null
       },
-      "gear_notes": "Derived strictly from era_bis_7_3 bare_stats with no meal and no potion (5811/5461/649)."
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·无食药·非专家·1.5x (5811/5461/649): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_no_ns_175": {
+      "profile_group": "pen_no_ns_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5425,
+      "control": 5098,
+      "cp": 628,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5425,
+        "control": 5098,
+        "cp": 628
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·无食药·非专家·1.75x (5425/5098/628): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_no_ns_175": {
+      "profile_group": "pen_no_ns_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5811,
+      "control": 5461,
+      "cp": 649,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5811,
+        "control": 5461,
+        "cp": 649
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·无食药·非专家·1.75x (5811/5461/649): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_no_sp_150": {
+      "profile_group": "pen_no_sp_150",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5445,
+      "control": 5118,
+      "cp": 643,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5445,
+        "control": 5118,
+        "cp": 643
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·无食药·专家·1.5x (5445/5118/643): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_no_sp_150": {
+      "profile_group": "pen_no_sp_150",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5831,
+      "control": 5481,
+      "cp": 664,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5831,
+        "control": 5481,
+        "cp": 664
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·无食药·专家·1.5x (5831/5481/664): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_no_sp_175": {
+      "profile_group": "pen_no_sp_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5445,
+      "control": 5118,
+      "cp": 643,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5445,
+        "control": 5118,
+        "cp": 643
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·无食药·专家·1.75x (5445/5118/643): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_no_sp_175": {
+      "profile_group": "pen_no_sp_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5831,
+      "control": 5481,
+      "cp": 664,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": false,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "none",
+        "potion": "none"
+      },
+      "bare_stats": {
+        "craftsmanship": 5831,
+        "control": 5481,
+        "cp": 664
+      },
+      "consumables": {
+        "meal": null,
+        "potion": null
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·无食药·专家·1.75x (5831/5481/664): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_fp_ns_150": {
+      "profile_group": "pen_fp_ns_150",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5425,
+      "control": 5195,
+      "cp": 747,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5425,
+        "control": 5098,
+        "cp": 628
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·食药·非专家·1.5x (5425/5195/747): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_fp_ns_150": {
+      "profile_group": "pen_fp_ns_150",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5811,
+      "control": 5576,
+      "cp": 776,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "standard_150",
+        "specialist": false,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5811,
+        "control": 5461,
+        "cp": 649
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "item_food_id": 694,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 115,
+          "cp_bonus": 100,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·食药·非专家·1.5x (5811/5576/776): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_fp_ns_175": {
+      "profile_group": "pen_fp_ns_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5425,
+      "control": 5195,
+      "cp": 747,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5425,
+        "control": 5098,
+        "cp": 628
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·食药·非专家·1.75x (5425/5195/747): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_fp_ns_175": {
+      "profile_group": "pen_fp_ns_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5811,
+      "control": 5576,
+      "cp": 776,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": false,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": false,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5811,
+        "control": 5461,
+        "cp": 649
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "item_food_id": 694,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 115,
+          "cp_bonus": 100,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·食药·非专家·1.75x (5811/5576/776): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_fp_sp_150": {
+      "profile_group": "pen_fp_sp_150",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5445,
+      "control": 5215,
+      "cp": 762,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5445,
+        "control": 5118,
+        "cp": 643
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·食药·专家·1.5x (5445/5215/762): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_fp_sp_150": {
+      "profile_group": "pen_fp_sp_150",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5831,
+      "control": 5596,
+      "cp": 791,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": false,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": false
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "standard_150",
+        "specialist": true,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5831,
+        "control": 5481,
+        "cp": 664
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "item_food_id": 694,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 115,
+          "cp_bonus": 100,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·食药·专家·1.5x (5831/5596/791): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
+    },
+    "e71_pen_fp_sp_175": {
+      "profile_group": "pen_fp_sp_175",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5445,
+      "control": 5215,
+      "cp": 762,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_1_unmelded",
+        "meld_overlay": "7_1_p72_mid",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "rroneek_steak_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5445,
+        "control": 5118,
+        "cp": 643
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "item_food_id": 637,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 97,
+          "cp_bonus": 92,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.1-7.21 禁断·食药·专家·1.75x (5445/5215/762): 7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板; 7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）."
+    },
+    "e73_pen_fp_sp_175": {
+      "profile_group": "pen_fp_sp_175",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5831,
+      "control": 5596,
+      "cp": 791,
+      "manipulation": true,
+      "specialist": true,
+      "splendorous_good_bonus": true,
+      "profile_meta": {
+        "melded": true,
+        "food_potion": true,
+        "specialist": true,
+        "tool_175": true
+      },
+      "components": {
+        "gear_base": "7_3_unmelded",
+        "meld_overlay": "7_3_p73_bis_tc",
+        "tool_overlay": "pure_toggle_175",
+        "specialist": true,
+        "meal": "all_i_pebre_hq",
+        "potion": "cunning_tisane_hq"
+      },
+      "bare_stats": {
+        "craftsmanship": 5831,
+        "control": 5481,
+        "cp": 664
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "item_food_id": 694,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 115,
+          "cp_bonus": 100,
+          "caps_hit": true
+        },
+        "potion": {
+          "item_id": 44169,
+          "item_food_id": 651,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "craftsmanship_bonus": 0,
+          "control_bonus": 0,
+          "cp_bonus": 27,
+          "caps_hit": true
+        }
+      },
+      "all_consumable_caps_hit": true,
+      "gear_notes": "7.3-7.55 禁断·食药·专家·1.75x (5831/5596/791): 7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板; 7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）."
     }
   },
   "missions": [
@@ -540,9 +1870,25 @@
         "mission_text_en": "Craft the specified number of items with limited time and supplies.\nHigh-quality items will earn a higher score."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_1",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_1_bare"
+        "unm_no_ns_150": "e71_unm_no_ns_150",
+        "unm_no_ns_175": "e71_unm_no_ns_175",
+        "unm_no_sp_150": "e71_unm_no_sp_150",
+        "unm_no_sp_175": "e71_unm_no_sp_175",
+        "unm_fp_ns_150": "e71_unm_fp_ns_150",
+        "unm_fp_ns_175": "e71_unm_fp_ns_175",
+        "unm_fp_sp_150": "e71_unm_fp_sp_150",
+        "unm_fp_sp_175": "e71_unm_fp_sp_175",
+        "pen_no_ns_150": "e71_pen_no_ns_150",
+        "pen_no_ns_175": "e71_pen_no_ns_175",
+        "pen_no_sp_150": "e71_pen_no_sp_150",
+        "pen_no_sp_175": "e71_pen_no_sp_175",
+        "pen_fp_ns_150": "e71_pen_fp_ns_150",
+        "pen_fp_ns_175": "e71_pen_fp_ns_175",
+        "pen_fp_sp_150": "e71_pen_fp_sp_150",
+        "pen_fp_sp_175": "e71_pen_fp_sp_175",
+        "era_bis_bare": "e71_pen_no_ns_150",
+        "era_bis": "e71_pen_fp_ns_150",
+        "current_lv100_175tool": "e71_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/31",
@@ -771,9 +2117,25 @@
         "mission_text_en": "Craft the specified number of items without failing once within the time limit."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/586",
@@ -1009,9 +2371,25 @@
         "mission_text_en": "Craft the specified number of collectables with limited supplies.\nCollectability will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1065",
@@ -1240,9 +2618,25 @@
         "mission_text_en": "Craft the specified number of items without failing once within the time limit."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1067",
@@ -1401,9 +2795,25 @@
         "mission_text_en": "Craft collectables with limited supplies and achieve the target score.\nCollectability will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/582",
@@ -1562,9 +2972,25 @@
         "mission_text_en": "Craft collectables with limited supplies and achieve the target score.\nCollectability will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1060",
@@ -1719,9 +3145,25 @@
         "mission_text_en": "Craft the specified number of collectables without failing once.\nCollectability will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1392",
@@ -1908,9 +3350,25 @@
         "mission_text_en": "Craft items and achieve a high score within the time limit.\nCollectability rating will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1395",
@@ -2096,9 +3554,25 @@
         "mission_text_en": "Craft items and achieve a high score within the time limit.\nCollectability rating will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1396",
@@ -2280,9 +3754,25 @@
         "mission_text_en": "Craft items and achieve a high score within the time limit.\nCollectability rating will be scored."
       },
       "stat_profiles": {
-        "era_bis": "era_bis_7_3",
-        "current_lv100_175tool": "current_lv100_175tool",
-        "era_bis_bare": "era_bis_7_3_bare"
+        "unm_no_ns_150": "e73_unm_no_ns_150",
+        "unm_no_ns_175": "e73_unm_no_ns_175",
+        "unm_no_sp_150": "e73_unm_no_sp_150",
+        "unm_no_sp_175": "e73_unm_no_sp_175",
+        "unm_fp_ns_150": "e73_unm_fp_ns_150",
+        "unm_fp_ns_175": "e73_unm_fp_ns_175",
+        "unm_fp_sp_150": "e73_unm_fp_sp_150",
+        "unm_fp_sp_175": "e73_unm_fp_sp_175",
+        "pen_no_ns_150": "e73_pen_no_ns_150",
+        "pen_no_ns_175": "e73_pen_no_ns_175",
+        "pen_no_sp_150": "e73_pen_no_sp_150",
+        "pen_no_sp_175": "e73_pen_no_sp_175",
+        "pen_fp_ns_150": "e73_pen_fp_ns_150",
+        "pen_fp_ns_175": "e73_pen_fp_ns_175",
+        "pen_fp_sp_150": "e73_pen_fp_sp_150",
+        "pen_fp_sp_175": "e73_pen_fp_sp_175",
+        "era_bis_bare": "e73_pen_no_ns_150",
+        "era_bis": "e73_pen_fp_ns_150",
+        "current_lv100_175tool": "e73_pen_fp_ns_175"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1397",
@@ -2294,5 +3784,155 @@
       },
       "notes": "7.51 3-stage Master timed mission (EXD MissionTime=420s, supply=999, D80 flag=515) sharing 4 Material Miracle charges."
     }
-  ]
+  ],
+  "profile_meta": {
+    "unm_no_ns_150": {
+      "melded": false,
+      "food_potion": false,
+      "specialist": false,
+      "tool_175": false,
+      "label_zh": "无禁断·无食药·非专家·1.5x"
+    },
+    "unm_no_ns_175": {
+      "melded": false,
+      "food_potion": false,
+      "specialist": false,
+      "tool_175": true,
+      "label_zh": "无禁断·无食药·非专家·1.75x"
+    },
+    "unm_no_sp_150": {
+      "melded": false,
+      "food_potion": false,
+      "specialist": true,
+      "tool_175": false,
+      "label_zh": "无禁断·无食药·专家·1.5x"
+    },
+    "unm_no_sp_175": {
+      "melded": false,
+      "food_potion": false,
+      "specialist": true,
+      "tool_175": true,
+      "label_zh": "无禁断·无食药·专家·1.75x"
+    },
+    "unm_fp_ns_150": {
+      "melded": false,
+      "food_potion": true,
+      "specialist": false,
+      "tool_175": false,
+      "label_zh": "无禁断·食药·非专家·1.5x"
+    },
+    "unm_fp_ns_175": {
+      "melded": false,
+      "food_potion": true,
+      "specialist": false,
+      "tool_175": true,
+      "label_zh": "无禁断·食药·非专家·1.75x"
+    },
+    "unm_fp_sp_150": {
+      "melded": false,
+      "food_potion": true,
+      "specialist": true,
+      "tool_175": false,
+      "label_zh": "无禁断·食药·专家·1.5x"
+    },
+    "unm_fp_sp_175": {
+      "melded": false,
+      "food_potion": true,
+      "specialist": true,
+      "tool_175": true,
+      "label_zh": "无禁断·食药·专家·1.75x"
+    },
+    "pen_no_ns_150": {
+      "melded": true,
+      "food_potion": false,
+      "specialist": false,
+      "tool_175": false,
+      "label_zh": "禁断·无食药·非专家·1.5x"
+    },
+    "pen_no_ns_175": {
+      "melded": true,
+      "food_potion": false,
+      "specialist": false,
+      "tool_175": true,
+      "label_zh": "禁断·无食药·非专家·1.75x"
+    },
+    "pen_no_sp_150": {
+      "melded": true,
+      "food_potion": false,
+      "specialist": true,
+      "tool_175": false,
+      "label_zh": "禁断·无食药·专家·1.5x"
+    },
+    "pen_no_sp_175": {
+      "melded": true,
+      "food_potion": false,
+      "specialist": true,
+      "tool_175": true,
+      "label_zh": "禁断·无食药·专家·1.75x"
+    },
+    "pen_fp_ns_150": {
+      "melded": true,
+      "food_potion": true,
+      "specialist": false,
+      "tool_175": false,
+      "label_zh": "禁断·食药·非专家·1.5x"
+    },
+    "pen_fp_ns_175": {
+      "melded": true,
+      "food_potion": true,
+      "specialist": false,
+      "tool_175": true,
+      "label_zh": "禁断·食药·非专家·1.75x"
+    },
+    "pen_fp_sp_150": {
+      "melded": true,
+      "food_potion": true,
+      "specialist": true,
+      "tool_175": false,
+      "label_zh": "禁断·食药·专家·1.5x"
+    },
+    "pen_fp_sp_175": {
+      "melded": true,
+      "food_potion": true,
+      "specialist": true,
+      "tool_175": true,
+      "label_zh": "禁断·食药·专家·1.75x"
+    }
+  },
+  "profile_aliases": {
+    "era_bis_bare": "pen_no_ns_150",
+    "era_bis": "pen_fp_ns_150",
+    "current_lv100_175tool": "pen_fp_ns_175"
+  },
+  "profile_presets": {
+    "core3": [
+      "current_lv100_175tool",
+      "era_bis",
+      "era_bis_bare"
+    ],
+    "core4": [
+      "pen_fp_sp_175",
+      "pen_fp_ns_150",
+      "pen_no_ns_150",
+      "unm_fp_sp_150"
+    ],
+    "full16": [
+      "unm_no_ns_150",
+      "unm_no_ns_175",
+      "unm_no_sp_150",
+      "unm_no_sp_175",
+      "unm_fp_ns_150",
+      "unm_fp_ns_175",
+      "unm_fp_sp_150",
+      "unm_fp_sp_175",
+      "pen_no_ns_150",
+      "pen_no_ns_175",
+      "pen_no_sp_150",
+      "pen_no_sp_175",
+      "pen_fp_ns_150",
+      "pen_fp_ns_175",
+      "pen_fp_sp_150",
+      "pen_fp_sp_175"
+    ]
+  }
 }

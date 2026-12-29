@@ -35,11 +35,37 @@ MISSION_DATASET = BASE / "dataset/cosmic_missions_7x.json"
 DEFAULT_MAX_STEPS = 250
 DEFAULT_ENV_SALT = 0x4943455849565632  # ASCII "ICEXIVV2"
 
-VALID_PROFILES = ("current_lv100_175tool", "era_bis", "era_bis_bare")
+PROFILE_SET_CORE3 = ("current_lv100_175tool", "era_bis", "era_bis_bare")
+PROFILE_SET_CORE4 = ("pen_fp_sp_175", "pen_fp_ns_150", "pen_no_ns_150", "unm_fp_sp_150")
+PROFILE_SET_FULL16 = (
+    "unm_no_ns_150",
+    "unm_no_ns_175",
+    "unm_no_sp_150",
+    "unm_no_sp_175",
+    "unm_fp_ns_150",
+    "unm_fp_ns_175",
+    "unm_fp_sp_150",
+    "unm_fp_sp_175",
+    "pen_no_ns_150",
+    "pen_no_ns_175",
+    "pen_no_sp_150",
+    "pen_no_sp_175",
+    "pen_fp_ns_150",
+    "pen_fp_ns_175",
+    "pen_fp_sp_150",
+    "pen_fp_sp_175",
+)
+PROFILE_SETS: dict[str, tuple[str, ...]] = {
+    "core3": PROFILE_SET_CORE3,
+    "core4": PROFILE_SET_CORE4,
+    "full16": PROFILE_SET_FULL16,
+}
+
+VALID_PROFILES = PROFILE_SET_CORE3 + PROFILE_SET_FULL16
 VALID_TIMINGS = ("standard_live", "ideal_gcd")
 VALID_POLICIES = ("auto", "native", "passthrough", "even_cap", "cap_first", "cap_second", "zero_duty")
 
-DEFAULT_PROFILES = ("current_lv100_175tool", "era_bis", "era_bis_bare")
+DEFAULT_PROFILES = PROFILE_SET_CORE3
 DEFAULT_TIMINGS = ("standard_live",)
 DEFAULT_POLICIES = ("passthrough", "even_cap", "zero_duty")
 

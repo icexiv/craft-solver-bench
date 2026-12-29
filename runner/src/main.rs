@@ -57,7 +57,7 @@ struct Cli {
     #[arg(long)]
     sweep_input: Option<PathBuf>,
 
-    /// Crafter stat profile group or key (e.g. era_bis, current_lv100, current_lv100_175tool, era_bis_bare)
+    /// Crafter stat profile group, alias, or 16-tier key (e.g. era_bis, era_bis_bare, current_lv100_175tool, pen_fp_sp_175, unm_no_ns_150)
     #[arg(long, alias = "gear-profile", default_value = "era_bis")]
     profile: String,
 

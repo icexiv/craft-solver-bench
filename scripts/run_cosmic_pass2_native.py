@@ -41,6 +41,7 @@ from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_PROFILES,
     DEFAULT_TIMINGS,
     MISSION_DATASET,
+    PROFILE_SETS,
     RUNNER,
     VALID_PROFILES,
     VALID_TIMINGS,
@@ -130,9 +131,15 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--list-solvers", action="store_true", help="List available native v2 solver IDs and exit")
     p.add_argument(
+        "--profile-set",
+        choices=tuple(PROFILE_SETS.keys()),
+        default=None,
+        help="Named gear profile suite: core3 (legacy 3), core4 (4 representative), or full16 (all 16 EXD tiers).",
+    )
+    p.add_argument(
         "--profiles",
-        default=",".join(DEFAULT_PROFILES),
-        help=f"Comma-separated gear profiles (default: {','.join(DEFAULT_PROFILES)})",
+        default=None,
+        help=f"Comma-separated gear profiles (overrides --profile-set; default: {','.join(DEFAULT_PROFILES)})",
     )
     p.add_argument(
         "--timings",
@@ -204,7 +211,12 @@ def main() -> int:
             print(f"{s.solver_id:30s} threads={s.threads} budget={s.budget_ms:3d}ms  {s.solver_label}")
         return 0
 
-    profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
+    if args.profiles:
+        profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
+    elif args.profile_set:
+        profiles = list(PROFILE_SETS[args.profile_set])
+    else:
+        profiles = list(DEFAULT_PROFILES)
     timings = parse_csv_choices(args.timings, VALID_TIMINGS, "--timings")
     env_salt = parse_env_salt(args.env_salt)
 

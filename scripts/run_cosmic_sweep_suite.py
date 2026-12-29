@@ -53,6 +53,7 @@ from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_MAX_STEPS,
     DEFAULT_PROFILES,
     MISSION_DATASET,
+    PROFILE_SETS,
     RUNNER,
     VALID_PROFILES,
     SolverSpec,
@@ -98,6 +99,8 @@ def derive_cosmic_sweep_cases(
     out: list[DerivedCaseInfo] = []
     seen: set[str] = set()
     profiles_table = ds.get("player_stat_profiles", {})
+    profile_aliases = ds.get("profile_aliases", {})
+    canonical_profile = profile_aliases.get(profile, profile)
 
     for m in ds.get("missions", []):
         if only_missions:
@@ -108,7 +111,8 @@ def derive_cosmic_sweep_cases(
             ):
                 continue
 
-        profile_key = m.get("stat_profiles", {}).get(profile, profile)
+        sp_map = m.get("stat_profiles", {})
+        profile_key = sp_map.get(canonical_profile, sp_map.get(profile, canonical_profile))
         prof_obj = profiles_table.get(profile_key, {})
         c_max = sweep_max_charges_for_mission(m)
         duty_action = m["duty_action"]["action"]
@@ -365,9 +369,15 @@ def parse_args() -> argparse.Namespace:
         help="Comma-separated solver IDs to run (default: all 13 active 7.x solvers).",
     )
     ap.add_argument(
+        "--profile-set",
+        choices=tuple(PROFILE_SETS.keys()),
+        default=None,
+        help="Named gear profile suite: core3 (legacy 3), core4 (4 representative), or full16 (all 16 EXD tiers).",
+    )
+    ap.add_argument(
         "--profiles",
-        default=",".join(DEFAULT_PROFILES),
-        help=f"Comma-separated gear profiles (default: {','.join(DEFAULT_PROFILES)}).",
+        default=None,
+        help=f"Comma-separated gear profiles (overrides --profile-set; default: {','.join(DEFAULT_PROFILES)}).",
     )
     ap.add_argument(
         "--episodes",
@@ -506,7 +516,12 @@ def main() -> int:
         removed = cache.prune_older_than_days(args.prune_cache_days)
         print(f"[cosmic-sweep-suite] pruned {removed} cache file(s) older than {args.prune_cache_days} days")
 
-    profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
+    if args.profiles:
+        profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
+    elif args.profile_set:
+        profiles = list(PROFILE_SETS[args.profile_set])
+    else:
+        profiles = list(DEFAULT_PROFILES)
     solver_ids = (
         parse_csv_choices(args.solvers, tuple(catalog.keys()), "--solvers")
         if args.solvers

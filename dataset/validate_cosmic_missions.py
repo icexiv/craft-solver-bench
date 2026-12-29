@@ -27,6 +27,7 @@ BENCH_ROOT = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[
 DATASET_DIR = BENCH_ROOT / "dataset"
 DATASET_PATH = DATASET_DIR / "cosmic_missions_7x.json"
 SNAPSHOT_PATH = DATASET_DIR / "cosmic_sources_snapshot.json"
+GEAR_COMPONENTS_PATH = DATASET_DIR / "gear_components_7x.json"
 RECIPES_SINGLE_PATH = DATASET_DIR / "recipes_2x_to_7x.json"
 CRAFTZERO_CATALOG = BENCH_ROOT / "solvers/craftzero/repo/data/raphael_catalog.json"
 RAPHAEL_DATA_DIR = BENCH_ROOT / "solvers/raphael-rs/repo/raphael-data/data"
@@ -55,7 +56,30 @@ VALID_ITEM_EVAL_KINDS = {
     "normal_hq_final",
     "collectable_final",
 }
-REQUIRED_PROFILE_TIERS = ("era_bis", "current_lv100_175tool", "era_bis_bare")
+ORTHOGONAL_16_TIERS = (
+    "unm_no_ns_150",
+    "unm_no_ns_175",
+    "unm_no_sp_150",
+    "unm_no_sp_175",
+    "unm_fp_ns_150",
+    "unm_fp_ns_175",
+    "unm_fp_sp_150",
+    "unm_fp_sp_175",
+    "pen_no_ns_150",
+    "pen_no_ns_175",
+    "pen_no_sp_150",
+    "pen_no_sp_175",
+    "pen_fp_ns_150",
+    "pen_fp_ns_175",
+    "pen_fp_sp_150",
+    "pen_fp_sp_175",
+)
+LEGACY_PROFILE_ALIASES = {
+    "era_bis_bare": "pen_no_ns_150",
+    "era_bis": "pen_fp_ns_150",
+    "current_lv100_175tool": "pen_fp_ns_175",
+}
+REQUIRED_PROFILE_TIERS = ORTHOGONAL_16_TIERS + tuple(LEGACY_PROFILE_ALIASES.keys())
 
 FORBIDDEN_SCORE_FIT_KEYS = {
     "score_curve",
@@ -193,11 +217,16 @@ def main() -> int:
     if not SNAPSHOT_PATH.exists():
         print(f"ERROR: Missing snapshot file: {SNAPSHOT_PATH}", file=sys.stderr)
         return 1
+    if not GEAR_COMPONENTS_PATH.exists():
+        print(f"ERROR: Missing gear components file: {GEAR_COMPONENTS_PATH}", file=sys.stderr)
+        return 1
 
     dataset = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
     snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    gear_cfg = json.loads(GEAR_COMPONENTS_PATH.read_text(encoding="utf-8"))
     snap_missions = snapshot.get("missions", {})
     snap_recipes = snapshot.get("recipes", {})
+    snap_gear = snapshot.get("gear_components_snapshot", {})
 
     single_profiles: dict[str, Any] = {}
     if RECIPES_SINGLE_PATH.is_file():
@@ -263,48 +292,99 @@ def main() -> int:
                 errors.append(f"Seed mismatch at ep={ep}")
                 break
 
-    # 4. Player stat profiles check (3 tiers -> 5 concrete profiles)
-    expected_profile_keys = {
-        "era_bis_7_1",
-        "era_bis_7_3",
-        "current_lv100_175tool",
-        "era_bis_7_1_bare",
-        "era_bis_7_3_bare",
-    }
-    check(set(profiles.keys()) == expected_profile_keys, f"Unexpected profile keys: {sorted(profiles.keys())}")
-    for pname, prof in profiles.items():
-        check(prof.get("level") == 100, f"Profile {pname}: expected level 100")
-        check(prof.get("manipulation") is True, f"Profile {pname}: expected manipulation=True")
-        expected_splend = pname == "current_lv100_175tool"
+    # 4. Player stat profiles check (16 orthogonal logical tiers x 2 eras = 32 concrete profiles + 3 legacy aliases)
+    profile_meta = dataset.get("profile_meta", {})
+    profile_aliases = dataset.get("profile_aliases", {})
+    check(set(profile_meta.keys()) == set(ORTHOGONAL_16_TIERS), f"Unexpected profile_meta keys: {sorted(profile_meta.keys())}")
+    check(profile_aliases == LEGACY_PROFILE_ALIASES, f"Unexpected profile_aliases: {profile_aliases}")
+    check(isinstance(snap_gear, dict) and snap_gear.get("legacy_aliases") == LEGACY_PROFILE_ALIASES, "cosmic_sources_snapshot.json missing/mismatched gear_components_snapshot")
+
+    # Verify gear_components_7x.json EXD base sums
+    base_char = gear_cfg["base_character"]
+    for bkey, binfo in gear_cfg["gear_bases"].items():
+        sc = int(base_char["craftsmanship"]) + sum(int(p["hq"][0]) for p in binfo["pieces"])
+        sk = int(base_char["control"]) + sum(int(p["hq"][1]) for p in binfo["pieces"])
+        scp = int(base_char["cp"]) + sum(int(p["hq"][2]) for p in binfo["pieces"])
+        exd = binfo["exd_hq_stats"]
         check(
-            prof.get("splendorous_good_bonus") is expected_splend,
-            f"Profile {pname}: splendorous_good_bonus={prof.get('splendorous_good_bonus')} != {expected_splend}",
+            (sc, sk, scp) == (int(exd["craftsmanship"]), int(exd["control"]), int(exd["cp"])),
+            f"gear_base {bkey}: piece sum {(sc, sk, scp)} != exd_hq_stats {exd}",
         )
-        bare = prof.get("bare_stats") or {}
-        consumables = prof.get("consumables") or {}
-        meal = consumables.get("meal")
-        potion = consumables.get("potion")
-        if pname.endswith("_bare"):
-            check(prof.get("profile_group") == "era_bis_bare", f"Profile {pname}: profile_group must be era_bis_bare")
-            check(meal is None, f"Profile {pname}: era_bis_bare must have meal=null")
-            check(potion is None, f"Profile {pname}: era_bis_bare must have potion=null")
-            era_ref_key = pname[: -len("_bare")]
-            if era_ref_key in single_profiles:
-                ref = single_profiles[era_ref_key]
-                check(bare == ref["bare_stats"], f"Profile {pname}: bare_stats diverges from recipes_2x_to_7x.json {era_ref_key}")
-            for stat in ("craftsmanship", "control", "cp"):
-                check(
-                    int(prof.get(stat, -1)) == int(bare.get(stat, -2)),
-                    f"Profile {pname}: {stat}={prof.get(stat)} != bare_stats[{stat}] ({bare.get(stat)})",
-                )
-        m_dict = meal or {}
-        p_dict = potion or {}
-        for stat in ("craftsmanship", "control", "cp"):
-            expected_val = int(bare.get(stat, 0)) + int(m_dict.get(f"{stat}_bonus", 0)) + int(p_dict.get(f"{stat}_bonus", 0))
+        if bkey in snap_gear.get("gear_bases", {}):
             check(
-                int(prof.get(stat, -1)) == expected_val,
-                f"Profile {pname} {stat}={prof.get(stat)} != bare+meal+potion ({expected_val})",
+                snap_gear["gear_bases"][bkey]["exd_hq_stats"] == exd,
+                f"gear_base {bkey}: snapshot exd_hq_stats mismatch",
             )
+
+    expected_profile_keys = {
+        f"{pfx}_{tier}" for pfx in ("e71", "e73") for tier in ORTHOGONAL_16_TIERS
+    }
+    check(set(profiles.keys()) == expected_profile_keys, f"Unexpected profile keys count={len(profiles)}: missing={sorted(expected_profile_keys - set(profiles.keys()))}, extra={sorted(set(profiles.keys()) - expected_profile_keys)}")
+
+    for era_key, edef in gear_cfg["era_defaults"].items():
+        pfx = edef["prefix"]
+        binfo = gear_cfg["gear_bases"][edef["base"]]
+        for tier in ORTHOGONAL_16_TIERS:
+            pname = f"{pfx}_{tier}"
+            prof = profiles.get(pname)
+            if not isinstance(prof, dict):
+                continue
+            pm = profile_meta.get(tier, {})
+            melded = bool(pm.get("melded"))
+            food_potion = bool(pm.get("food_potion"))
+            specialist = bool(pm.get("specialist"))
+            tool_175 = bool(pm.get("tool_175"))
+
+            check(prof.get("level") == 100, f"Profile {pname}: expected level 100")
+            check(prof.get("manipulation") is True, f"Profile {pname}: expected manipulation=True")
+            check(prof.get("specialist") is specialist, f"Profile {pname}: specialist mismatch")
+            check(prof.get("splendorous_good_bonus") is tool_175, f"Profile {pname}: splendorous_good_bonus mismatch")
+            check(prof.get("profile_meta") == {
+                "melded": melded,
+                "food_potion": food_potion,
+                "specialist": specialist,
+                "tool_175": tool_175,
+            }, f"Profile {pname}: profile_meta mismatch")
+
+            meld_key = edef["pentameld"] if melded else "none"
+            meld_d = gear_cfg["meld_overlays"][meld_key]["delta"]
+            spec_d = gear_cfg["specialist_overlays"]["true" if specialist else "false"]["delta"]
+            exp_pre = {
+                "craftsmanship": int(binfo["exd_hq_stats"]["craftsmanship"]) + int(meld_d[0]) + int(spec_d[0]),
+                "control": int(binfo["exd_hq_stats"]["control"]) + int(meld_d[1]) + int(spec_d[1]),
+                "cp": int(binfo["exd_hq_stats"]["cp"]) + int(meld_d[2]) + int(spec_d[2]),
+            }
+            check(prof.get("bare_stats") == exp_pre, f"Profile {pname}: bare_stats {prof.get('bare_stats')} != {exp_pre}")
+
+            # Recompute exact ItemFood formula min(floor(pre * pct / 100), cap)
+            meal_item = gear_cfg["consumables"]["meals"][edef["meal"]] if food_potion else gear_cfg["consumables"]["meals"]["none"]
+            pot_item = gear_cfg["consumables"]["potions"][edef["potion"]] if food_potion else gear_cfg["consumables"]["potions"]["none"]
+            add = {"craftsmanship": 0, "control": 0, "cp": 0}
+            for item in (meal_item, pot_item):
+                for rule in item.get("rules", []):
+                    st = rule["stat"]
+                    add[st] += min((exp_pre[st] * int(rule["pct"])) // 100, int(rule["cap"]))
+            for st in ("craftsmanship", "control", "cp"):
+                exp_final = exp_pre[st] + add[st]
+                check(int(prof.get(st, -1)) == exp_final, f"Profile {pname} {st}={prof.get(st)} != EXD formula {exp_final}")
+
+            consumables = prof.get("consumables") or {}
+            if not food_potion:
+                check(consumables.get("meal") is None and consumables.get("potion") is None, f"Profile {pname}: no-consumable tier must have null meal & potion")
+            else:
+                check(consumables.get("meal") is not None and consumables.get("potion") is not None, f"Profile {pname}: fp tier must have non-null meal & potion")
+
+    # Cross-check exact historical continuity with recipes_2x_to_7x.json
+    if "era_bis_7_1" in single_profiles:
+        ref71 = single_profiles["era_bis_7_1"]
+        for st in ("craftsmanship", "control", "cp"):
+            check(profiles["e71_pen_no_ns_150"][st] == int(ref71["bare_stats"][st]), f"e71_pen_no_ns_150 {st} diverges from era_bis_7_1 bare_stats")
+            check(profiles["e71_pen_fp_ns_150"][st] == int(ref71[st]), f"e71_pen_fp_ns_150 {st} diverges from era_bis_7_1")
+    if "era_bis_7_3" in single_profiles:
+        ref73 = single_profiles["era_bis_7_3"]
+        for st in ("craftsmanship", "control", "cp"):
+            check(profiles["e73_pen_no_ns_150"][st] == int(ref73["bare_stats"][st]), f"e73_pen_no_ns_150 {st} diverges from era_bis_7_3 bare_stats")
+            check(profiles["e73_pen_fp_ns_150"][st] == int(ref73[st]), f"e73_pen_fp_ns_150 {st} diverges from era_bis_7_3")
 
     # 5. Per-mission & per-recipe checks
     seen_mission_ids: set[str] = set()
@@ -416,11 +496,16 @@ def main() -> int:
         if mid in sm_names_cn:
             check(m["name_zh"] == sm_names_cn[mid], f"{mlabel}: name_zh mismatch vs raphael-data")
 
-        # Profile mapping check
+        # Profile mapping check (16 orthogonal tiers + 3 exact legacy aliases)
         sp = m["stat_profiles"]
         for tier in REQUIRED_PROFILE_TIERS:
             pkey = sp.get(tier)
             check(pkey in profiles, f"{mlabel}: missing stat_profile tier '{tier}' -> '{pkey}'")
+        for alias, canonical in LEGACY_PROFILE_ALIASES.items():
+            check(
+                sp.get(alias) == sp.get(canonical),
+                f"{mlabel}: alias '{alias}' ({sp.get(alias)}) != canonical '{canonical}' ({sp.get(canonical)})",
+            )
 
         # Embedded recipes check
         recs = m["recipes"]
@@ -622,7 +707,8 @@ def main() -> int:
 
     print(
         f"COSMIC MISSION VALIDATION PASSED: {len(missions)} missions ({total_embedded_recipes} recipes), "
-        f"3 profile tiers (5 profiles), 2 timing models, 0 score-fitting formulas, 0 errors."
+        f"16 orthogonal tiers ({len(profiles)} concrete profiles + 3 legacy aliases), "
+        f"2 timing models, 0 score-fitting formulas, 0 errors."
     )
     print("  By category:", dict(sorted(cat_counts.items())))
     if not has_local_catalog:

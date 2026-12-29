@@ -55,12 +55,81 @@ DEFAULT_ONLINE_DIR = ROOT / "results/cosmic_mission"
 
 STANDARD_MISSION_TYPES = {"fixed_chain", "fixed_multi", "limited_multi_score"}
 TIMED3_MISSION_TYPES = {"score_timed_3stage"}
-PROFILE_ORDER = ("current_lv100_175tool", "era_bis", "era_bis_bare")
-PROFILE_LABELS = {
+
+PROFILE_ALIASES: dict[str, str] = {
+    "era_bis_bare": "pen_no_ns_150",
+    "era_bis": "pen_fp_ns_150",
+    "current_lv100_175tool": "pen_fp_ns_175",
+}
+
+ORTHOGONAL_16_ORDER: tuple[str, ...] = (
+    "pen_fp_sp_175",
+    "pen_fp_sp_150",
+    "pen_fp_ns_175",
+    "pen_fp_ns_150",
+    "pen_no_sp_175",
+    "pen_no_sp_150",
+    "pen_no_ns_175",
+    "pen_no_ns_150",
+    "unm_fp_sp_175",
+    "unm_fp_sp_150",
+    "unm_fp_ns_175",
+    "unm_fp_ns_150",
+    "unm_no_sp_175",
+    "unm_no_sp_150",
+    "unm_no_ns_175",
+    "unm_no_ns_150",
+)
+
+CORE4_PROFILES: tuple[str, ...] = (
+    "pen_fp_sp_175",
+    "pen_fp_ns_150",
+    "pen_no_ns_150",
+    "unm_fp_sp_150",
+)
+
+PROFILE_ORDER = ("current_lv100_175tool", "era_bis", "era_bis_bare") + ORTHOGONAL_16_ORDER
+
+PROFILE_FACTORS: dict[str, tuple[bool, bool, bool, bool]] = {
+    f"{'pen' if m else 'unm'}_{'fp' if f else 'no'}_{'sp' if s else 'ns'}_{'175' if t else '150'}": (m, f, s, t)
+    for m in (False, True)
+    for f in (False, True)
+    for s in (False, True)
+    for t in (False, True)
+}
+
+PROFILE_LABELS: dict[str, str] = {
     "current_lv100_175tool": "现行 7.55 毕业装 + 1.75x 宇宙主手",
     "era_bis": "同期毕业装 + 食物爆发药（标准 1.5x 球）",
     "era_bis_bare": "同期裸装（无食药，高区分度）",
+    **{
+        pid: (
+            f"{'禁断' if m else '无禁断'} · {'食药' if f else '无食药'} · "
+            f"{'专家' if s else '非专家'} · {'1.75x' if t else '1.5x'}"
+        )
+        for pid, (m, f, s, t) in PROFILE_FACTORS.items()
+    },
 }
+
+PROFILE_SHORT_LABELS: dict[str, str] = {
+    "current_lv100_175tool": "7.55 毕业+1.75x",
+    "era_bis": "同期毕业+食药",
+    "era_bis_bare": "同期裸装",
+    **{
+        pid: (
+            f"{'禁' if m else '白'}/{'药' if f else '素'}/"
+            f"{'专' if s else '普'}/{'1.75' if t else '1.5'}"
+        )
+        for pid, (m, f, s, t) in PROFILE_FACTORS.items()
+    },
+}
+
+FACTOR_SPECS: tuple[tuple[str, int, str], ...] = (
+    ("melded", 0, "禁断 (pen − unm)"),
+    ("food_potion", 1, "食药 (fp − no)"),
+    ("specialist", 2, "专家证 (sp − ns)"),
+    ("tool_175", 3, "1.75× 主手 (175 − 150)"),
+)
 PASS1_POLICIES = ("dp_optimal", "even_cap", "passthrough", "zero_duty")
 POLICY_LABELS = {
     "dp_optimal": "理论最优分配 (dp_optimal)",
@@ -1168,6 +1237,7 @@ def plot_fig_c2_standard7_breakdown(
     return True
 
 
+
 def plot_fig_c3_timed3_stages_shadow(
     out_path: Path,
     profile: str,
@@ -1241,6 +1311,7 @@ def plot_fig_c3_timed3_stages_shadow(
     fig.savefig(out_path)
     plt.close(fig)
     return True
+
 
 
 def plot_fig_c4_policy_ablation(
@@ -1366,10 +1437,7 @@ def plot_fig_c5_gear_profile_scaling(
     fig_w = max(14.5, 1.0 * len(profiles) + 10.0)
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(fig_w, 6.0))
     xs = list(range(len(profiles)))
-    x_labels = [
-        {"current_lv100_175tool": "7.55 毕业+1.75x", "era_bis": "同期毕业+食药", "era_bis_bare": "同期裸装"}.get(p, p)
-        for p in profiles
-    ]
+    x_labels = [PROFILE_SHORT_LABELS.get(p, p) for p in profiles]
 
     for sid in top_solvers:
         col = solver_color(sid)
@@ -1442,6 +1510,266 @@ def plot_fig_c5_gear_profile_scaling(
 
 
 # -----------------------------------------------------------------------------
+# 16-tier orthogonal factor effects & food_potion x specialist 2x2 interaction
+# -----------------------------------------------------------------------------
+
+
+def canonical_factor_profile(profile: str) -> str | None:
+    p = PROFILE_ALIASES.get(profile, profile)
+    return p if p in PROFILE_FACTORS else None
+
+
+def compute_16tier_factor_effects(
+    pass1_runs: list[SolverPolicyRun],
+    std_missions: list[MissionMeta],
+    timed_missions: list[MissionMeta],
+) -> dict[str, Any]:
+    """Compute matched-pair marginal gains for 4 orthogonal factors + food_potion x specialist 2x2."""
+    by_solver: dict[str, dict[tuple[bool, bool, bool, bool], tuple[float | None, float | None]]] = {}
+    solver_labels: dict[str, str] = {}
+    for r in pass1_runs:
+        if r.timing != "standard_live" or r.policy != "dp_optimal":
+            continue
+        cp = canonical_factor_profile(r.profile)
+        if cp is None:
+            continue
+        ft = PROFILE_FACTORS[cp]
+        s7 = aggregate_standard_7(r, std_missions)
+        t3 = aggregate_timed_3(r, timed_missions)
+        by_solver.setdefault(r.solver_id, {})[ft] = (s7.gold_rate, t3.expected_score)
+        solver_labels[r.solver_id] = solver_display_label(r.solver_id, r.solver_label)
+
+    per_solver: dict[str, dict[str, Any]] = {}
+    for sid in sorted(by_solver.keys(), key=solver_sort_order):
+        grid = by_solver[sid]
+        main_effects: dict[str, dict[str, Any]] = {}
+        any_pairs = False
+        for fname, fidx, flabel in FACTOR_SPECS:
+            d_gold: list[float] = []
+            d_score: list[float] = []
+            for ft, (g0, sc0) in grid.items():
+                if ft[fidx]:
+                    continue
+                ft_hi = list(ft)
+                ft_hi[fidx] = True
+                hi = grid.get(tuple(ft_hi))  # type: ignore[arg-type]
+                if hi is None:
+                    continue
+                g1, sc1 = hi
+                if g0 is not None and g1 is not None:
+                    d_gold.append((g1 - g0) * 100.0)
+                if sc0 is not None and sc1 is not None:
+                    d_score.append(sc1 - sc0)
+            if d_gold or d_score:
+                any_pairs = True
+            main_effects[fname] = {
+                "label": flabel,
+                "n_pairs": max(len(d_gold), len(d_score)),
+                "gold_delta_pp": (sum(d_gold) / len(d_gold)) if d_gold else None,
+                "timed3_score_delta": (sum(d_score) / len(d_score)) if d_score else None,
+            }
+
+        if not any_pairs:
+            continue
+
+        # 2x2 interaction: food_potion (idx 1) x specialist (idx 2), averaged over melded x tool_175
+        cells: dict[tuple[bool, bool], dict[str, float | None]] = {}
+        for fp in (False, True):
+            for sp in (False, True):
+                gs = [
+                    v[0] * 100.0
+                    for ft, v in grid.items()
+                    if ft[1] == fp and ft[2] == sp and v[0] is not None
+                ]
+                scs = [
+                    v[1]
+                    for ft, v in grid.items()
+                    if ft[1] == fp and ft[2] == sp and v[1] is not None
+                ]
+                cells[(fp, sp)] = {
+                    "gold_pct": (sum(gs) / len(gs)) if gs else None,
+                    "timed3_score": (sum(scs) / len(scs)) if scs else None,
+                    "n_cells": float(max(len(gs), len(scs))),
+                }
+
+        def _contrast(key: str) -> float | None:
+            c00 = cells[(False, False)][key]
+            c01 = cells[(False, True)][key]
+            c10 = cells[(True, False)][key]
+            c11 = cells[(True, True)][key]
+            if None in (c00, c01, c10, c11):
+                return None
+            return (c11 - c10) - (c01 - c00)  # type: ignore[operator]
+
+        per_solver[sid] = {
+            "solver_label": solver_labels[sid],
+            "n_profiles": len(grid),
+            "main_effects": main_effects,
+            "fp_x_sp_cells": cells,
+            "fp_x_sp_interaction_gold_pp": _contrast("gold_pct"),
+            "fp_x_sp_interaction_timed3_score": _contrast("timed3_score"),
+        }
+
+    return {"per_solver": per_solver}
+
+
+def write_factor_effects_csv(tables_dir: Path, factor_data: dict[str, Any]) -> Path | None:
+    per_solver = factor_data.get("per_solver") or {}
+    if not per_solver:
+        return None
+    rows: list[list[Any]] = []
+    for sid, info in per_solver.items():
+        me = info["main_effects"]
+        cells = info["fp_x_sp_cells"]
+        rows.append(
+            [
+                sid,
+                info["solver_label"],
+                info["n_profiles"],
+                csv_val(me["melded"]["gold_delta_pp"], 1.0, 2),
+                csv_val(me["food_potion"]["gold_delta_pp"], 1.0, 2),
+                csv_val(me["specialist"]["gold_delta_pp"], 1.0, 2),
+                csv_val(me["tool_175"]["gold_delta_pp"], 1.0, 2),
+                csv_val(me["melded"]["timed3_score_delta"], 1.0, 1),
+                csv_val(me["food_potion"]["timed3_score_delta"], 1.0, 1),
+                csv_val(me["specialist"]["timed3_score_delta"], 1.0, 1),
+                csv_val(me["tool_175"]["timed3_score_delta"], 1.0, 1),
+                csv_val(cells[(False, False)]["gold_pct"], 1.0, 2),
+                csv_val(cells[(False, True)]["gold_pct"], 1.0, 2),
+                csv_val(cells[(True, False)]["gold_pct"], 1.0, 2),
+                csv_val(cells[(True, True)]["gold_pct"], 1.0, 2),
+                csv_val(info["fp_x_sp_interaction_gold_pp"], 1.0, 2),
+                csv_val(cells[(False, False)]["timed3_score"], 1.0, 1),
+                csv_val(cells[(False, True)]["timed3_score"], 1.0, 1),
+                csv_val(cells[(True, False)]["timed3_score"], 1.0, 1),
+                csv_val(cells[(True, True)]["timed3_score"], 1.0, 1),
+                csv_val(info["fp_x_sp_interaction_timed3_score"], 1.0, 1),
+            ]
+        )
+    out = tables_dir / "cosmic_16tier_factor_effects.csv"
+    write_csv(
+        out,
+        [
+            "solver_id",
+            "solver_label",
+            "n_profiles",
+            "melded_std7_gold_delta_pp",
+            "food_potion_std7_gold_delta_pp",
+            "specialist_std7_gold_delta_pp",
+            "tool_175_std7_gold_delta_pp",
+            "melded_timed3_score_delta",
+            "food_potion_timed3_score_delta",
+            "specialist_timed3_score_delta",
+            "tool_175_timed3_score_delta",
+            "cell_no_ns_std7_gold_pct",
+            "cell_no_sp_std7_gold_pct",
+            "cell_fp_ns_std7_gold_pct",
+            "cell_fp_sp_std7_gold_pct",
+            "interaction_fp_x_sp_gold_pp",
+            "cell_no_ns_timed3_score",
+            "cell_no_sp_timed3_score",
+            "cell_fp_ns_timed3_score",
+            "cell_fp_sp_timed3_score",
+            "interaction_fp_x_sp_timed3_score",
+        ],
+        rows,
+    )
+    return out
+
+
+def plot_fig_c6_factor_effects(out_path: Path, factor_data: dict[str, Any]) -> bool:
+    per_solver = factor_data.get("per_solver") or {}
+    if not per_solver:
+        return False
+
+    sids = list(per_solver.keys())
+    # Aggregate across solvers (or show top solvers cleanly if multiple)
+    factor_keys = [k for k, _, _ in FACTOR_SPECS]
+    factor_short = ["禁断\n(pen−unm)", "食药\n(fp−no)", "专家证\n(sp−ns)", "1.75×主手\n(175−150)"]
+    factor_colors = ["#2563EB", "#059669", "#D97706", "#7C3AED"]
+
+    avg_gold = [
+        _mean_opt([per_solver[s]["main_effects"][k]["gold_delta_pp"] for s in sids]) or 0.0
+        for k in factor_keys
+    ]
+    avg_score = [
+        _mean_opt([per_solver[s]["main_effects"][k]["timed3_score_delta"] for s in sids]) or 0.0
+        for k in factor_keys
+    ]
+
+    fig, (ax_l, ax_m, ax_r) = plt.subplots(1, 3, figsize=(16.5, 5.4))
+    xs = list(range(len(factor_keys)))
+
+    # Panel 1: Standard-7 Gold Rate Marginal Gain (pp)
+    bars_l = ax_l.bar(xs, avg_gold, width=0.56, color=factor_colors, alpha=0.88, edgecolor="#0F172A", linewidth=0.7)
+    ax_l.axhline(0.0, color="#64748B", linewidth=0.9)
+    for b, v in zip(bars_l, avg_gold):
+        va = "bottom" if v >= 0 else "top"
+        off = 0.4 if v >= 0 else -0.4
+        ax_l.text(b.get_x() + b.get_width() / 2.0, v + off, f"{v:+.1f} pp", ha="center", va=va, fontsize=9, fontweight="bold")
+    ax_l.set_xticks(xs)
+    ax_l.set_xticklabels(factor_short, fontsize=9)
+    ax_l.set_ylabel("标准 7 题金星率边际净增益 (pp)", fontsize=9.5)
+    ax_l.set_title("4 因子主效应：标准 7 题金星率", fontsize=11, fontweight="bold")
+    lo_l, hi_l = min(0.0, min(avg_gold)), max(5.0, max(avg_gold))
+    ax_l.set_ylim(lo_l - 3.5, hi_l + 6.0)
+    ax_l.grid(axis="x", visible=False)
+
+    # Panel 2: Timed-3 Expected Score Marginal Gain
+    bars_m = ax_m.bar(xs, avg_score, width=0.56, color=factor_colors, alpha=0.88, edgecolor="#0F172A", linewidth=0.7)
+    ax_m.axhline(0.0, color="#64748B", linewidth=0.9)
+    span_m = max(abs(min(avg_score)), abs(max(avg_score)), 200.0)
+    for b, v in zip(bars_m, avg_score):
+        va = "bottom" if v >= 0 else "top"
+        off = span_m * 0.03 if v >= 0 else -span_m * 0.03
+        ax_m.text(b.get_x() + b.get_width() / 2.0, v + off, f"{v:+.0f}", ha="center", va=va, fontsize=9, fontweight="bold")
+    ax_m.set_xticks(xs)
+    ax_m.set_xticklabels(factor_short, fontsize=9)
+    ax_m.set_ylabel("3 阶段超难均总分边际净增益", fontsize=9.5)
+    ax_m.set_title("4 因子主效应：3 阶段超难均总分", fontsize=11, fontweight="bold")
+    ax_m.set_ylim(min(0.0, min(avg_score)) - span_m * 0.16, max(100.0, max(avg_score)) + span_m * 0.22)
+    ax_m.grid(axis="x", visible=False)
+
+    # Panel 3: Food+Potion x Specialist 2x2 interaction (averaged across solvers & melded x tool_175)
+    c00_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(False, False)]["gold_pct"] for s in sids])
+    c01_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(False, True)]["gold_pct"] for s in sids])
+    c10_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(True, False)]["gold_pct"] for s in sids])
+    c11_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(True, True)]["gold_pct"] for s in sids])
+    inter_g = _mean_opt([per_solver[s]["fp_x_sp_interaction_gold_pp"] for s in sids])
+
+    if None not in (c00_g, c01_g, c10_g, c11_g):
+        ax_r.plot([0, 1], [c00_g, c10_g], marker="o", markersize=8, linewidth=2.4, color="#475569", label="非专家 (ns)")
+        ax_r.plot([0, 1], [c01_g, c11_g], marker="s", markersize=8, linewidth=2.4, color="#D97706", label="专家证 (sp)")
+        for x_i, y_ns, y_sp in ((0, c00_g, c01_g), (1, c10_g, c11_g)):
+            ax_r.text(x_i, y_ns - 3.0, f"{y_ns:.1f}%", ha="center", va="top", fontsize=8.8, color="#334155")
+            ax_r.text(x_i, y_sp + 2.2, f"{y_sp:.1f}%", ha="center", va="bottom", fontsize=8.8, color="#B45309", fontweight="bold")
+        ax_r.set_xticks([0, 1])
+        ax_r.set_xticklabels(["无食药 (no)", "有食药 (fp)"], fontsize=9.5)
+        ax_r.set_xlim(-0.35, 1.35)
+        ax_r.set_ylim(max(-2.0, min(c00_g, c01_g, c10_g, c11_g) - 12.0), min(108.0, max(c00_g, c01_g, c10_g, c11_g) + 12.0))
+        ax_r.set_ylabel("标准 7 题平均金星率 (%)", fontsize=9.5)
+        inter_str = f"交互项 {inter_g:+.1f} pp" if inter_g is not None else ""
+        ax_r.set_title(f"食药 × 专家 2×2 交互效应\n({inter_str})", fontsize=10.5, fontweight="bold")
+        ax_r.legend(loc="lower right", fontsize=8.8, frameon=True, facecolor="#FFFFFF")
+    else:
+        ax_r.text(0.5, 0.5, "缺少完整 2×2 单元", ha="center", va="center", fontsize=10, color="#64748B")
+        ax_r.set_axis_off()
+
+    solver_note = f"{len(sids)} 家求解器均值" if len(sids) > 1 else per_solver[sids[0]]["solver_label"]
+    fig.suptitle(
+        f"图 C6  16 档 EXD 正交因子边际净增益与 食药×专家 交互效应（{solver_note} · 第 1 回 dp_optimal）",
+        fontsize=12.5,
+        fontweight="bold",
+        y=1.02,
+    )
+    plt.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path)
+    plt.close(fig)
+    return True
+
+
+# -----------------------------------------------------------------------------
 # Markdown report generator (plain, natural Chinese technical prose)
 # -----------------------------------------------------------------------------
 
@@ -1456,6 +1784,7 @@ def generate_markdown_report(
     charts_rel_prefix: str,
     tables_rel_prefix: str,
     generated_charts: dict[str, bool],
+    factor_data: dict[str, Any] | None = None,
 ) -> None:
     std_missions = [m for m in missions if not m.is_timed_3stage]
     timed_missions = [m for m in missions if m.is_timed_3stage]
@@ -1508,7 +1837,22 @@ def generate_markdown_report(
         )
         lines.append("")
 
-    for prof in profiles:
+    # Stratified display: when >4 profiles (e.g. full 16-tier run), focus Section 2 main tables
+    # on core4 representative tiers so the report stays scannable; all tiers live in CSVs & Section 6.
+    if len(profiles) > 4:
+        display_profiles = [p for p in CORE4_PROFILES if p in profiles]
+        if len(display_profiles) < 2:
+            display_profiles = profiles[:4]
+        lines.append(
+            f"> 分层展示说明：本次共评测 **{len(profiles)} 档**装备；主表聚焦代表性核心档位（`{'`、`'.join(display_profiles)}`），"
+            f"全部 {len(profiles)} 档明细已写入 `{tables_rel_prefix}/cosmic_two_pass_overview.csv`，"
+            f"四因子主效应与 `食药 × 专家` 交互效应见第 6 节。"
+        )
+        lines.append("")
+    else:
+        display_profiles = profiles
+
+    for d_idx, prof in enumerate(display_profiles, 1):
         pairs = sort_paired_by_score(
             build_two_pass_rows(pass1_runs, pass2_runs, prof, "standard_live"),
             std_missions,
@@ -1516,7 +1860,7 @@ def generate_markdown_report(
         )
         if not pairs:
             continue
-        lines.append(f"### 2.{profiles.index(prof) + 1} 装备档位：`{prof}`（{PROFILE_LABELS.get(prof, prof)}）")
+        lines.append(f"### 2.{d_idx} 装备档位：`{prof}`（{PROFILE_LABELS.get(prof, prof)}）")
         lines.append("")
         lines.append(
             "| 求解器 | 列 1：第 1 回·理论最优分配 — 7 标准金星 / 银星 / 均分 | 列 1：第 1 回·理论最优分配 — 3 超难均分（影子） / S2 率 | 列 2：第 2 回·原生在线实测 — 7 标准金星 / 银星 / 均分 | 列 2：第 2 回·原生在线实测 — 3 超难均分（影子） / S2 率 |"
@@ -1647,13 +1991,44 @@ def generate_markdown_report(
         lines.append(f"![图 C4 充能策略消融]({charts_rel_prefix}/fig_c4_policy_ablation.png)")
         lines.append("")
 
-    # Section 6: Gear profile scaling
-    has_sec6 = len(profiles) >= 2 and bool(generated_charts.get("c5"))
+    # Section 6: Gear profile scaling & 16-tier orthogonal factor effects
+    per_solver_factors = (factor_data or {}).get("per_solver") or {}
+    has_sec6 = (len(profiles) >= 2 and bool(generated_charts.get("c5"))) or bool(per_solver_factors)
     if has_sec6:
-        lines.append(f"## 6. {len(profiles)} 档装备区分度对比")
+        lines.append(f"## 6. {len(profiles)} 档装备区分度与正交因子效应分析")
         lines.append("")
-        lines.append(f"![图 C5 跨装备档位表现演变]({charts_rel_prefix}/fig_c5_gear_profile_scaling.png)")
-        lines.append("")
+        if len(profiles) >= 2 and generated_charts.get("c5"):
+            lines.append(f"![图 C5 跨装备档位表现演变]({charts_rel_prefix}/fig_c5_gear_profile_scaling.png)")
+            lines.append("")
+        if per_solver_factors:
+            lines.append("### 6.1 四因子正交边际净增益与 食药 × 专家 2×2 交互效应（第 1 回 `dp_optimal`）")
+            lines.append("")
+            lines.append(
+                "| 求解器 | 档位数 | 禁断 Δ金星 / Δ3段分 | 食药 Δ金星 / Δ3段分 | 专家 Δ金星 / Δ3段分 | 1.75× Δ金星 / Δ3段分 | 食药×专家 交互项 (Δ金星 / Δ3段分) |"
+            )
+            lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+            for sid, info in per_solver_factors.items():
+                me = info["main_effects"]
+
+                def _fmt_pair(k: str) -> str:
+                    g = me[k]["gold_delta_pp"]
+                    sc = me[k]["timed3_score_delta"]
+                    gs = "—" if g is None else f"{g:+.1f} pp"
+                    ss = "—" if sc is None else f"{sc:+.0f}"
+                    return f"{gs} / {ss}"
+
+                ig = info["fp_x_sp_interaction_gold_pp"]
+                is_ = info["fp_x_sp_interaction_timed3_score"]
+                inter_s = f"{'—' if ig is None else f'{ig:+.1f} pp'} / {'—' if is_ is None else f'{is_:+.0f}'}"
+                lines.append(
+                    f"| {info['solver_label']} | {info['n_profiles']} | "
+                    f"{_fmt_pair('melded')} | {_fmt_pair('food_potion')} | "
+                    f"{_fmt_pair('specialist')} | {_fmt_pair('tool_175')} | {inter_s} |"
+                )
+            lines.append("")
+            if generated_charts.get("c6"):
+                lines.append(f"![图 C6 正交因子效应与交互图]({charts_rel_prefix}/fig_c6_factor_effects.png)")
+                lines.append("")
 
     # Section 7 (or 6 when single-profile): Data files index & coverage notes
     idx_sec_num = 7 if has_sec6 else 6
@@ -1661,13 +2036,16 @@ def generate_markdown_report(
     lines.append("")
     lines.append("- **部分覆盖声明**：`Artisan Expert` 仅支持专家配方（标准 7 题中不支持非高难 `U1392`，覆盖 `6/7`；三阶段超难覆盖 `3/3`）；`Artisan Standard` 仅支持非高难配方（仅覆盖 `U1392`，标准 `1/7`、超难 `0/3`）。所有均值仅按各自支持子集计算。")
     lines.append("- **数据表**：")
-    for fname in (
+    table_names = [
         "cosmic_two_pass_overview.csv",
         "cosmic_standard_7_summary.csv",
         "cosmic_timed_3_summary.csv",
         "cosmic_per_mission_detail.csv",
         "cosmic_pass1_policy_ablation.csv",
-    ):
+    ]
+    if per_solver_factors:
+        table_names.append("cosmic_16tier_factor_effects.csv")
+    for fname in table_names:
         lines.append(f"  - `{tables_rel_prefix}/{fname}`")
     lines.append("")
 
@@ -1732,7 +2110,14 @@ def main() -> int:
     profiles = [p for p in PROFILE_ORDER if p in found_profiles] + sorted(
         p for p in found_profiles if p not in PROFILE_ORDER
     )
-    primary_profile = args.primary_profile if args.primary_profile in profiles else profiles[-1]
+    if args.primary_profile in profiles:
+        primary_profile = args.primary_profile
+    elif PROFILE_ALIASES.get(args.primary_profile) in profiles:
+        primary_profile = PROFILE_ALIASES[args.primary_profile]
+    elif "pen_no_ns_150" in profiles:
+        primary_profile = "pen_no_ns_150"
+    else:
+        primary_profile = profiles[-1]
 
     if args.out_dir is not None:
         out_root = args.out_dir
@@ -1752,6 +2137,11 @@ def main() -> int:
 
     std_missions = [m for m in missions if not m.is_timed_3stage]
     timed_missions = [m for m in missions if m.is_timed_3stage]
+    factor_data = compute_16tier_factor_effects(pass1_runs, std_missions, timed_missions)
+    factor_csv = write_factor_effects_csv(tables_dir, factor_data)
+    if factor_csv is not None:
+        csv_files.append(factor_csv)
+
     prim_pairs = sort_paired_by_score(
         build_two_pass_rows(pass1_runs, pass2_runs, primary_profile, "standard_live"),
         std_missions,
@@ -1793,6 +2183,10 @@ def main() -> int:
             std_missions,
             timed_missions,
         ),
+        "c6": plot_fig_c6_factor_effects(
+            charts_dir / "fig_c6_factor_effects.png",
+            factor_data,
+        ),
     }
 
     generate_markdown_report(
@@ -1805,6 +2199,7 @@ def main() -> int:
         charts_rel_prefix=charts_rel_prefix,
         tables_rel_prefix=tables_rel_prefix,
         generated_charts=generated_charts,
+        factor_data=factor_data,
     )
 
     chart_cnt = sum(1 for ok in generated_charts.values() if ok)

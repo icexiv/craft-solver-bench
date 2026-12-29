@@ -328,6 +328,16 @@ pub struct MissionEntry {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct ProfileFactorMeta {
+    pub melded: bool,
+    pub food_potion: bool,
+    pub specialist: bool,
+    pub tool_175: bool,
+    #[serde(default)]
+    pub label_zh: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct MissionDatasetFile {
     pub schema_version: String,
     #[serde(default)]
@@ -337,6 +347,10 @@ pub struct MissionDatasetFile {
     pub seed_protocol: SeedProtocol,
     #[serde(default)]
     pub timing_models: BTreeMap<String, TimingModelSpec>,
+    #[serde(default)]
+    pub profile_meta: BTreeMap<String, ProfileFactorMeta>,
+    #[serde(default)]
+    pub profile_aliases: BTreeMap<String, String>,
     pub player_stat_profiles: BTreeMap<String, PlayerStatProfile>,
     pub missions: Vec<MissionEntry>,
 }
@@ -433,11 +447,17 @@ impl MissionDatasetFile {
             }
         }
 
+        let canonical_profile = self
+            .profile_aliases
+            .get(&opts.profile)
+            .map(String::as_str)
+            .unwrap_or(&opts.profile);
         let profile_key = m
             .stat_profiles
-            .get(&opts.profile)
+            .get(canonical_profile)
+            .or_else(|| m.stat_profiles.get(&opts.profile))
             .cloned()
-            .unwrap_or_else(|| opts.profile.clone());
+            .unwrap_or_else(|| canonical_profile.to_string());
 
         let prof = self.player_stat_profiles.get(&profile_key).ok_or_else(|| {
             anyhow!(

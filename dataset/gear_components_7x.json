@@ -1,0 +1,275 @@
+{
+  "schema_version": "1.0.0",
+  "authoritative_sources": {
+    "local_cn_755_sqpack": {
+      "ffxivgame_ver": "2026.11.25.0000.0000",
+      "verified_sheets": ["Item (chs)", "ItemFood (max row_id=713)", "ItemLevel", "BaseParam"]
+    },
+    "xivapi_v2": {
+      "version": "a6763f1ad063eb10",
+      "schema": "exdschema@2:rev:e773c41a90aed788cf4c1c48469fa85618ef01fb",
+      "verified_sheets": ["Item", "ItemFood", "ItemLevel", "BaseParam", "Materia", "ClassJob", "ParamGrow"]
+    },
+    "parity_status": "100% numeric match between CN 7.55 local SqPack EXD and XIVAPI v2 Global 7.55 EXD"
+  },
+  "base_character": {
+    "level": 100,
+    "craftsmanship": 0,
+    "control": 0,
+    "cp": 180,
+    "manipulation": true
+  },
+  "gear_bases": {
+    "7_1_unmelded": {
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "label_zh": "7.1 探求永恒 i720 HQ (7件) + 黑星石/卡扎纳尔 i690 HQ 首饰 (5件)，无魔晶石白板",
+      "label_en": "7.1 Everseeker's i720 HQ (7pc) + Black Star i690 HQ (5pc), unmelded",
+      "safe_slots_total": 17,
+      "max_slots_total": 60,
+      "piece_item_ids": [44411, 44422, 44432, 44433, 44434, 44435, 44436, 43340, 43341, 43342, 43343, 43343],
+      "pieces": [
+        { "slot": "MH", "item_id": 44411, "ilvl": 720, "name_en": "Everseeker's Saw", "name_zh": "探求永恒手锯", "hq": [1624, 842, 0], "cap": [1911, 990, 8] },
+        { "slot": "OH", "item_id": 44422, "ilvl": 720, "name_en": "Everseeker's Claw Hammer", "name_zh": "探求永恒羊角锤", "hq": [1624, 842, 0], "cap": [1911, 990, 8] },
+        { "slot": "Head", "item_id": 44432, "ilvl": 720, "name_en": "Everseeker's Headgear of Crafting", "name_zh": "探求永恒巧匠头饰", "hq": [0, 505, 10], "cap": [109, 594, 12] },
+        { "slot": "Body", "item_id": 44433, "ilvl": 720, "name_en": "Everseeker's Top of Crafting", "name_zh": "探求永恒巧匠上装", "hq": [1392, 505, 7], "cap": [1638, 594, 8] },
+        { "slot": "Hands", "item_id": 44434, "ilvl": 720, "name_en": "Everseeker's Armguards of Crafting", "name_zh": "探求永恒巧匠护臂", "hq": [0, 505, 10], "cap": [109, 594, 12] },
+        { "slot": "Legs", "item_id": 44435, "ilvl": 720, "name_en": "Everseeker's Slops of Crafting", "name_zh": "探求永恒巧匠工作裤", "hq": [93, 505, 0], "cap": [109, 594, 12] },
+        { "slot": "Feet", "item_id": 44436, "ilvl": 720, "name_en": "Everseeker's Workboots of Crafting", "name_zh": "探求永恒巧匠工作靴", "hq": [93, 505, 0], "cap": [109, 594, 12] },
+        { "slot": "Ear", "item_id": 43340, "ilvl": 690, "name_en": "Black Star Earrings of Crafting", "name_zh": "黑星石巧匠耳坠", "hq": [84, 0, 81], "cap": [99, 138, 95] },
+        { "slot": "Neck", "item_id": 43341, "ilvl": 690, "name_en": "Black Star Scarf of Crafting", "name_zh": "黑星石巧匠围巾", "hq": [84, 0, 81], "cap": [99, 138, 95] },
+        { "slot": "Wrist", "item_id": 43342, "ilvl": 690, "name_en": "Black Star Bracelets of Crafting", "name_zh": "黑星石巧匠手镯", "hq": [84, 0, 81], "cap": [99, 138, 95] },
+        { "slot": "Ring1", "item_id": 43343, "ilvl": 690, "name_en": "Black Star Ring of Crafting", "name_zh": "卡扎纳尔巧匠戒指", "hq": [0, 156, 42], "cap": [149, 184, 49] },
+        { "slot": "Ring2", "item_id": 43343, "ilvl": 690, "name_en": "Black Star Ring of Crafting", "name_zh": "卡扎纳尔巧匠戒指", "hq": [0, 156, 42], "cap": [149, 184, 49] }
+      ],
+      "scrip_equivalent": {
+        "name_zh": "革新者 i720（7.2 巧手橙票 7 件，不可禁断）+ 黑星石/卡扎纳尔 i690 HQ 首饰",
+        "name_en": "Innovator's i720 (7pc Orange Scrip, Patch 7.2) + Black Star i690 HQ (5pc)",
+        "currency_item_id": 41784,
+        "item_ids_7pc": [46283, 46294, 46304, 46305, 46306, 46307, 46308],
+        "exd_hq_stats": { "craftsmanship": 5078, "control": 4521, "cp": 534 }
+      },
+      "exd_hq_stats": { "craftsmanship": 5078, "control": 4521, "cp": 534 }
+    },
+    "7_3_unmelded": {
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "label_zh": "7.3 金拇指 i750 HQ 主副手 + 雀翎 i750 HQ 防具首饰 (12件)，无魔晶石白板",
+      "label_en": "7.3 Gold Thumb's + Crested i750 HQ (12pc), unmelded",
+      "safe_slots_total": 17,
+      "max_slots_total": 60,
+      "piece_item_ids": [47163, 47174, 47184, 47185, 47186, 47187, 47188, 47194, 47195, 47196, 47197, 47197],
+      "pieces": [
+        { "slot": "MH", "item_id": 47163, "ilvl": 750, "name_en": "Gold Thumb's Saw", "name_zh": "金拇指手锯", "hq": [1720, 891, 0], "cap": [2023, 1048, 8] },
+        { "slot": "OH", "item_id": 47174, "ilvl": 750, "name_en": "Gold Thumb's Claw Hammer", "name_zh": "金拇指羊角锤", "hq": [1720, 891, 0], "cap": [2023, 1048, 8] },
+        { "slot": "Head", "item_id": 47184, "ilvl": 750, "name_en": "Crested Headband of Crafting", "name_zh": "雀翎巧匠头带", "hq": [0, 534, 10], "cap": [116, 629, 12] },
+        { "slot": "Body", "item_id": 47185, "ilvl": 750, "name_en": "Crested Shirt of Crafting", "name_zh": "雀翎巧匠衬衫", "hq": [1474, 534, 7], "cap": [1734, 629, 8] },
+        { "slot": "Hands", "item_id": 47186, "ilvl": 750, "name_en": "Crested Gloves of Crafting", "name_zh": "雀翎巧匠手套", "hq": [0, 534, 10], "cap": [116, 629, 12] },
+        { "slot": "Legs", "item_id": 47187, "ilvl": 750, "name_en": "Crested Culottes of Crafting", "name_zh": "雀翎巧匠及膝裤", "hq": [98, 534, 0], "cap": [116, 629, 12] },
+        { "slot": "Feet", "item_id": 47188, "ilvl": 750, "name_en": "Crested Boots of Crafting", "name_zh": "雀翎巧匠长靴", "hq": [98, 534, 0], "cap": [116, 629, 12] },
+        { "slot": "Ear", "item_id": 47194, "ilvl": 750, "name_en": "Crested Earrings of Crafting", "name_zh": "雀翎巧匠耳坠", "hq": [98, 0, 85], "cap": [116, 157, 100] },
+        { "slot": "Neck", "item_id": 47195, "ilvl": 750, "name_en": "Crested Necklace of Crafting", "name_zh": "雀翎巧匠项链", "hq": [98, 0, 85], "cap": [116, 157, 100] },
+        { "slot": "Wrist", "item_id": 47196, "ilvl": 750, "name_en": "Crested Bracelet of Crafting", "name_zh": "雀翎巧匠手镯", "hq": [98, 0, 85], "cap": [116, 157, 100] },
+        { "slot": "Ring1", "item_id": 47197, "ilvl": 750, "name_en": "Crested Ring of Crafting", "name_zh": "雀翎巧匠戒指", "hq": [0, 178, 44], "cap": [173, 210, 52] },
+        { "slot": "Ring2", "item_id": 47197, "ilvl": 750, "name_en": "Crested Ring of Crafting", "name_zh": "雀翎巧匠戒指", "hq": [0, 178, 44], "cap": [173, 210, 52] }
+      ],
+      "scrip_equivalent": {
+        "name_zh": "星际科技 i750（7.4 巧手橙票全套 12 件，不可禁断）",
+        "name_en": "Star Tech i750 (Full 12pc Orange Scrip, Patch 7.4)",
+        "currency_item_id": 41784,
+        "item_ids_12pc": [49326, 49337, 49347, 49348, 49349, 49350, 49351, 49357, 49358, 49359, 49360, 49360],
+        "exd_hq_stats": { "craftsmanship": 5404, "control": 4808, "cp": 550 }
+      },
+      "exd_hq_stats": { "craftsmanship": 5404, "control": 4808, "cp": 550 }
+    }
+  },
+  "meld_overlays": {
+    "none": {
+      "base": null,
+      "delta": [0, 0, 0],
+      "note": "0 魔晶石白板（等价同期制作白板或橙票白板）"
+    },
+    "7_1_safe_17": {
+      "base": "7_1_unmelded",
+      "delta": [132, 184, 47],
+      "note": "7.1 仅安全孔 17 颗（参考对照，5210/4705/581）"
+    },
+    "7_1_p72_mid": {
+      "base": "7_1_unmelded",
+      "delta": [347, 577, 94],
+      "note": "7.2 中配禁断（主副手 2 孔 + 防具首饰满禁断，5425/5098/628；与单炉 era_bis_7_1 历史基线一致）"
+    },
+    "7_1_full_60slot": {
+      "base": "7_1_unmelded",
+      "delta": [352, 695, 94],
+      "note": "7.1 EXD 60 孔满禁断 Pareto 前沿备选（5430/5216/628，比 p72_mid 高 118 加工）"
+    },
+    "7_3_safe_17": {
+      "base": "7_3_unmelded",
+      "delta": [132, 184, 49],
+      "note": "7.3 仅安全孔 17 颗（参考对照，5536/4992/599）"
+    },
+    "7_3_p73_bis_tc": {
+      "base": "7_3_unmelded",
+      "delta": [407, 653, 99],
+      "note": "7.3 金拇指/雀翎 i750 60 孔满禁断 BiS（5811/5461/649；与单炉 era_bis_7_3 一致，距 EXD 极限仅差 4 点加工）"
+    }
+  },
+  "tool_overlays": {
+    "standard_150": {
+      "model": "model_a_pure_toggle",
+      "splendorous_good_bonus": false,
+      "delta_by_meld": { "default": [0, 0, 0] },
+      "note": "标准 1.5x 高品质主手"
+    },
+    "pure_toggle_175": {
+      "model": "model_a_pure_toggle",
+      "splendorous_good_bonus": true,
+      "delta_by_meld": { "default": [0, 0, 0] },
+      "note": "模型 A：正交纯 1.75x 高品质开关（不混入跨星球主手白字波动）"
+    },
+    "real_cosmic_i720": {
+      "model": "model_b_real_mainhand",
+      "item_id": 45679,
+      "name_zh": "宇宙手锯 (i720)",
+      "name_en": "Cosmic Saw (i720)",
+      "splendorous_good_bonus": true,
+      "delta_by_meld": { "none": [0, 0, 8], "7_1_p72_mid": [-33, 0, 0] },
+      "note": "模型 B 参考：7.21 实装宇宙手锯 i720 (1624/842/8)"
+    },
+    "real_stars_i780": {
+      "model": "model_b_real_mainhand",
+      "item_id": 51778,
+      "name_zh": "群星手锯 (i780)",
+      "name_en": "Saw of Stars (i780)",
+      "splendorous_good_bonus": true,
+      "delta_by_meld": { "none": [122, 85, 8], "7_3_p73_bis_tc": [20, 85, 0] },
+      "note": "模型 B 参考：7.51 实装群星手锯 i780 (1842/976/8)"
+    }
+  },
+  "specialist_overlays": {
+    "false": {
+      "specialist": false,
+      "item_id": null,
+      "delta": [0, 0, 0]
+    },
+    "true": {
+      "specialist": true,
+      "item_id": 10337,
+      "name_zh": "刻木匠之证",
+      "name_en": "Soul of the Carpenter",
+      "delta": [20, 20, 15],
+      "note": "灵魂水晶槽位，解锁专心致志 / 设计变动 (×3) / 快速改革"
+    }
+  },
+  "consumables": {
+    "meals": {
+      "none": {
+        "item_id": null,
+        "item_food_id": null,
+        "name_en": null,
+        "name_zh": null,
+        "rules": []
+      },
+      "rroneek_steak_hq": {
+        "item_id": 44091,
+        "item_food_id": 637,
+        "ilvl": 684,
+        "patch": "7.0",
+        "name_en": "Rroneek Steak (HQ)",
+        "name_zh": "犎牛牛排 (HQ)",
+        "rules": [
+          { "stat": "control", "pct": 5, "cap": 97 },
+          { "stat": "cp", "pct": 26, "cap": 92 }
+        ]
+      },
+      "ceviche_hq": {
+        "item_id": 44842,
+        "item_food_id": 671,
+        "ilvl": 720,
+        "patch": "7.1",
+        "name_en": "Ceviche (HQ)",
+        "name_zh": "酸柠檬腌鱼 (HQ)",
+        "rules": [
+          { "stat": "craftsmanship", "pct": 5, "cap": 150 },
+          { "stat": "cp", "pct": 26, "cap": 96 }
+        ]
+      },
+      "all_i_pebre_hq": {
+        "item_id": 46253,
+        "item_food_id": 694,
+        "ilvl": 750,
+        "patch": "7.3",
+        "name_en": "All i Pebre (HQ)",
+        "name_zh": "椒麻鳗鱼 (HQ)",
+        "rules": [
+          { "stat": "control", "pct": 5, "cap": 115 },
+          { "stat": "cp", "pct": 26, "cap": 100 }
+        ]
+      }
+    },
+    "potions": {
+      "none": {
+        "item_id": null,
+        "item_food_id": null,
+        "name_en": null,
+        "name_zh": null,
+        "rules": []
+      },
+      "cunning_tisane_hq": {
+        "item_id": 44169,
+        "item_food_id": 651,
+        "ilvl": 675,
+        "patch": "7.0",
+        "name_en": "Cunning Craftsman's Tisane (HQ)",
+        "name_zh": "魔匠药液 (HQ)",
+        "rules": [
+          { "stat": "cp", "pct": 6, "cap": 27 }
+        ]
+      }
+    }
+  },
+  "era_defaults": {
+    "7_1": {
+      "prefix": "e71",
+      "base": "7_1_unmelded",
+      "pentameld": "7_1_p72_mid",
+      "meal": "rroneek_steak_hq",
+      "potion": "cunning_tisane_hq"
+    },
+    "7_3": {
+      "prefix": "e73",
+      "base": "7_3_unmelded",
+      "pentameld": "7_3_p73_bis_tc",
+      "meal": "all_i_pebre_hq",
+      "potion": "cunning_tisane_hq"
+    }
+  },
+  "legacy_aliases": {
+    "era_bis_bare": "pen_no_ns_150",
+    "era_bis": "pen_fp_ns_150",
+    "current_lv100_175tool": "pen_fp_ns_175"
+  },
+  "preset_suites": {
+    "core3": ["current_lv100_175tool", "era_bis", "era_bis_bare"],
+    "core4": ["pen_fp_sp_175", "pen_fp_ns_150", "pen_no_ns_150", "unm_fp_sp_150"],
+    "full16": [
+      "unm_no_ns_150",
+      "unm_no_ns_175",
+      "unm_no_sp_150",
+      "unm_no_sp_175",
+      "unm_fp_ns_150",
+      "unm_fp_ns_175",
+      "unm_fp_sp_150",
+      "unm_fp_sp_175",
+      "pen_no_ns_150",
+      "pen_no_ns_175",
+      "pen_no_sp_150",
+      "pen_no_sp_175",
+      "pen_fp_ns_150",
+      "pen_fp_ns_175",
+      "pen_fp_sp_150",
+      "pen_fp_sp_175"
+    ]
+  }
+}

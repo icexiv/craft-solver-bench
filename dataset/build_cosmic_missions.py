@@ -23,6 +23,7 @@ Outputs:
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -35,6 +36,7 @@ from typing import Any
 BENCH_ROOT = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
 DATASET_DIR = BENCH_ROOT / "dataset"
 RECIPES_SINGLE_PATH = DATASET_DIR / "recipes_2x_to_7x.json"
+GEAR_COMPONENTS_PATH = DATASET_DIR / "gear_components_7x.json"
 RAPHAEL_DATA_DIR = BENCH_ROOT / "solvers/raphael-rs/repo/raphael-data/data"
 CRAFTZERO_CATALOG = BENCH_ROOT / "solvers/craftzero/repo/data/raphael_catalog.json"
 
@@ -377,89 +379,218 @@ def splitmix64(x: int) -> int:
     return (z ^ (z >> 31)) & 0xFFFFFFFFFFFFFFFF
 
 
-def build_player_stat_profiles(single_dataset: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Derive all 5 cosmic player stat profiles deterministically from recipes_2x_to_7x.json."""
-    src_profiles = single_dataset["player_stat_profiles"]
-    p71 = src_profiles["era_bis_7_1"]
-    p73 = src_profiles["era_bis_7_3"]
+def _apply_consumable_rules(
+    pre_stats: dict[str, int],
+    item: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, int], bool]:
+    """Compute exact EXD ItemFood bonuses: min(floor(pre * pct / 100), cap)."""
+    if item.get("item_id") is None:
+        return None, {"craftsmanship": 0, "control": 0, "cp": 0}, True
+    deltas = {"craftsmanship": 0, "control": 0, "cp": 0}
+    all_capped = True
+    for rule in item.get("rules", []):
+        stat = rule["stat"]
+        pct = int(rule["pct"])
+        cap = int(rule["cap"])
+        raw_add = (int(pre_stats[stat]) * pct) // 100
+        add = min(raw_add, cap)
+        if add < cap:
+            all_capped = False
+        deltas[stat] += add
+    out_obj: dict[str, Any] = {
+        "item_id": int(item["item_id"]),
+        "item_food_id": int(item["item_food_id"]),
+        "name_en": item["name_en"],
+        "name_zh": item["name_zh"],
+        "craftsmanship_bonus": deltas["craftsmanship"],
+        "control_bonus": deltas["control"],
+        "cp_bonus": deltas["cp"],
+        "caps_hit": all_capped,
+    }
+    return out_obj, deltas, all_capped
 
-    def make_profile(
-        base: dict[str, Any],
-        *,
-        profile_group: str,
-        include_meal: bool,
-        include_potion: bool,
-        splendorous_good_bonus: bool,
-        gear_notes: str,
-    ) -> dict[str, Any]:
-        bare = dict(base["bare_stats"])
-        meal = dict(base["consumables"]["meal"]) if (include_meal and base["consumables"].get("meal")) else None
-        potion = dict(base["consumables"]["potion"]) if (include_potion and base["consumables"].get("potion")) else None
 
-        cms = int(bare["craftsmanship"]) + (int(meal.get("craftsmanship_bonus", 0)) if meal else 0) + (int(potion.get("craftsmanship_bonus", 0)) if potion else 0)
-        ctrl = int(bare["control"]) + (int(meal.get("control_bonus", 0)) if meal else 0) + (int(potion.get("control_bonus", 0)) if potion else 0)
-        cp = int(bare["cp"]) + (int(meal.get("cp_bonus", 0)) if meal else 0) + (int(potion.get("cp_bonus", 0)) if potion else 0)
+def build_player_stat_profiles(
+    gear_cfg: dict[str, Any],
+    single_dataset: dict[str, Any],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, str], dict[str, list[str]]]:
+    """Synthesize all 2x2x2x2 = 16 orthogonal logical profiles across 7.1 and 7.3 (32 concrete profiles)."""
+    base_char = gear_cfg["base_character"]
+    gear_bases = gear_cfg["gear_bases"]
+    meld_overlays = gear_cfg["meld_overlays"]
+    tool_overlays = gear_cfg["tool_overlays"]
+    spec_overlays = gear_cfg["specialist_overlays"]
+    meals = gear_cfg["consumables"]["meals"]
+    potions = gear_cfg["consumables"]["potions"]
+    era_defaults = gear_cfg["era_defaults"]
+    legacy_aliases: dict[str, str] = dict(gear_cfg["legacy_aliases"])
+    preset_suites: dict[str, list[str]] = {
+        k: list(v) for k, v in gear_cfg["preset_suites"].items()
+    }
 
-        return {
-            "profile_group": profile_group,
-            "era": base["era"],
-            "expansion": base["expansion"],
-            "level": int(base["level"]),
-            "craftsmanship": cms,
-            "control": ctrl,
-            "cp": cp,
-            "manipulation": bool(base["manipulation"]),
-            "specialist": bool(base["specialist"]),
-            "splendorous_good_bonus": splendorous_good_bonus,
-            "bare_stats": bare,
-            "consumables": {
-                "meal": meal,
-                "potion": potion,
-            },
-            "gear_notes": gear_notes,
-        }
+    # Verify gear_base EXD totals equal piece HQ sums + base_character stats
+    for bkey, binfo in gear_bases.items():
+        sum_c = int(base_char["craftsmanship"]) + sum(int(p["hq"][0]) for p in binfo["pieces"])
+        sum_k = int(base_char["control"]) + sum(int(p["hq"][1]) for p in binfo["pieces"])
+        sum_cp = int(base_char["cp"]) + sum(int(p["hq"][2]) for p in binfo["pieces"])
+        exd = binfo["exd_hq_stats"]
+        assert (sum_c, sum_k, sum_cp) == (
+            int(exd["craftsmanship"]),
+            int(exd["control"]),
+            int(exd["cp"]),
+        ), f"gear_base {bkey} piece sum {(sum_c, sum_k, sum_cp)} != exd_hq_stats {exd}"
 
+    profiles: dict[str, dict[str, Any]] = {}
+    profile_meta: dict[str, dict[str, Any]] = {}
+
+    for melded in (False, True):
+        for food_potion in (False, True):
+            for specialist in (False, True):
+                for tool_175 in (False, True):
+                    m_tok = "pen" if melded else "unm"
+                    f_tok = "fp" if food_potion else "no"
+                    s_tok = "sp" if specialist else "ns"
+                    t_tok = "175" if tool_175 else "150"
+                    logical_id = f"{m_tok}_{f_tok}_{s_tok}_{t_tok}"
+                    label_zh = (
+                        f"{'禁断' if melded else '无禁断'}·"
+                        f"{'食药' if food_potion else '无食药'}·"
+                        f"{'专家' if specialist else '非专家'}·"
+                        f"{'1.75x' if tool_175 else '1.5x'}"
+                    )
+                    factors = {
+                        "melded": melded,
+                        "food_potion": food_potion,
+                        "specialist": specialist,
+                        "tool_175": tool_175,
+                    }
+                    profile_meta[logical_id] = {
+                        **factors,
+                        "label_zh": label_zh,
+                    }
+
+                    for era_key, edef in era_defaults.items():
+                        prefix = edef["prefix"]
+                        concrete_key = f"{prefix}_{logical_id}"
+                        binfo = gear_bases[edef["base"]]
+                        meld_key = edef["pentameld"] if melded else "none"
+                        meld_ov = meld_overlays[meld_key]
+                        tool_key = "pure_toggle_175" if tool_175 else "standard_150"
+                        tool_ov = tool_overlays[tool_key]
+                        tool_delta = tool_ov["delta_by_meld"].get(
+                            meld_key, tool_ov["delta_by_meld"]["default"]
+                        )
+                        spec_ov = spec_overlays["true" if specialist else "false"]
+
+                        pre = {
+                            "craftsmanship": int(binfo["exd_hq_stats"]["craftsmanship"])
+                            + int(meld_ov["delta"][0])
+                            + int(tool_delta[0])
+                            + int(spec_ov["delta"][0]),
+                            "control": int(binfo["exd_hq_stats"]["control"])
+                            + int(meld_ov["delta"][1])
+                            + int(tool_delta[1])
+                            + int(spec_ov["delta"][1]),
+                            "cp": int(binfo["exd_hq_stats"]["cp"])
+                            + int(meld_ov["delta"][2])
+                            + int(tool_delta[2])
+                            + int(spec_ov["delta"][2]),
+                        }
+
+                        meal_item = meals[edef["meal"]] if food_potion else meals["none"]
+                        pot_item = potions[edef["potion"]] if food_potion else potions["none"]
+                        meal_obj, meal_d, meal_cap_ok = _apply_consumable_rules(pre, meal_item)
+                        pot_obj, pot_d, pot_cap_ok = _apply_consumable_rules(pre, pot_item)
+
+                        final_c = pre["craftsmanship"] + meal_d["craftsmanship"] + pot_d["craftsmanship"]
+                        final_k = pre["control"] + meal_d["control"] + pot_d["control"]
+                        final_cp = pre["cp"] + meal_d["cp"] + pot_d["cp"]
+
+                        meld_desc = meld_ov["note"]
+                        gear_notes = (
+                            f"{binfo['era']} {label_zh} ({final_c}/{final_k}/{final_cp}): "
+                            f"{binfo['label_zh']}; {meld_desc}."
+                        )
+
+                        profiles[concrete_key] = {
+                            "profile_group": logical_id,
+                            "era": binfo["era"],
+                            "expansion": binfo["expansion"],
+                            "level": int(base_char["level"]),
+                            "craftsmanship": final_c,
+                            "control": final_k,
+                            "cp": final_cp,
+                            "manipulation": bool(base_char["manipulation"]),
+                            "specialist": bool(spec_ov["specialist"]),
+                            "splendorous_good_bonus": bool(tool_ov["splendorous_good_bonus"]),
+                            "profile_meta": dict(factors),
+                            "components": {
+                                "gear_base": edef["base"],
+                                "meld_overlay": meld_key,
+                                "tool_overlay": tool_key,
+                                "specialist": specialist,
+                                "meal": edef["meal"] if food_potion else "none",
+                                "potion": edef["potion"] if food_potion else "none",
+                            },
+                            "bare_stats": pre,
+                            "consumables": {
+                                "meal": meal_obj,
+                                "potion": pot_obj,
+                            },
+                            "all_consumable_caps_hit": bool(meal_cap_ok and pot_cap_ok),
+                            "gear_notes": gear_notes,
+                        }
+
+    # Cross-check exact numeric continuity against single-craft recipes_2x_to_7x.json
+    src_profiles = single_dataset.get("player_stat_profiles", {})
+    if "era_bis_7_1" in src_profiles:
+        ref71 = src_profiles["era_bis_7_1"]
+        for stat in ("craftsmanship", "control", "cp"):
+            assert profiles["e71_pen_no_ns_150"][stat] == int(ref71["bare_stats"][stat])
+            assert profiles["e71_pen_fp_ns_150"][stat] == int(ref71[stat])
+    if "era_bis_7_3" in src_profiles:
+        ref73 = src_profiles["era_bis_7_3"]
+        for stat in ("craftsmanship", "control", "cp"):
+            assert profiles["e73_pen_no_ns_150"][stat] == int(ref73["bare_stats"][stat])
+            assert profiles["e73_pen_fp_ns_150"][stat] == int(ref73[stat])
+
+    return profiles, profile_meta, legacy_aliases, preset_suites
+
+
+def build_mission_stat_profile_map(
+    era_prefix: str,
+    profile_meta: dict[str, dict[str, Any]],
+    legacy_aliases: dict[str, str],
+) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for logical_id in profile_meta:
+        mapping[logical_id] = f"{era_prefix}_{logical_id}"
+    for alias, target_logical in legacy_aliases.items():
+        mapping[alias] = f"{era_prefix}_{target_logical}"
+    return mapping
+
+
+def build_gear_components_snapshot(gear_cfg: dict[str, Any]) -> dict[str, Any]:
     return {
-        "era_bis_7_1": make_profile(
-            p71,
-            profile_group="era_bis",
-            include_meal=True,
-            include_potion=True,
-            splendorous_good_bonus=False,
-            gear_notes="7.1-7.21 era BiS + Rroneek Steak HQ + Cunning Craftsman's Tisane HQ (5425/5195/747, standard 1.5x Good).",
-        ),
-        "era_bis_7_3": make_profile(
-            p73,
-            profile_group="era_bis",
-            include_meal=True,
-            include_potion=True,
-            splendorous_good_bonus=False,
-            gear_notes="7.3-7.55 era BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ (5811/5576/776, standard 1.5x Good).",
-        ),
-        "current_lv100_175tool": make_profile(
-            p73,
-            profile_group="current_lv100_175tool",
-            include_meal=True,
-            include_potion=True,
-            splendorous_good_bonus=True,
-            gear_notes="7.55 Lv100 BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ + 1.75x Cosmic mainhand tool (5811/5576/776, splendorous_good_bonus=true).",
-        ),
-        "era_bis_7_1_bare": make_profile(
-            p71,
-            profile_group="era_bis_bare",
-            include_meal=False,
-            include_potion=False,
-            splendorous_good_bonus=False,
-            gear_notes="Derived strictly from era_bis_7_1 bare_stats with no meal and no potion (5425/5098/628).",
-        ),
-        "era_bis_7_3_bare": make_profile(
-            p73,
-            profile_group="era_bis_bare",
-            include_meal=False,
-            include_potion=False,
-            splendorous_good_bonus=False,
-            gear_notes="Derived strictly from era_bis_7_3 bare_stats with no meal and no potion (5811/5461/649).",
-        ),
+        "schema_version": gear_cfg["schema_version"],
+        "authoritative_sources": gear_cfg["authoritative_sources"],
+        "base_character": gear_cfg["base_character"],
+        "gear_bases": {
+            k: {
+                "era": v["era"],
+                "piece_item_ids": v["piece_item_ids"],
+                "exd_hq_stats": v["exd_hq_stats"],
+                "scrip_equivalent": v["scrip_equivalent"],
+            }
+            for k, v in gear_cfg["gear_bases"].items()
+        },
+        "meld_overlays": gear_cfg["meld_overlays"],
+        "tool_overlays": gear_cfg["tool_overlays"],
+        "specialist_overlays": gear_cfg["specialist_overlays"],
+        "consumables": gear_cfg["consumables"],
+        "era_defaults": gear_cfg["era_defaults"],
+        "legacy_aliases": gear_cfg["legacy_aliases"],
+        "preset_suites": gear_cfg["preset_suites"],
     }
 
 
@@ -488,11 +619,63 @@ def resolve_condition_probs(
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description="Build Cosmic Exploration mission dataset and EXD snapshot.")
+    ap.add_argument(
+        "--offline",
+        action="store_true",
+        help="Rebuild deterministically offline using existing cosmic_missions_7x.json + cosmic_sources_snapshot.json + gear_components_7x.json (no network fetch).",
+    )
+    args = ap.parse_args()
     DATASET_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Load single-craft dataset (read-only) and local game catalogs
+    # 1. Load single-craft dataset (read-only) and declarative EXD gear components
     single_dataset = json.loads(RECIPES_SINGLE_PATH.read_text(encoding="utf-8"))
-    profiles = build_player_stat_profiles(single_dataset)
+    gear_cfg = json.loads(GEAR_COMPONENTS_PATH.read_text(encoding="utf-8"))
+    profiles, profile_meta, legacy_aliases, preset_suites = build_player_stat_profiles(
+        gear_cfg, single_dataset
+    )
+    gear_snapshot = build_gear_components_snapshot(gear_cfg)
+
+    if args.offline:
+        out_dataset = DATASET_DIR / "cosmic_missions_7x.json"
+        out_snapshot = DATASET_DIR / "cosmic_sources_snapshot.json"
+        dataset_obj = json.loads(out_dataset.read_text(encoding="utf-8"))
+        snapshot_obj = json.loads(out_snapshot.read_text(encoding="utf-8"))
+
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dataset_obj["generated_at_utc"] = now_utc
+        dataset_obj["data_sources"]["gear_components_exd"] = "dataset/gear_components_7x.json (CN 7.55 SqPack EXD + XIVAPI v2)"
+        dataset_obj["profile_meta"] = profile_meta
+        dataset_obj["profile_aliases"] = legacy_aliases
+        dataset_obj["profile_presets"] = preset_suites
+        dataset_obj["player_stat_profiles"] = profiles
+
+        for m in dataset_obj["missions"]:
+            era_prefix = "e71" if int(m["mission_id"]) == 31 else "e73"
+            m["stat_profiles"] = build_mission_stat_profile_map(
+                era_prefix, profile_meta, legacy_aliases
+            )
+            for r in m["recipes"]:
+                for logical_id in profile_meta:
+                    pkey = m["stat_profiles"][logical_id]
+                    prof = profiles[pkey]
+                    assert prof["craftsmanship"] >= int(r["required_craftsmanship"]), (
+                        f"U{m['mission_id']} rid={r['recipe_id']}: {pkey} cms < req"
+                    )
+                    assert prof["control"] >= int(r["required_control"]), (
+                        f"U{m['mission_id']} rid={r['recipe_id']}: {pkey} ctrl < req"
+                    )
+
+        snapshot_obj["captured_at_utc"] = now_utc
+        snapshot_obj["gear_components_snapshot"] = gear_snapshot
+        out_dataset.write_text(json.dumps(dataset_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        out_snapshot.write_text(json.dumps(snapshot_obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(
+            f"[offline] Updated {out_dataset} ({len(dataset_obj['missions'])} missions, "
+            f"{len(profile_meta)} logical tiers / {len(profiles)} concrete profiles)"
+        )
+        print(f"[offline] Updated {out_snapshot} with gear_components_snapshot")
+        return
 
     catalog = json.loads(CRAFTZERO_CATALOG.read_text(encoding="utf-8"))
     local_rlvls = catalog["rlvls"]
@@ -858,8 +1041,10 @@ def main() -> None:
                     "source": f"CN 7.55 EXD CollectablesShopRefine {derived_refin} -> [low*10, high*10, max_quality] for Recipe/{rid}",
                 }
 
-            # Verify all 3 profile tiers satisfy RequiredCraftsmanship and RequiredControl
-            for pkey in (spec["era_profile"], "current_lv100_175tool", spec["bare_profile"]):
+            # Verify all 16 logical tiers satisfy RequiredCraftsmanship and RequiredControl
+            era_prefix = "e71" if mid == 31 else "e73"
+            for logical_id in profile_meta:
+                pkey = f"{era_prefix}_{logical_id}"
                 prof = profiles[pkey]
                 assert prof["craftsmanship"] >= int(xf["RequiredCraftsmanship"]), (
                     f"U{mid} rid={rid}: profile {pkey} cms {prof['craftsmanship']} < req {xf['RequiredCraftsmanship']}"
@@ -1045,11 +1230,9 @@ def main() -> None:
             "recipes": embedded_recipes,
             "deliverables": deliverables,
             "exd_score_metadata": exd_score_metadata,
-            "stat_profiles": {
-                "era_bis": spec["era_profile"],
-                "current_lv100_175tool": "current_lv100_175tool",
-                "era_bis_bare": spec["bare_profile"],
-            },
+            "stat_profiles": build_mission_stat_profile_map(
+                "e71" if mid == 31 else "e73", profile_meta, legacy_aliases
+            ),
             "sources": {
                 "xivapi_mission": f"https://v2.xivapi.com/api/sheet/WKSMissionUnit/{mid}",
                 "xivapi_recipes": [f"https://v2.xivapi.com/api/sheet/Recipe/{r['recipe_id']}" for r in embedded_recipes],
@@ -1107,6 +1290,7 @@ def main() -> None:
             "xivapi_schema": xivapi_schema,
             "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/",
             "local_craftzero_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+            "gear_components_exd": "dataset/gear_components_7x.json (CN 7.55 SqPack EXD + XIVAPI v2)",
             "condition_probabilities": "r/ffxiv community expert table (gid=1704064263); cn_live_755 86/12/2% for non-expert 7.x with --orb-model-override community sensitivity toggle",
         },
         "condition_bit_definitions": {
@@ -1127,6 +1311,9 @@ def main() -> None:
             "episode_seeds": episode_seeds,
         },
         "timing_models": TIMING_MODELS,
+        "profile_meta": profile_meta,
+        "profile_aliases": legacy_aliases,
+        "profile_presets": preset_suites,
         "player_stat_profiles": profiles,
         "missions": built_missions,
     }
@@ -1135,6 +1322,7 @@ def main() -> None:
         "captured_at_utc": now_utc,
         "xivapi_version": xivapi_version,
         "xivapi_schema": xivapi_schema,
+        "gear_components_snapshot": gear_snapshot,
         "missions": snapshot_missions,
         "recipes": snapshot_recipes,
     }
