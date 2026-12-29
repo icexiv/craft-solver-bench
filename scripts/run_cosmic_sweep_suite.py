@@ -730,6 +730,7 @@ def main() -> int:
                                 "solver_device": shard_meta.get("solver_device"),
                                 "solver_version": shard_meta.get("solver_version"),
                                 "solver_capabilities": shard_meta.get("solver_capabilities"),
+                                "hardware": shard_meta.get("hardware"),
                                 "profile": unit.profile,
                                 "case_key": ck,
                             },
@@ -814,7 +815,13 @@ def main() -> int:
                         "isolate_per_case": spec.isolate_per_mission,
                         "only_missions": only_missions,
                         "only_recipes": only_recipes,
-                        "hardware": {"hostname": "", "os": "linux", "arch": "x86_64", "cpu_model": "", "logical_cores": os.cpu_count() or 1, "total_ram_mib": 0.0},
+                        "hardware": cmeta.get("hardware") or {
+                            "cpu_model": "",
+                            "cpu_logical_cores": os.cpu_count() or 1,
+                            "mem_total_mib": 0.0,
+                            "hostname": "",
+                            "kernel": "",
+                        },
                     }
 
             merged = merge_sweep_cases_to_report(

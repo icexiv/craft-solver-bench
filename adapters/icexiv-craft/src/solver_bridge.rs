@@ -107,9 +107,11 @@ pub struct SolveRequestParams {
     pub max_sims: Option<u32>,
     pub threads: usize,
     pub speed_pref: SpeedPreferenceMode,
+    pub max_steps_limit: Option<u16>,
     pub collectible_goal: CollectibleGoalMode,
     pub enable_tree_reuse: bool,
     pub enable_adaptive_time: bool,
+    pub reset_seed_each_step: bool,
     pub sh_det_c_scale: Option<f32>,
     pub seed: u64,
 }
@@ -122,9 +124,11 @@ impl Default for SolveRequestParams {
             max_sims: None,
             threads: 1,
             speed_pref: SpeedPreferenceMode::Auto,
+            max_steps_limit: None,
             collectible_goal: CollectibleGoalMode::MultiTier,
             enable_tree_reuse: true,
             enable_adaptive_time: true,
+            reset_seed_each_step: true,
             sh_det_c_scale: None,
             seed: 0x5EED_CAFE_1234_5678,
         }
@@ -292,7 +296,7 @@ pub fn solve_step(
         top_k: EXPERT_ACTION_COUNT,
         seed: params.seed,
         speed_preference: params.speed_pref.normalized(),
-        max_steps_limit: None,
+        max_steps_limit: params.max_steps_limit,
         collectible_goal_mode: params.collectible_goal,
         enable_tree_reuse: params.enable_tree_reuse,
         enable_adaptive_time: params.enable_adaptive_time,
@@ -313,7 +317,9 @@ pub fn solve_step(
                 solver: build_solver(effective_engine, neural, config, params),
                 sh_det_c_scale_override: params.sh_det_c_scale,
             });
-        } else if let Some(existing) = persistent_solver.as_mut() {
+        } else if params.reset_seed_each_step
+            && let Some(existing) = persistent_solver.as_mut()
+        {
             existing.solver.set_seed(params.seed);
         }
         persistent_solver
@@ -445,9 +451,11 @@ mod tests {
             max_sims: None,
             threads: 1,
             speed_pref: SpeedPreferenceMode::Auto,
+            max_steps_limit: None,
             collectible_goal: CollectibleGoalMode::MultiTier,
             enable_tree_reuse: true,
             enable_adaptive_time: true,
+            reset_seed_each_step: true,
             sh_det_c_scale: None,
             seed: 42,
         };
@@ -488,9 +496,11 @@ mod tests {
             max_sims: None,
             threads: 1,
             speed_pref: SpeedPreferenceMode::Auto,
+            max_steps_limit: None,
             collectible_goal: CollectibleGoalMode::MultiTier,
             enable_tree_reuse: true,
             enable_adaptive_time: true,
+            reset_seed_each_step: true,
             sh_det_c_scale: None,
             seed: 101,
         };

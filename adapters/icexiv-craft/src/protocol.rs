@@ -4,10 +4,17 @@ use craft_sim::{CraftCondition, ExpertAction, ExpertCombo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::mission_planner::{
+    MissionContextInput, MissionDeliverableInput, MissionIngredientInput, MissionStageSpecInput,
+    MissionSupplyInput, MissionTimingInput, SolverCapabilitiesOutput,
+};
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum IncomingMessage {
     Hello(HelloRequest),
+    MissionStart(Box<MissionStartRequest>),
+    MissionEnd(MissionEndRequest),
     EpisodeStart(Box<EpisodeStartRequest>),
     Step(StepRequest),
     EpisodeEnd(EpisodeEndRequest),
@@ -36,6 +43,82 @@ const fn default_protocol_version() -> u32 {
     1
 }
 
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+pub struct MissionRecipeEntryInput {
+    pub role: String,
+    #[serde(default)]
+    pub item_id: u32,
+    #[serde(default)]
+    pub amount_result: u32,
+    #[serde(default)]
+    pub ingredients: Vec<MissionIngredientInput>,
+    pub case: CaseSpec,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+pub struct MissionSpecInput {
+    pub id: String,
+    pub mission_id: u32,
+    #[serde(default)]
+    pub name_zh: String,
+    #[serde(default)]
+    pub name_en: String,
+    #[serde(default)]
+    pub planet: String,
+    #[serde(default)]
+    pub patch: String,
+    #[serde(default)]
+    pub category: String,
+    pub mission_type: String,
+    #[serde(default)]
+    pub time_limit_sec: u32,
+    pub duty_action: String,
+    #[serde(default)]
+    pub total_duty_charges: u8,
+    #[serde(default)]
+    pub supply_items: Vec<MissionSupplyInput>,
+    #[serde(default)]
+    pub deliverables: Vec<MissionDeliverableInput>,
+    #[serde(default)]
+    pub recipes: Vec<MissionRecipeEntryInput>,
+    #[serde(default)]
+    pub timing_model: MissionTimingInput,
+    #[serde(default)]
+    pub bronze_score: Option<u32>,
+    #[serde(default)]
+    pub silver_score: Option<u32>,
+    #[serde(default)]
+    pub gold_score: Option<u32>,
+    #[serde(default)]
+    pub stages: Option<Vec<MissionStageSpecInput>>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+pub struct MissionStartRequest {
+    pub req_id: Value,
+    pub mission_episode_id: String,
+    pub mission_id: String,
+    pub mission_unit_id: u32,
+    pub mission_spec: MissionSpecInput,
+    #[serde(default)]
+    pub mission_seed: Option<u64>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Deserialize)]
+pub struct MissionEndRequest {
+    pub req_id: Value,
+    pub mission_episode_id: String,
+    pub mission_id: String,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub summary: Option<Value>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct EpisodeStartRequest {
     pub req_id: Value,
@@ -43,6 +126,8 @@ pub struct EpisodeStartRequest {
     pub case: CaseSpec,
     #[serde(default)]
     pub episode_seed: Option<u64>,
+    #[serde(default)]
+    pub mission_context: Option<MissionContextInput>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,6 +141,8 @@ pub struct StepRequest {
     pub state: StepStateInput,
     #[serde(default)]
     pub legal_actions: Vec<String>,
+    #[serde(default)]
+    pub mission_context: Option<MissionContextInput>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -283,6 +370,19 @@ pub struct HelloResponse {
     pub device: &'static str,
     pub supported_actions: Vec<&'static str>,
     pub version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<SolverCapabilitiesOutput>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MissionStartResponse {
+    pub req_id: Value,
+    pub ok: bool,
+    pub supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prepare_wall_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -436,5 +536,63 @@ mod tests {
             parse_action_name("MaterialMiracle"),
             Some(ExpertAction::MaterialMiracle)
         );
+    }
+
+    #[test]
+    fn deserializes_internally_tagged_episode_start_with_string_u32_maps() {
+        let raw = r#"{
+            "op": "episode_start",
+            "req_id": 2,
+            "episode_id": "ep_0",
+            "case": {
+                "id": "r36205",
+                "recipe": {
+                    "recipe_level": 740,
+                    "class_job_level": 100,
+                    "max_progress": 4700,
+                    "max_quality": 14900,
+                    "max_durability": 60,
+                    "progress_divider": 170,
+                    "quality_divider": 150,
+                    "progress_modifier": 100,
+                    "quality_modifier": 100
+                },
+                "crafter": {
+                    "level": 100,
+                    "craftsmanship": 5425,
+                    "control": 5195,
+                    "max_cp": 747
+                }
+            },
+            "mission_context": {
+                "mission_id": "dt_7_21_sinus_u31_chain_mm1",
+                "mission_unit_id": 31,
+                "mission_episode_idx": 0,
+                "craft_attempt_idx": 0,
+                "recipe_role": "intermediate",
+                "recipe_id": 36205,
+                "remaining_supply": {"48233": 2},
+                "inventory": {"48234": 1},
+                "remaining_duty_charges": 1,
+                "duty_action": "material_miracle",
+                "total_duty_charges": 1,
+                "time_limit_sec": 420,
+                "mission_elapsed_sec": 5.0,
+                "completed_crafts": 0,
+                "max_quality_crafts": 0,
+                "deliverables_completed": 0,
+                "deliverables_required": 1
+            }
+        }"#;
+        let msg: IncomingMessage =
+            serde_json::from_str(raw).expect("internally tagged episode_start should parse");
+        match msg {
+            IncomingMessage::EpisodeStart(req) => {
+                let mc = req.mission_context.expect("mission_context present");
+                assert_eq!(mc.remaining_supply.get(&48233), Some(&2));
+                assert_eq!(mc.inventory.get(&48234), Some(&1));
+            }
+            other => panic!("unexpected message: {other:?}"),
+        }
     }
 }
