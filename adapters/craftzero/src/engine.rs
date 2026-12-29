@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Instant;
 
 use anyhow::Result;
@@ -20,11 +21,135 @@ use crate::protocol::{
     build_sim_context, format_output_action, map_step_state,
 };
 
-struct ActiveScenario {
-    key: SimContextKey,
+struct CachedScenario {
     ctx: SimContext,
     oracle: ScenarioOracle,
     opening_route: Option<Vec<Action>>,
+}
+
+/// Memory-budgeted LRU cache (generic over value so unit tests need no heavy Oracle allocations).
+/// Guarantees eviction of oldest entries BEFORE inserting a new entry so two huge tables never overlap.
+pub(crate) struct BudgetedLruCache<K, V> {
+    budget_bytes: u64,
+    used_bytes: u64,
+    entries: VecDeque<(K, V, u64)>,
+}
+
+impl<K: PartialEq, V> BudgetedLruCache<K, V> {
+    pub fn new(budget_bytes: u64) -> Self {
+        Self {
+            budget_bytes,
+            used_bytes: 0,
+            entries: VecDeque::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub fn used_bytes(&self) -> u64 {
+        self.used_bytes
+    }
+
+    /// Look up `key`; on hit promotes entry to MRU (back of deque) and returns a reference.
+    pub fn get_and_promote(&mut self, key: &K) -> Option<&V> {
+        let pos = self.entries.iter().position(|(k, _, _)| k == key)?;
+        if pos + 1 != self.entries.len()
+            && let Some(item) = self.entries.remove(pos)
+        {
+            self.entries.push_back(item);
+        }
+        self.entries.back().map(|(_, v, _)| v)
+    }
+
+    /// Return a reference to the most recently used entry (active scenario).
+    pub fn mru(&self) -> Option<&V> {
+        self.entries.back().map(|(_, v, _)| v)
+    }
+
+    /// Evict oldest entries BEFORE allocating a new entry of estimated size `est_new_bytes`.
+    /// When `budget_bytes == 0` (single-slot mode) or `est_new_bytes >= budget_bytes`, clears all prior entries.
+    pub fn evict_before_alloc(&mut self, est_new_bytes: u64) {
+        if self.budget_bytes == 0 || est_new_bytes >= self.budget_bytes {
+            self.clear();
+            return;
+        }
+        while !self.entries.is_empty() && self.used_bytes.saturating_add(est_new_bytes) > self.budget_bytes {
+            if let Some((_, _, bytes)) = self.entries.pop_front() {
+                self.used_bytes = self.used_bytes.saturating_sub(bytes);
+            }
+        }
+    }
+
+    /// Insert a newly built entry at the MRU end (evicting oldest if post-build actual size exceeds budget).
+    pub fn insert(&mut self, key: K, val: V, actual_bytes: u64) {
+        if let Some(pos) = self.entries.iter().position(|(k, _, _)| k == &key)
+            && let Some((_, _, old_bytes)) = self.entries.remove(pos)
+        {
+            self.used_bytes = self.used_bytes.saturating_sub(old_bytes);
+        }
+        if self.budget_bytes == 0 {
+            self.clear();
+        } else {
+            while !self.entries.is_empty()
+                && self.used_bytes.saturating_add(actual_bytes) > self.budget_bytes
+            {
+                if let Some((_, _, bytes)) = self.entries.pop_front() {
+                    self.used_bytes = self.used_bytes.saturating_sub(bytes);
+                }
+            }
+        }
+        self.used_bytes = self.used_bytes.saturating_add(actual_bytes);
+        self.entries.push_back((key, val, actual_bytes));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.used_bytes = 0;
+    }
+}
+
+/// Conservative pre-allocation byte estimate for a `ScenarioOracle` by `stellar_steady_hand_charges`.
+fn estimate_oracle_bytes(ssh_charges: u8) -> u64 {
+    const MIB: u64 = 1024 * 1024;
+    match ssh_charges {
+        0 => 450 * MIB,
+        1 => 1200 * MIB,
+        2 => 2200 * MIB,
+        3 => 2800 * MIB,
+        4 => 3400 * MIB,
+        5 => 4400 * MIB,
+        _ => 4800 * MIB,
+    }
+}
+
+/// Read current process resident set size in bytes from `/proc/self/statm` (Linux), or 0 if unavailable.
+fn read_self_rss_bytes() -> u64 {
+    let Ok(text) = std::fs::read_to_string("/proc/self/statm") else {
+        return 0;
+    };
+    let mut parts = text.split_whitespace();
+    let _size = parts.next();
+    let Some(resident_pages) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+        return 0;
+    };
+    resident_pages.saturating_mul(4096)
+}
+
+static RAYON_GLOBAL_INIT: Once = Once::new();
+
+fn ensure_global_rayon_cap(threads: usize) {
+    RAYON_GLOBAL_INIT.call_once(|| {
+        let env_threads = std::env::var("RAYON_NUM_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n >= 1);
+        let cap = env_threads.unwrap_or_else(|| threads.max(1));
+        let _ = rayon::ThreadPoolBuilder::new().num_threads(cap).build_global();
+    });
 }
 
 struct LiveSession {
@@ -42,14 +167,13 @@ pub struct CraftZeroAdapter {
     sims: usize,
     sims_from_cli: bool,
     threads: usize,
-    threads_from_cli: bool,
+    force_threads: bool,
     base_seed: u64,
     step_penalty: f64,
     handoff_cfg: HandoffConfig,
     disk_cache: Option<SolverDiskCache>,
-    /// Strictly at most ONE active `ScenarioOracle` in memory at any time.
-    /// Dropped immediately before preparing a new recipe to free `BumpPool` RAM.
-    active_scenario: Option<ActiveScenario>,
+    /// Memory-budgeted multi-slot LRU `ScenarioOracle` cache (defaults to 2560 MiB; 0 = single-slot).
+    oracle_cache: BudgetedLruCache<SimContextKey, CachedScenario>,
     live_session: Option<LiveSession>,
 }
 
@@ -58,22 +182,28 @@ impl CraftZeroAdapter {
         weights_path: &Path,
         sims_cli: Option<usize>,
         threads_cli: Option<usize>,
+        force_threads: bool,
+        oracle_cache_mib: u64,
         cache_dir: Option<&Path>,
     ) -> Result<Self> {
         let mlp = SafetensorsMlp::load(weights_path)?;
         let step_penalty = mlp.model_info().step_penalty;
         let disk_cache = cache_dir.map(|d| SolverDiskCache::new(d.to_path_buf(), 2048));
+        let default_threads = threads_cli.unwrap_or(4).max(1);
+        if force_threads {
+            ensure_global_rayon_cap(default_threads);
+        }
         Ok(Self {
             backend: Arc::new(mlp),
             sims: sims_cli.unwrap_or(192).max(1),
             sims_from_cli: sims_cli.is_some(),
-            threads: threads_cli.unwrap_or(4),
-            threads_from_cli: threads_cli.is_some(),
+            threads: default_threads,
+            force_threads,
             base_seed: 42,
             step_penalty,
             handoff_cfg: HandoffConfig::default(),
             disk_cache,
-            active_scenario: None,
+            oracle_cache: BudgetedLruCache::new(oracle_cache_mib.saturating_mul(1024 * 1024)),
             live_session: None,
         })
     }
@@ -85,11 +215,13 @@ impl CraftZeroAdapter {
         {
             self.sims = ms;
         }
-        if !self.threads_from_cli
+        if !self.force_threads
             && let Some(t) = req.threads
+            && t >= 1
         {
             self.threads = t;
         }
+        ensure_global_rayon_cap(self.threads);
         if let Some(seed) = req.seed {
             self.base_seed = seed;
         }
@@ -125,17 +257,15 @@ impl CraftZeroAdapter {
         };
 
         let new_key = ctx.key();
-        let reuse = self
-            .active_scenario
-            .as_ref()
-            .is_some_and(|sc| sc.key == new_key);
-
-        let prepare_wall_ms = if reuse {
+        let prepare_wall_ms = if self.oracle_cache.get_and_promote(&new_key).is_some() {
             0.0
         } else {
-            // CRITICAL: drop previous ScenarioOracle (and its BumpPool) BEFORE building the new one
-            // so two heavy Raphael tables never overlap in RAM.
-            self.active_scenario = None;
+            ensure_global_rayon_cap(self.threads);
+            let est_new_bytes = estimate_oracle_bytes(req.case.recipe.stellar_steady_hand_charges);
+            // CRITICAL: evict oldest cached oracles BEFORE allocating the new BumpPool so
+            // total RSS stays within budget and two huge tables never overlap.
+            self.oracle_cache.evict_before_alloc(est_new_bytes);
+            let rss_before = read_self_rss_bytes();
 
             let t0 = Instant::now();
             let oracle = match ScenarioOracle::new_with_cache(
@@ -157,17 +287,22 @@ impl CraftZeroAdapter {
             };
             let opening_route = compute_opening_certificate(&ctx, &oracle, &self.handoff_cfg);
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let rss_after = read_self_rss_bytes();
+            let actual_bytes = est_new_bytes.max(rss_after.saturating_sub(rss_before));
 
-            self.active_scenario = Some(ActiveScenario {
-                key: new_key,
-                ctx,
-                oracle,
-                opening_route,
-            });
+            self.oracle_cache.insert(
+                new_key,
+                CachedScenario {
+                    ctx,
+                    oracle,
+                    opening_route,
+                },
+                actual_bytes,
+            );
             (elapsed_ms * 1000.0).round() / 1000.0
         };
 
-        let scenario = self.active_scenario.as_ref().unwrap();
+        let scenario = self.oracle_cache.mru().unwrap();
         let search_cfg = SearchConfig::for_serve(self.sims, self.step_penalty);
         let mcts = StochasticMCTS::new(scenario.ctx.clone(), search_cfg);
         let handoff = StrictHandoffController::new(
@@ -200,7 +335,7 @@ impl CraftZeroAdapter {
     pub fn handle_step(&mut self, req: StepRequest) -> StepResponse {
         let t0 = Instant::now();
         let (Some(scenario), Some(session)) =
-            (self.active_scenario.as_ref(), self.live_session.as_mut())
+            (self.oracle_cache.mru(), self.live_session.as_mut())
         else {
             return StepResponse {
                 req_id: req.req_id,
@@ -353,7 +488,7 @@ impl CraftZeroAdapter {
 
     pub fn shutdown(&mut self) {
         self.live_session = None;
-        self.active_scenario = None;
+        self.oracle_cache.clear();
     }
 }
 
@@ -531,5 +666,51 @@ mod tests {
         // Invalid level < 1 must be rejected.
         case.crafter.level = 0;
         assert!(build_sim_context(&case).is_err());
+    }
+
+    #[test]
+    fn lru_oracle_cache_hits_promotes_and_evicts_by_memory_budget() {
+        const MIB: u64 = 1024 * 1024;
+        // Default-like 2560 MiB budget holds two chain recipes (450 + 1200 = 1650 MiB) with 100% hit rate
+        let mut cache = BudgetedLruCache::new(2560 * MIB);
+        cache.evict_before_alloc(450 * MIB);
+        cache.insert("u1067_inter_c0", 1u32, 450 * MIB);
+        cache.evict_before_alloc(1200 * MIB);
+        cache.insert("u1067_final_c1", 2u32, 1200 * MIB);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.used_bytes(), 1650 * MIB);
+
+        // Accessing inter promotes it to MRU so final becomes LRU
+        assert_eq!(cache.get_and_promote(&"u1067_inter_c0"), Some(&1));
+        assert_eq!(cache.mru(), Some(&1));
+
+        // Adding a 1200 MiB entry (1650 + 1200 = 2850 > 2560) must evict LRU (u1067_final_c1) BEFORE alloc
+        cache.evict_before_alloc(1200 * MIB);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), 450 * MIB);
+        assert_eq!(cache.get_and_promote(&"u1067_final_c1"), None);
+        assert_eq!(cache.get_and_promote(&"u1067_inter_c0"), Some(&1));
+        cache.insert("u1065_final_c1", 3u32, 1200 * MIB);
+        assert_eq!(cache.len(), 2);
+
+        // A single entry exceeding the full budget (e.g. ssh=4, 3400 MiB > 2560 MiB) clears ALL prior entries first
+        cache.evict_before_alloc(3400 * MIB);
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.used_bytes(), 0);
+        cache.insert("u1396_c4", 4u32, 3400 * MIB);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get_and_promote(&"u1396_c4"), Some(&4));
+
+        // Budget 0 degenerates to strict single-slot mode
+        let mut single = BudgetedLruCache::new(0);
+        single.evict_before_alloc(450 * MIB);
+        single.insert("a", 10u32, 450 * MIB);
+        assert_eq!(single.len(), 1);
+        single.evict_before_alloc(450 * MIB);
+        assert_eq!(single.len(), 0);
+        single.insert("b", 20u32, 450 * MIB);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single.get_and_promote(&"a"), None);
+        assert_eq!(single.get_and_promote(&"b"), Some(&20));
     }
 }

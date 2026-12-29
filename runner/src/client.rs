@@ -44,6 +44,45 @@ pub struct SolverConfig {
     pub seed: u64,
     pub solver_args: Value,
     pub hello_timeout_ms: u64,
+    pub pin_cores: Option<String>,
+}
+
+/// Parse a Linux CPU list string such as `"2"`, `"2,3"`, or `"8-11,13"` into sorted unique core IDs.
+pub fn parse_core_list(spec: &str) -> Result<Vec<usize>> {
+    let mut cores = Vec::new();
+    for part in spec.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some((a, b)) = p.split_once('-') {
+            let start: usize = a
+                .trim()
+                .parse()
+                .with_context(|| format!("invalid core range start in '{spec}'"))?;
+            let end: usize = b
+                .trim()
+                .parse()
+                .with_context(|| format!("invalid core range end in '{spec}'"))?;
+            if start > end {
+                return Err(anyhow!("invalid reversed core range '{p}' in '{spec}'"));
+            }
+            for c in start..=end {
+                cores.push(c);
+            }
+        } else {
+            let c: usize = p
+                .parse()
+                .with_context(|| format!("invalid core id '{p}' in '{spec}'"))?;
+            cores.push(c);
+        }
+    }
+    cores.sort_unstable();
+    cores.dedup();
+    if cores.is_empty() {
+        return Err(anyhow!("empty core list '{spec}'"));
+    }
+    Ok(cores)
 }
 
 /// Manages an NDJSON v1 solver adapter child process with strict timeouts and process-group cleanup.
@@ -61,19 +100,44 @@ pub struct SolverClient {
 
 impl SolverClient {
     pub fn spawn_and_hello(cfg: &SolverConfig) -> Result<Self> {
+        let pinned_cores: Option<Vec<usize>> = match cfg.pin_cores.as_deref() {
+            Some(s) if !s.trim().is_empty() => Some(parse_core_list(s)?),
+            _ => None,
+        };
+
         let mut command = Command::new("sh");
         command
             .arg("-c")
             .arg(&cfg.cmd)
+            .env("RAYON_NUM_THREADS", cfg.threads.max(1).to_string())
+            .env("OMP_NUM_THREADS", "1")
+            .env("DOTNET_gcServer", "0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
         // Put child in its own process group so timeouts/shutdown kill the whole subtree cleanly.
+        // Optionally pin ONLY the child solver process (and its descendants) to `pinned_cores`,
+        // leaving `bench-runner` itself on OS/control cores.
         unsafe {
-            command.pre_exec(|| {
+            command.pre_exec(move || {
                 if libc::setpgid(0, 0) != 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(ref cores) = pinned_cores {
+                    let mut set: libc::cpu_set_t = std::mem::zeroed();
+                    libc::CPU_ZERO(&mut set);
+                    for &c in cores {
+                        if c < libc::CPU_SETSIZE as usize {
+                            libc::CPU_SET(c, &mut set);
+                        }
+                    }
+                    if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set)
+                        != 0
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });

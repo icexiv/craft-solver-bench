@@ -48,6 +48,7 @@ pub struct CosmicSweepConfig {
     pub isolate_per_case: bool,
     pub only_missions: Option<Vec<String>>,
     pub only_recipes: Option<Vec<String>>,
+    pub only_cases: Option<Vec<String>>,
     pub max_steps: u16,
     pub sample_interval_ms: u64,
     pub force_specialist: bool,
@@ -55,6 +56,7 @@ pub struct CosmicSweepConfig {
     pub env_salt: Option<u64>,
     pub random_env_salt: bool,
     pub orb_model_override: OrbModelOverride,
+    pub pin_cores: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -344,12 +346,16 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         timing_model: TimingModelKind::StandardLive,
     };
 
-    let planned = derive_sweep_cases(
+    let mut planned = derive_sweep_cases(
         &ds,
         &res_opts,
         cfg.only_missions.as_deref(),
         cfg.only_recipes.as_deref(),
     )?;
+    if let Some(ref case_filter) = cfg.only_cases {
+        let wanted: HashSet<&str> = case_filter.iter().map(String::as_str).collect();
+        planned.retain(|p| wanted.contains(p.case_key.as_str()));
+    }
     if planned.is_empty() {
         return Err(anyhow!("no cosmic sweep cases matched the selection"));
     }
@@ -373,6 +379,7 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         seed: cfg.seed,
         solver_args: cfg.solver_args.clone(),
         hello_timeout_ms: cfg.hello_timeout_ms,
+        pin_cores: cfg.pin_cores.clone(),
     };
 
     // Initial hello probe

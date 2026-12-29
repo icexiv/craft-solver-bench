@@ -121,9 +121,17 @@ struct Cli {
     #[arg(long, value_delimiter = ',')]
     only_recipes: Option<Vec<String>>,
 
-    /// Comma-separated list of mission IDs or unit tags (e.g. U1067,U1396) to evaluate (mission mode)
+    /// Comma-separated list of mission IDs or unit tags (e.g. U1067,U1396) to evaluate (mission/cosmic-sweep mode)
     #[arg(long, value_delimiter = ',')]
     only_missions: Option<Vec<String>>,
+
+    /// Comma-separated list of canonical sweep case keys (e.g. r38199__era_bis_7_3__iq0__stellar_steady_hand_c6) for cosmic-sweep sharding
+    #[arg(long, value_delimiter = ',')]
+    only_cases: Option<Vec<String>>,
+
+    /// Optional Linux CPU core list (e.g. "2" or "2,3" or "8-11") pinned exclusively to the spawned solver child process
+    #[arg(long)]
+    pin_cores: Option<String>,
 
     /// Output JSON path
     #[arg(long)]
@@ -259,6 +267,7 @@ fn main() -> Result<()> {
                 random_env_salt: cli.random_env_salt,
                 orb_model_override: cli.orb_model_override,
                 duty_charge_cap: cli.duty_charge_cap,
+                pin_cores: cli.pin_cores.clone(),
             };
 
             let report = run_benchmark(&cfg)?;
@@ -332,6 +341,7 @@ fn main() -> Result<()> {
                 env_salt: cli.env_salt,
                 random_env_salt: cli.random_env_salt,
                 orb_model_override: cli.orb_model_override,
+                pin_cores: cli.pin_cores.clone(),
             };
 
             let report = run_mission_benchmark(&cfg)?;
@@ -395,6 +405,7 @@ fn main() -> Result<()> {
                 isolate_per_case: cli.isolate_per_recipe,
                 only_missions: cli.only_missions,
                 only_recipes: cli.only_recipes,
+                only_cases: cli.only_cases,
                 max_steps: cli.max_steps,
                 sample_interval_ms: cli.sample_interval_ms,
                 force_specialist: cli.specialist,
@@ -402,6 +413,7 @@ fn main() -> Result<()> {
                 env_salt: cli.env_salt,
                 random_env_salt: cli.random_env_salt,
                 orb_model_override: cli.orb_model_override,
+                pin_cores: cli.pin_cores.clone(),
             };
 
             let report = run_cosmic_sweep(&cfg)?;

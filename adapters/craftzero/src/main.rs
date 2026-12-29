@@ -22,9 +22,17 @@ struct Cli {
     #[arg(long)]
     sims: Option<usize>,
 
-    /// Thread count for Raphael PersistentSolver precomputation (default: 4).
+    /// Default thread count for Raphael PersistentSolver precomputation (default: 4; overridden by hello.threads unless --force-threads is set).
     #[arg(long)]
     threads: Option<usize>,
+
+    /// Force CLI --threads to override hello.threads from the benchmark runner.
+    #[arg(long, default_value_t = false)]
+    force_threads: bool,
+
+    /// In-memory ScenarioOracle LRU cache budget in MiB (default: 2560; 0 = single-slot).
+    #[arg(long, default_value_t = 2560)]
+    oracle_cache_mib: u64,
 
     /// Path to CraftZero safetensors weights file.
     #[arg(long)]
@@ -93,6 +101,8 @@ fn run() -> Result<()> {
         &weights_path,
         cli.sims,
         cli.threads,
+        cli.force_threads,
+        cli.oracle_cache_mib,
         cli.cache_dir.as_deref(),
     )
     .with_context(|| format!("failed to initialize CraftZero with {}", weights_path.display()))?;

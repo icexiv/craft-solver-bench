@@ -69,26 +69,23 @@ WATERWAY200_SOLVERS: tuple[str, ...] = (
 )
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_scheduler import (  # noqa: E402
+    DEFAULT_INTERACTIVE_RAM_GIB,
+    CorePoolAllocator,
+    HostCpuTopology,
+    default_safe_max_cores,
+    format_core_list,
+)
+
+
 def default_max_cores() -> int:
-    return max(1, min(os.cpu_count() or 4, 24))
+    return default_safe_max_cores()
 
 
 def detect_host_ram_gib() -> float:
-    """Read /proc/meminfo MemAvailable (fallback MemTotal) in GiB; defaults to 16.0 GiB."""
-    meminfo = Path("/proc/meminfo")
-    if meminfo.is_file():
-        vals_kb: dict[str, int] = {}
-        try:
-            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
-                parts = line.split()
-                if len(parts) >= 2 and parts[0].rstrip(":") in ("MemAvailable", "MemTotal"):
-                    vals_kb[parts[0].rstrip(":")] = int(parts[1])
-        except OSError:
-            pass
-        kb = vals_kb.get("MemAvailable") or vals_kb.get("MemTotal")
-        if kb and kb > 0:
-            return round(kb / (1024.0 * 1024.0), 2)
-    return 16.0
+    """Safe default concurrent RAM budget (avoids jittery instantaneous MemAvailable)."""
+    return DEFAULT_INTERACTIVE_RAM_GIB
 
 
 def qpath(rel: str) -> str:
@@ -119,7 +116,8 @@ def build_solver_catalog(
     raphael_memory_limit_mib: int | None = None,
 ) -> dict[str, SolverSpec]:
     raphael_threads = max(1, min(4, max_cores))
-    craftzero_threads = max(1, min(4, max_cores))
+    # All 45 non-cosmic recipes have ssh=0; 2T halves core occupancy while 1T MCTS stays full speed
+    craftzero_threads = max(1, min(2, max_cores))
     craftimizer_macro_threads = max(1, min(4, max_cores))
     craftimizer_step_threads = max(1, min(2, max_cores))
 
@@ -330,11 +328,11 @@ def build_solver_catalog(
             n_shards=8,
             shard_workers=8,
         ),
-        # Wave D: CraftZero 192 (~3.25 GiB peak RSS / shard)
+        # Wave D: CraftZero 192 (threads controlled via bench-runner hello.threads)
         SolverSpec(
             solver_id="craftzero-192",
             solver_label="CraftZero (ResNet-MLP+Gumbel 192)",
-            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192 --threads {craftzero_threads}",
+            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192",
             wave="D",
             budget_ms=5000,
             threads=craftzero_threads,
@@ -387,6 +385,7 @@ def build_runner_cmd(
     env_salt: int,
     profile: str = "era_bis",
     only_recipes: list[str] | None = None,
+    pin_cores: list[int] | None = None,
 ) -> list[str]:
     cmd = [
         str(RUNNER),
@@ -414,6 +413,8 @@ def build_runner_cmd(
         cmd.extend(["--only-recipes", ",".join(only_recipes)])
     if spec.max_sims is not None:
         cmd.extend(["--max-sims", str(spec.max_sims)])
+    if pin_cores:
+        cmd.extend(["--pin-cores", format_core_list(pin_cores)])
     return cmd
 
 
@@ -680,6 +681,7 @@ def execute_single_job(
     profile: str,
     force: bool,
     dry_run: bool,
+    core_pool: CorePoolAllocator | None = None,
 ) -> None:
     if job.out_path.exists() and not force:
         print(f"[SKIP] {job.job_key} -> {job.out_path} (already exists; pass --force to rerun)", flush=True)
@@ -687,6 +689,23 @@ def execute_single_job(
 
     n_shards = max(1, min(job.n_shards, len(job.recipe_ids)))
     is_subset = job.recipe_ids != ALL_IDS
+
+    def _run_with_pin(
+        cmd_builder,
+        tag: str,
+        lp: Path,
+    ) -> tuple[str, int, float]:
+        allocated: list[int] | None = None
+        if core_pool is not None:
+            while allocated is None:
+                allocated = core_pool.try_allocate(job.spec.threads)
+                if allocated is None:
+                    time.sleep(0.05)
+        try:
+            return run_runner(cmd_builder(allocated), tag, lp)
+        finally:
+            if core_pool is not None and allocated is not None:
+                core_pool.release(allocated)
 
     if n_shards == 1:
         cmd = build_runner_cmd(
@@ -707,7 +726,22 @@ def execute_single_job(
 
         print(f"[START] {job.job_key} (recipes={len(job.recipe_ids)}, orb={job.orb_model_override})", flush=True)
         log_path = log_dir / f"{job.job_key}.log"
-        _, rc, dt = run_runner(cmd, job.job_key, log_path)
+        _, rc, dt = _run_with_pin(
+            lambda pin: build_runner_cmd(
+                job.spec,
+                job.out_path,
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=max_steps,
+                orb_model_override=job.orb_model_override,
+                env_salt=env_salt,
+                profile=profile,
+                only_recipes=job.recipe_ids if is_subset else None,
+                pin_cores=pin,
+            ),
+            job.job_key,
+            log_path,
+        )
         if rc != 0:
             raise RuntimeError(f"Job '{job.job_key}' failed with rc={rc} (see {log_path})")
         print(format_done_line(job.job_key, dt, job.out_path), flush=True)
@@ -751,18 +785,23 @@ def execute_single_job(
         for i, ids in enumerate(shards):
             sp = shard_paths[i]
             lp = log_dir / f"{job.job_key}_s{i}.log"
-            cmd = build_runner_cmd(
-                job.spec,
-                sp,
-                episodes_normal=episodes_normal,
-                episodes_expert=episodes_expert,
-                max_steps=max_steps,
-                orb_model_override=job.orb_model_override,
-                env_salt=env_salt,
-                profile=profile,
-                only_recipes=ids,
+            fut = ex.submit(
+                _run_with_pin,
+                lambda pin, sp=sp, ids=ids: build_runner_cmd(
+                    job.spec,
+                    sp,
+                    episodes_normal=episodes_normal,
+                    episodes_expert=episodes_expert,
+                    max_steps=max_steps,
+                    orb_model_override=job.orb_model_override,
+                    env_salt=env_salt,
+                    profile=profile,
+                    only_recipes=ids,
+                    pin_cores=pin,
+                ),
+                f"{job.job_key}#s{i}",
+                lp,
             )
-            fut = ex.submit(run_runner, cmd, f"{job.job_key}#s{i}", lp)
             futs[fut] = (i, lp)
 
         failures: list[str] = []
@@ -1071,6 +1110,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Explicit --memory-limit-mib override passed to raphael-backload and raphael-optimal.",
     )
     parser.add_argument(
+        "--no-pin",
+        action="store_true",
+        help="Disable L2 child physical-core pinning.",
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help="Overwrite existing output JSON files instead of skipping them.",
@@ -1145,6 +1189,7 @@ def main(argv: list[str] | None = None) -> int:
         shard_dir.mkdir(parents=True, exist_ok=True)
         log_dir.mkdir(parents=True, exist_ok=True)
 
+    core_pool = None if args.no_pin else CorePoolAllocator(max_cores=args.max_cores, topo=HostCpuTopology.detect())
     t0 = time.monotonic()
     for wave_name, concurrency, jobs in waves:
         run_wave_jobs(
@@ -1160,6 +1205,7 @@ def main(argv: list[str] | None = None) -> int:
             profile=args.profile,
             force=args.force,
             dry_run=args.dry_run,
+            core_pool=core_pool,
         )
 
     if args.dry_run:

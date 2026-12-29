@@ -2,47 +2,61 @@
 """
 Orchestrate Cosmic Exploration Pass 1:
   1) Single-craft `(recipe_id, init_quality, c)` sweep via `bench-runner --mode cosmic-sweep`
+     scheduled globally across solvers and profiles via L1 LPT sharding, L2 CCD-aware
+     physical-core pinning (no SMT), and L3 content-addressable `.case_cache` incremental reuse.
   2) Decoupled offline Bellman DP evaluation via `bench-runner --mode cosmic-dp`
      (reusing `runner/src/mission/scoring.rs` CN 7.55 rules across standard_live,
-      standard_live_shadow, and ideal_gcd x dp_optimal / passthrough / even_cap / zero_duty / cap_first / cap_second)
-
-Supports all 13 active 7.x solvers x 3 gear profiles (`current_lv100_175tool`, `era_bis`, `era_bis_bare`),
-with resumable execution (`--resume` default on, `--force` to rerun), wave-based core/RAM throttling,
-and automatic DP generation immediately after each sweep finishes.
+      standard_live_shadow, and ideal_gcd x 6 offline policies).
 
 Default outputs land in (ignored by .gitignore):
   results/cosmic_sweep/<profile>/<solver_id>.sweep.json
   results/cosmic_sweep/<profile>/<solver_id>.dp.json
+  results/.case_cache/cosmic_sweep/<solver_id>/<hash[0..2]>/<hash>.json
 """
 
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import json
 import os
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-# Reuse exact solver catalog & host detection from run_cosmic_mission_suite.py
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from run_cosmic_mission_suite import (  # noqa: E402
+from bench_scheduler import (  # noqa: E402
     BASE,
+    CACHE_FORMAT_VERSION,
+    DEFAULT_CACHE_ROOT,
+    DEFAULT_INTERACTIVE_RAM_GIB,
+    CaseCache,
+    ContentHasher,
+    CorePoolAllocator,
+    HostCpuTopology,
+    LptScheduler,
+    WorkUnit,
+    default_safe_max_cores,
+    estimate_craftzero_case_ram_gib,
+    estimate_craftzero_case_threads,
+    estimate_craftzero_oracle_prep_sec,
+    format_core_list,
+    merge_sweep_cases_to_report,
+)
+from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_ENV_SALT,
     DEFAULT_MAX_STEPS,
     DEFAULT_PROFILES,
     MISSION_DATASET,
     RUNNER,
     VALID_PROFILES,
-    WAVE_ORDER,
     SolverSpec,
     build_cosmic_solver_catalog,
-    default_max_cores,
-    detect_host_ram_gib,
     parse_csv_choices,
     parse_env_salt,
 )
@@ -51,165 +65,297 @@ DEFAULT_OUT_DIR = BASE / "results/cosmic_sweep"
 
 
 @dataclass(frozen=True)
-class PlannedSweepJob:
-    job_key: str
-    spec: SolverSpec
-    profile: str
-    sweep_path: Path
-    dp_path: Path
-    only_missions: list[str] | None
-    only_recipes: list[str] | None
+class DerivedCaseInfo:
+    case_key: str
+    mission_id: str
+    mission_unit_id: int
+    recipe_id: int
+    profile_key: str
+    duty_action: str
+    charge_cap: int
+    ssh_charges: int
+    mm_charges: int
+    canonical_payload: dict[str, Any]
 
 
-def is_valid_json_file(path: Path, expected_schema: str) -> bool:
-    if not path.is_file() or path.stat().st_size == 0:
-        return False
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return isinstance(data, dict) and data.get("meta", {}).get("schema_version") == expected_schema
-    except (OSError, json.JSONDecodeError):
-        return False
+def sweep_max_charges_for_mission(m: dict[str, Any]) -> int:
+    da = m["duty_action"]
+    total_pool = int(da["total_charges"]) + sum(int(s.get("recover_charges", 0)) for s in m.get("stages", []))
+    if m.get("mission_type") == "score_timed_3stage":
+        if da["action"] == "material_miracle":
+            return min(total_pool, 4)
+        return min(total_pool, 6)
+    return int(da["total_charges"])
 
 
-def build_sweep_cmd(
-    job: PlannedSweepJob,
+def derive_cosmic_sweep_cases(
+    ds: dict[str, Any],
+    profile: str,
+    only_missions: list[str] | None = None,
+    only_recipes: list[str] | None = None,
+) -> list[DerivedCaseInfo]:
+    """Mirror `runner/src/mission/sweep.rs::derive_sweep_cases` for L1 sharding & L3 hashing."""
+    out: list[DerivedCaseInfo] = []
+    seen: set[str] = set()
+    profiles_table = ds.get("player_stat_profiles", {})
+
+    for m in ds.get("missions", []):
+        if only_missions:
+            unit_tag = f"U{m['mission_id']}"
+            if not any(
+                f == m["id"] or f.lower() == unit_tag.lower() or f == str(m["mission_id"])
+                for f in only_missions
+            ):
+                continue
+
+        profile_key = m.get("stat_profiles", {}).get(profile, profile)
+        prof_obj = profiles_table.get(profile_key, {})
+        c_max = sweep_max_charges_for_mission(m)
+        duty_action = m["duty_action"]["action"]
+
+        for r in m.get("recipes", []):
+            rid = int(r["recipe_id"])
+            if only_recipes:
+                if not any(f == r["id"] or f == str(rid) for f in only_recipes):
+                    continue
+            init_q = int(r.get("initial_quality", 0))
+            for c in range(c_max + 1):
+                key = f"r{rid}__{profile_key}__iq{init_q}__{duty_action}_c{c}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                ssh_c = c if duty_action == "stellar_steady_hand" else 0
+                mm_c = c if duty_action == "material_miracle" else 0
+                canonical_payload = {
+                    "recipe_id": rid,
+                    "recipe_level": r.get("rlvl") or r.get("recipe_level"),
+                    "class_job_level": r.get("class_job_level"),
+                    "max_progress": r.get("max_progress"),
+                    "max_quality": r.get("max_quality"),
+                    "required_quality": r.get("required_quality", 0),
+                    "min_quality": r.get("min_quality", 0),
+                    "target_quality": r.get("target_quality", r.get("max_quality")),
+                    "grade_thresholds": r.get("grade_thresholds"),
+                    "refin_thresholds": r.get("refin_thresholds"),
+                    "initial_quality": init_q,
+                    "durability": r.get("durability"),
+                    "progress_divider": r.get("progress_divider"),
+                    "quality_divider": r.get("quality_divider"),
+                    "progress_modifier": r.get("progress_modifier"),
+                    "quality_modifier": r.get("quality_modifier"),
+                    "is_expert": r.get("is_expert", False),
+                    "always_collectable": r.get("always_collectable", False),
+                    "can_hq": r.get("can_hq", False),
+                    "conditions_flag": r.get("effective_conditions_flag", r.get("conditions_flag")),
+                    "condition_transition_model": r.get("condition_transition_model"),
+                    "condition_probs": r.get("condition_probs"),
+                    "stellar_steady_hand_charges": ssh_c,
+                    "material_miracle_charges": mm_c,
+                    "crafter_profile_key": profile_key,
+                    "crafter": {
+                        "level": prof_obj.get("level"),
+                        "craftsmanship": prof_obj.get("craftsmanship"),
+                        "control": prof_obj.get("control"),
+                        "cp": prof_obj.get("cp"),
+                        "manipulation": prof_obj.get("manipulation"),
+                        "specialist": prof_obj.get("specialist"),
+                        "splendorous_good_bonus": prof_obj.get("splendorous_good_bonus", False),
+                    },
+                }
+                out.append(
+                    DerivedCaseInfo(
+                        case_key=key,
+                        mission_id=m["id"],
+                        mission_unit_id=int(m["mission_id"]),
+                        recipe_id=rid,
+                        profile_key=profile_key,
+                        duty_action=duty_action,
+                        charge_cap=c,
+                        ssh_charges=ssh_c,
+                        mm_charges=mm_c,
+                        canonical_payload=canonical_payload,
+                    )
+                )
+    return out
+
+
+def compute_sweep_case_hash(
     *,
+    runner_sha: str,
+    spec: SolverSpec,
+    norm_args: list[str],
+    adapter_sha: str,
+    weights_sha: str | None,
+    threads: int,
+    case_info: DerivedCaseInfo,
     episodes: int,
     max_steps: int,
     env_salt: int,
     orb_model: str,
-) -> list[str]:
-    s = job.spec
-    cmd = [
-        str(RUNNER),
-        "--mode",
-        "cosmic-sweep",
-        "--mission-dataset",
-        str(MISSION_DATASET),
-        "--profile",
-        job.profile,
-        "--solver-cmd",
-        s.solver_cmd,
-        "--solver-id",
-        s.solver_id,
-        "--solver-label",
-        s.solver_label,
-        "--episodes",
-        str(episodes),
-        "--budget-ms",
-        str(s.budget_ms),
-        "--macro-budget-ms",
-        str(s.macro_budget_ms),
-        "--prepare-timeout-ms",
-        str(s.prepare_timeout_ms),
-        "--step-timeout-grace-ms",
-        str(s.step_timeout_grace_ms),
-        "--macro-timeout-grace-ms",
-        str(s.macro_timeout_grace_ms),
-        "--threads",
-        str(s.threads),
-        "--max-steps",
-        str(max_steps),
-        "--env-salt",
-        hex(env_salt),
-        "--orb-model-override",
-        orb_model,
-        "--out",
-        str(job.sweep_path),
-    ]
-    if s.isolate_per_mission:
-        cmd.append("--isolate-per-recipe")
-    if job.only_missions:
-        cmd.extend(["--only-missions", ",".join(job.only_missions)])
-    if job.only_recipes:
-        cmd.extend(["--only-recipes", ",".join(job.only_recipes)])
-    return cmd
+    seed: int = 42,
+) -> str:
+    key_dict = {
+        "cache_format": CACHE_FORMAT_VERSION,
+        "suite_kind": "cosmic_sweep",
+        "runner_bin_sha256": runner_sha,
+        "solver_id": spec.solver_id,
+        "solver_cmd_args": norm_args,
+        "adapter_tree_sha256": adapter_sha,
+        "model_weights_sha256": weights_sha,
+        "solver_args": {},
+        "threads": threads,
+        "budget_ms": spec.budget_ms,
+        "macro_budget_ms": spec.macro_budget_ms,
+        "max_sims": None,
+        "isolate_per_case": spec.isolate_per_mission,
+        "case_payload": {**case_info.canonical_payload, "max_steps": max_steps},
+        "episodes": episodes,
+        "seed": seed,
+        "env_salt": hex(env_salt),
+        "orb_model_override": orb_model,
+        "duty_charge_cap": None,
+    }
+    return CaseCache.compute_hash(key_dict)
 
 
-def build_dp_cmd(job: PlannedSweepJob) -> list[str]:
-    cmd = [
-        str(RUNNER),
-        "--mode",
-        "cosmic-dp",
-        "--mission-dataset",
-        str(MISSION_DATASET),
-        "--sweep-input",
-        str(job.sweep_path),
-        "--out",
-        str(job.dp_path),
-    ]
-    if job.only_missions:
-        cmd.extend(["--only-missions", ",".join(job.only_missions)])
-    return cmd
+def estimate_case_wall_s(spec: SolverSpec, case_info: DerivedCaseInfo, episodes: int) -> float:
+    sid = spec.solver_id
+    if sid.startswith("craftzero"):
+        return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges) + episodes * 33.0 * 0.025
+    if sid in ("icexiv-pure-rl", "ruri-g1-onnx"):
+        return max(0.05, episodes * 0.004)
+    if sid.startswith("artisan"):
+        return max(0.2, episodes * 0.08)
+    if sid.startswith("raphael") or sid == "craftimizer-macro":
+        return 6.0 if case_info.charge_cap <= 1 else 14.0
+    # Timed step search solvers
+    eff_step_ms = spec.budget_ms * (0.55 if "puct" in sid else 0.85)
+    return max(0.5, episodes * 33.0 * eff_step_ms / 1000.0)
 
 
-def run_single_job(
-    job: PlannedSweepJob,
+def build_shards_for_job(
+    spec: SolverSpec,
+    profile: str,
+    missing_cases: list[DerivedCaseInfo],
     *,
     episodes: int,
-    max_steps: int,
-    env_salt: int,
-    orb_model: str,
-    resume: bool,
-    force: bool,
-    dp_only: bool,
-) -> tuple[str, bool, float, str]:
-    t0 = time.monotonic()
-    job.sweep_path.parent.mkdir(parents=True, exist_ok=True)
-    job.dp_path.parent.mkdir(parents=True, exist_ok=True)
+    max_cores: int,
+) -> list[WorkUnit]:
+    """Partition uncached cases into sticky LPT work units (same case episodes never split)."""
+    if not missing_cases:
+        return []
 
-    sweep_ready = (not force) and resume and is_valid_json_file(job.sweep_path, "cosmic_sweep_v1")
-    dp_ready = (not force) and resume and is_valid_json_file(job.dp_path, "cosmic_dp_v1")
+    sid = spec.solver_id
+    units: list[WorkUnit] = []
+    group_key = f"{profile}/{sid}"
 
-    if sweep_ready and dp_ready:
-        return (job.job_key, True, 0.0, "SKIP (sweep+dp cached)")
-
-    env = os.environ.copy()
-    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
-        env.pop(k, None)
-    env["BENCH_ROOT"] = str(BASE)
-
-    if not sweep_ready:
-        if dp_only:
-            return (job.job_key, False, 0.0, f"ERROR: missing sweep file {job.sweep_path}")
-        cmd_sweep = build_sweep_cmd(
-            job,
-            episodes=episodes,
-            max_steps=max_steps,
-            env_salt=env_salt,
-            orb_model=orb_model,
+    if sid.startswith("craftzero"):
+        # Heavy ssh>=3 cases become 1-case shards at the front of the LPT queue (4T, dynamic RAM);
+        # lighter ssh<=2 cases group into 2-4 case shards ordered by (recipe_id, c) at 2T.
+        heavy = [c for c in missing_cases if c.ssh_charges >= 3]
+        light = sorted(
+            [c for c in missing_cases if c.ssh_charges <= 2],
+            key=lambda c: (c.recipe_id, c.charge_cap),
         )
-        proc = subprocess.run(cmd_sweep, cwd=str(BASE), env=env, capture_output=True, text=True)
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
-            return (
-                job.job_key,
-                False,
-                time.monotonic() - t0,
-                f"SWEEP FAILED (rc={proc.returncode}): {' | '.join(err)}",
+        for idx, c in enumerate(heavy):
+            t_req = estimate_craftzero_case_threads(c.ssh_charges, max_cores)
+            units.append(
+                WorkUnit(
+                    unit_id=f"{group_key}#heavy{idx}({c.case_key})",
+                    group_key=group_key,
+                    solver_id=sid,
+                    profile=profile,
+                    case_keys=[c.case_key],
+                    req_cores=t_req,
+                    est_ram_gib=estimate_craftzero_case_ram_gib(c.ssh_charges),
+                    est_wall_s=estimate_case_wall_s(spec, c, episodes),
+                    payload={"threads": t_req, "cases": [c]},
+                )
             )
+        chunk_sz = 3
+        for idx in range(0, len(light), chunk_sz):
+            grp = light[idx : idx + chunk_sz]
+            max_ssh = max(c.ssh_charges for c in grp)
+            t_req = estimate_craftzero_case_threads(max_ssh, max_cores)
+            units.append(
+                WorkUnit(
+                    unit_id=f"{group_key}#light{idx // chunk_sz}",
+                    group_key=group_key,
+                    solver_id=sid,
+                    profile=profile,
+                    case_keys=[c.case_key for c in grp],
+                    req_cores=t_req,
+                    est_ram_gib=estimate_craftzero_case_ram_gib(max_ssh),
+                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                    payload={"threads": t_req, "cases": grp},
+                )
+            )
+        return units
 
-    cmd_dp = build_dp_cmd(job)
-    proc_dp = subprocess.run(cmd_dp, cwd=str(BASE), env=env, capture_output=True, text=True)
-    elapsed = time.monotonic() - t0
-    if proc_dp.returncode != 0:
-        err = (proc_dp.stderr or proc_dp.stdout or "").strip().splitlines()[-8:]
-        return (
-            job.job_key,
-            False,
-            elapsed,
-            f"DP FAILED (rc={proc_dp.returncode}): {' | '.join(err)}",
+    if sid in ("icexiv-pure-rl", "ruri-g1-onnx", "artisan-expert", "artisan-standard"):
+        # Very fast (<10s total): run all missing cases in one single unit to avoid process startup overhead
+        units.append(
+            WorkUnit(
+                unit_id=f"{group_key}#all",
+                group_key=group_key,
+                solver_id=sid,
+                profile=profile,
+                case_keys=[c.case_key for c in missing_cases],
+                req_cores=min(spec.threads, max_cores),
+                est_ram_gib=spec.est_ram_gib,
+                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
+                payload={"threads": min(spec.threads, max_cores), "cases": missing_cases},
+            )
         )
+        return units
 
-    last_line = (proc_dp.stderr or "").strip().splitlines()
-    summary_line = last_line[-1] if last_line else "OK"
-    tag = "DP-ONLY" if sweep_ready else "SWEEP+DP"
-    return (job.job_key, True, elapsed, f"{tag} OK | {summary_line}")
+    if sid == "raphael-optimal":
+        # Exclusive RSS measurement for Raphael Exact Optimal
+        units.append(
+            WorkUnit(
+                unit_id=f"{group_key}#all",
+                group_key=group_key,
+                solver_id=sid,
+                profile=profile,
+                case_keys=[c.case_key for c in missing_cases],
+                req_cores=min(spec.threads, max_cores),
+                est_ram_gib=spec.est_ram_gib,
+                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
+                exclusive_rss=True,
+                payload={"threads": min(spec.threads, max_cores), "cases": missing_cases},
+            )
+        )
+        return units
+
+    # Search / macro solvers (icexiv-sh-det-*, icexiv-puct-*, icexiv-heuristic-*, craftimizer-*, raphael-backload):
+    # Split into balanced shards of ~4-5 cases so all 12 physical cores stay saturated with minimal tail.
+    target_chunk = 4 if episodes >= 20 else max(4, len(missing_cases))
+    if sid in ("raphael-backload", "craftimizer-macro"):
+        target_chunk = 10
+    ordered = sorted(missing_cases, key=lambda c: (-estimate_case_wall_s(spec, c, episodes), c.case_key))
+    for idx in range(0, len(ordered), target_chunk):
+        grp = ordered[idx : idx + target_chunk]
+        t_req = min(spec.threads, max_cores)
+        units.append(
+            WorkUnit(
+                unit_id=f"{group_key}#s{idx // target_chunk}",
+                group_key=group_key,
+                solver_id=sid,
+                profile=profile,
+                case_keys=[c.case_key for c in grp],
+                req_cores=t_req,
+                est_ram_gib=spec.est_ram_gib,
+                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                payload={"threads": t_req, "cases": grp},
+            )
+        )
+    return units
 
 
 def parse_args() -> argparse.Namespace:
+    topo = HostCpuTopology.detect()
     ap = argparse.ArgumentParser(
-        description="Orchestrate Cosmic Exploration Pass 1 sweep + offline Bellman DP evaluation."
+        description="Orchestrate Cosmic Exploration Pass 1 sweep + offline Bellman DP with L1/L2/L3 tuning."
     )
     ap.add_argument(
         "--solvers",
@@ -246,16 +392,45 @@ def parse_args() -> argparse.Namespace:
         help=f"Output root directory (default: {DEFAULT_OUT_DIR}).",
     )
     ap.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=DEFAULT_CACHE_ROOT,
+        help=f"L3 content-addressable case cache root (default: {DEFAULT_CACHE_ROOT}).",
+    )
+    ap.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable L3 .case_cache reads and writes.",
+    )
+    ap.add_argument(
+        "--prune-cache-days",
+        type=float,
+        default=None,
+        help="Delete cached case files older than N days before running.",
+    )
+    ap.add_argument(
         "--max-cores",
         type=int,
-        default=default_max_cores(),
-        help="Maximum concurrent CPU threads budget across parallel jobs.",
+        default=default_safe_max_cores(topo),
+        help="Exclusive physical-core budget (no SMT; 9950X3D2 default: 12 interactive, 14 overnight).",
     )
     ap.add_argument(
         "--max-ram-gib",
         type=float,
-        default=min(22.0, detect_host_ram_gib() * 0.8),
-        help="Maximum concurrent estimated RAM budget in GiB.",
+        default=DEFAULT_INTERACTIVE_RAM_GIB,
+        help=f"Concurrent RAM budget in GiB (default: {DEFAULT_INTERACTIVE_RAM_GIB}; overnight: 20.0).",
+    )
+    ap.add_argument(
+        "--homogeneous-ccd",
+        type=int,
+        default=None,
+        choices=(0, 1),
+        help="Restrict all pinned workers to a single CCD (0 or 1) for strict timing parity.",
+    )
+    ap.add_argument(
+        "--no-pin",
+        action="store_true",
+        help="Disable L2 child physical-core pinning.",
     )
     ap.add_argument(
         "--raphael-memory-limit-mib",
@@ -284,12 +459,12 @@ def parse_args() -> argparse.Namespace:
         "--resume",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Skip already-completed valid sweep/dp JSON outputs (default: True).",
+        help="Reuse valid L3 case cache and completed sweep/dp JSON outputs (default: True).",
     )
     ap.add_argument(
         "--force",
         action="store_true",
-        help="Force rerun even when valid sweep/dp JSON outputs already exist.",
+        help="Ignore existing L3 case cache and force re-execution of all cases.",
     )
     ap.add_argument(
         "--dp-only",
@@ -299,7 +474,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--dry-run",
         action="store_true",
-        help="Print planned wave schedule and commands without executing.",
+        help="Print planned L1/L2/L3 schedule without executing.",
     )
     ap.add_argument(
         "--list-solvers",
@@ -321,17 +496,22 @@ def main() -> int:
         print(f"Configured Cosmic Pass 1 solvers ({len(catalog)}):")
         for sid, s in catalog.items():
             print(
-                f"  - {sid:24s} wave={s.wave:2s} threads={s.threads} "
+                f"  - {sid:24s} threads={s.threads} "
                 f"ram~{s.est_ram_gib:.2f}GiB  label={s.solver_label}"
             )
         return 0
 
-    profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
-    if args.solvers:
-        solver_ids = parse_csv_choices(args.solvers, tuple(catalog.keys()), "--solvers")
-    else:
-        solver_ids = list(catalog.keys())
+    cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    if args.prune_cache_days is not None:
+        removed = cache.prune_older_than_days(args.prune_cache_days)
+        print(f"[cosmic-sweep-suite] pruned {removed} cache file(s) older than {args.prune_cache_days} days")
 
+    profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
+    solver_ids = (
+        parse_csv_choices(args.solvers, tuple(catalog.keys()), "--solvers")
+        if args.solvers
+        else list(catalog.keys())
+    )
     only_missions = (
         [x.strip() for x in args.only_missions.split(",") if x.strip()]
         if args.only_missions
@@ -344,104 +524,338 @@ def main() -> int:
     )
     env_salt = parse_env_salt(args.env_salt)
 
-    jobs: list[PlannedSweepJob] = []
-    for profile in profiles:
-        for sid in solver_ids:
-            spec = catalog[sid]
-            prof_dir = args.out_dir / profile
-            jobs.append(
-                PlannedSweepJob(
-                    job_key=f"{profile}/{sid}",
-                    spec=spec,
-                    profile=profile,
-                    sweep_path=prof_dir / f"{sid}.sweep.json",
-                    dp_path=prof_dir / f"{sid}.dp.json",
-                    only_missions=only_missions,
-                    only_recipes=only_recipes,
-                )
-            )
-
-    # Group by wave for clean resource isolation (e.g. Wave D CraftZero solo, Wave B2 Raphael Optimal solo)
-    by_wave: dict[str, list[PlannedSweepJob]] = {w: [] for w in WAVE_ORDER}
-    for j in jobs:
-        by_wave.setdefault(j.spec.wave, []).append(j)
-
-    print(
-        f"[cosmic-sweep-suite] total_jobs={len(jobs)} | solvers={len(solver_ids)} | "
-        f"profiles={profiles} | episodes={args.episodes} | "
-        f"max_cores={args.max_cores} | max_ram_gib={args.max_ram_gib:.1f} | out={args.out_dir}"
+    ds = json.loads(MISSION_DATASET.read_text(encoding="utf-8"))
+    topo = HostCpuTopology.detect()
+    core_pool = CorePoolAllocator(
+        max_cores=args.max_cores,
+        topo=topo,
+        homogeneous_ccd=args.homogeneous_ccd,
     )
 
-    if args.dry_run:
-        for w in WAVE_ORDER:
-            wjobs = by_wave.get(w, [])
-            if not wjobs:
-                continue
-            max_par = 1
-            sample = wjobs[0].spec
-            if w not in ("B2", "D"):
-                by_cpu = max(1, args.max_cores // max(1, sample.threads))
-                by_ram = max(1, int(args.max_ram_gib // max(0.2, sample.est_ram_gib)))
-                max_par = max(1, min(by_cpu, by_ram, len(wjobs)))
-            print(f"\n=== Wave {w} ({len(wjobs)} jobs, max_parallel={max_par}) ===")
-            for j in wjobs:
-                cached = args.resume and (not args.force) and is_valid_json_file(
-                    j.sweep_path, "cosmic_sweep_v1"
-                ) and is_valid_json_file(j.dp_path, "cosmic_dp_v1")
-                status = "CACHED" if cached else "RUN"
-                print(f"  [{status:6s}] {j.job_key:44s} -> {j.sweep_path.name}, {j.dp_path.name}")
-        return 0
-
-    if not RUNNER.is_file():
+    if not args.dry_run and not RUNNER.is_file():
         print(f"ERROR: bench-runner release binary not found at {RUNNER}", file=sys.stderr)
-        print("Build it with: cd runner && unset NIX_LDFLAGS NIX_CFLAGS_LINK NIX_CFLAGS_COMPILE && cargo build --release", file=sys.stderr)
         return 2
 
-    signal.signal(signal.SIGINT, signal.default_int_handler)
+    hasher = ContentHasher(BASE)
+    runner_sha = hasher.sha256_file(RUNNER) if RUNNER.is_file() else "dry-run-no-runner"
+    solver_fps: dict[str, tuple[list[str], str, str | None]] = {
+        sid: hasher.fingerprint_solver_cmd(catalog[sid].solver_cmd) for sid in solver_ids
+    }
 
-    t_suite0 = time.monotonic()
-    failures: list[tuple[str, str]] = []
-    completed = 0
+    # Plan all (profile, solver_id) groups and check L3 case cache
+    group_info: dict[str, dict[str, Any]] = {}
+    all_units: list[WorkUnit] = []
+    total_cases_planned = 0
+    total_cases_cached = 0
 
-    for w in WAVE_ORDER:
-        wjobs = by_wave.get(w, [])
-        if not wjobs:
-            continue
-        sample = wjobs[0].spec
-        if w in ("B2", "D"):
-            max_workers = 1
-        else:
-            by_cpu = max(1, args.max_cores // max(1, sample.threads))
-            by_ram = max(1, int(args.max_ram_gib // max(0.2, sample.est_ram_gib)))
-            max_workers = max(1, min(by_cpu, by_ram, len(wjobs)))
+    for profile in profiles:
+        derived_cases = derive_cosmic_sweep_cases(
+            ds, profile, only_missions=only_missions, only_recipes=only_recipes
+        )
+        for sid in solver_ids:
+            spec = catalog[sid]
+            group_key = f"{profile}/{sid}"
+            norm_args, adapter_sha, weights_sha = solver_fps[sid]
+            prof_dir = args.out_dir / profile
+            sweep_path = prof_dir / f"{sid}.sweep.json"
+            dp_path = prof_dir / f"{sid}.dp.json"
 
-        print(f"\n>>> Starting Wave {w}: {len(wjobs)} job(s), workers={max_workers}")
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futs = {
-                pool.submit(
-                    run_single_job,
-                    j,
+            cases_by_key: dict[str, dict[str, Any]] = {}
+            hashes_by_key: dict[str, str] = {}
+            missing: list[DerivedCaseInfo] = []
+
+            for cinfo in derived_cases:
+                t_eff = (
+                    estimate_craftzero_case_threads(cinfo.ssh_charges, args.max_cores)
+                    if sid.startswith("craftzero")
+                    else min(spec.threads, args.max_cores)
+                )
+                digest = compute_sweep_case_hash(
+                    runner_sha=runner_sha,
+                    spec=spec,
+                    norm_args=norm_args,
+                    adapter_sha=adapter_sha,
+                    weights_sha=weights_sha,
+                    threads=t_eff,
+                    case_info=cinfo,
                     episodes=args.episodes,
                     max_steps=args.max_steps,
                     env_salt=env_salt,
                     orb_model=args.orb_model,
-                    resume=args.resume,
-                    force=args.force,
-                    dp_only=args.dp_only,
-                ): j
-                for j in wjobs
+                )
+                hashes_by_key[cinfo.case_key] = digest
+                total_cases_planned += 1
+                cached_case = (
+                    cache.get("cosmic_sweep", sid, digest)
+                    if (args.resume and not args.force and not args.no_cache)
+                    else None
+                )
+                if cached_case is not None:
+                    cases_by_key[cinfo.case_key] = cached_case
+                    total_cases_cached += 1
+                else:
+                    missing.append(cinfo)
+
+            group_info[group_key] = {
+                "profile": profile,
+                "spec": spec,
+                "sweep_path": sweep_path,
+                "dp_path": dp_path,
+                "ordered_keys": [c.case_key for c in derived_cases],
+                "cases_by_key": cases_by_key,
+                "hashes_by_key": hashes_by_key,
+                "base_meta": None,
+                "wall_ms": 0.0,
+                "lock": threading.Lock(),
+                "failed": False,
             }
-            for fut in concurrent.futures.as_completed(futs):
-                key, ok, elapsed, msg = fut.result()
-                completed += 1
-                mark = "OK" if ok else "FAIL"
-                print(f"  [{completed:3d}/{len(jobs)}] [{mark}] {key:42s} ({elapsed:6.1f}s) {msg}")
-                if not ok:
-                    failures.append((key, msg))
+
+            if not args.dp_only:
+                all_units.extend(
+                    build_shards_for_job(
+                        spec, profile, missing, episodes=args.episodes, max_cores=args.max_cores
+                    )
+                )
+
+    print(
+        f"[cosmic-sweep-suite] groups={len(group_info)} | cases={total_cases_planned} "
+        f"(L3 cached={total_cases_cached}, to_run={total_cases_planned - total_cases_cached}) | "
+        f"L1_units={len(all_units)} | L2_cores={core_pool.managed_cores} "
+        f"(control={core_pool.control_cores}) | max_ram={args.max_ram_gib:.1f}GiB | out={args.out_dir}"
+    )
+
+    if args.dry_run:
+        ordered_units = sorted(all_units, key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+        for i, u in enumerate(ordered_units[:40], 1):
+            ex = " [EXCL-RSS]" if u.exclusive_rss else ""
+            print(
+                f"  [{i:3d}] {u.unit_id:56s} cores={u.req_cores} ram={u.est_ram_gib:4.1f}GiB "
+                f"est={u.est_wall_s:6.1f}s cases={len(u.case_keys)}{ex}"
+            )
+        if len(ordered_units) > 40:
+            print(f"  ... ({len(ordered_units) - 40} more work units)")
+        return 0
+
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    base_env = os.environ.copy()
+    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+        base_env.pop(k, None)
+    base_env["BENCH_ROOT"] = str(BASE)
+
+    def execute_unit(unit: WorkUnit, cores: list[int]) -> tuple[bool, str, Any]:
+        g = group_info[unit.group_key]
+        spec: SolverSpec = g["spec"]
+        threads_req = int(unit.payload["threads"])
+
+        with tempfile.NamedTemporaryFile(
+            prefix=f"cosmic_shard_{spec.solver_id}_", suffix=".json", delete=False
+        ) as tf:
+            tmp_out = Path(tf.name)
+
+        cmd = [
+            str(RUNNER),
+            "--mode",
+            "cosmic-sweep",
+            "--mission-dataset",
+            str(MISSION_DATASET),
+            "--profile",
+            unit.profile,
+            "--solver-cmd",
+            spec.solver_cmd,
+            "--solver-id",
+            spec.solver_id,
+            "--solver-label",
+            spec.solver_label,
+            "--episodes",
+            str(args.episodes),
+            "--budget-ms",
+            str(spec.budget_ms),
+            "--macro-budget-ms",
+            str(spec.macro_budget_ms),
+            "--prepare-timeout-ms",
+            str(spec.prepare_timeout_ms),
+            "--step-timeout-grace-ms",
+            str(spec.step_timeout_grace_ms),
+            "--macro-timeout-grace-ms",
+            str(spec.macro_timeout_grace_ms),
+            "--threads",
+            str(threads_req),
+            "--max-steps",
+            str(args.max_steps),
+            "--env-salt",
+            hex(env_salt),
+            "--orb-model-override",
+            args.orb_model,
+            "--only-cases",
+            ",".join(unit.case_keys),
+            "--out",
+            str(tmp_out),
+        ]
+        if spec.isolate_per_mission:
+            cmd.append("--isolate-per-recipe")
+        if not args.no_pin and cores:
+            cmd.extend(["--pin-cores", format_core_list(cores)])
+
+        try:
+            proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
+                with g["lock"]:
+                    g["failed"] = True
+                return (False, f"rc={proc.returncode}: {' | '.join(err)}", None)
+
+            shard = json.loads(tmp_out.read_text(encoding="utf-8"))
+            shard_meta = shard.get("meta", {})
+            shard_cases = shard.get("cases", [])
+            with g["lock"]:
+                if g["base_meta"] is None:
+                    g["base_meta"] = shard_meta
+                g["wall_ms"] += float(shard_meta.get("total_wall_ms") or 0.0)
+                for c_res in shard_cases:
+                    ck = c_res["case_key"]
+                    g["cases_by_key"][ck] = c_res
+                    digest = g["hashes_by_key"].get(ck)
+                    if digest is not None and not args.no_cache:
+                        cache.put(
+                            "cosmic_sweep",
+                            spec.solver_id,
+                            digest,
+                            c_res,
+                            cache_meta={
+                                "solver_id": spec.solver_id,
+                                "solver_label": spec.solver_label,
+                                "solver_name": shard_meta.get("solver_name"),
+                                "solver_mode": shard_meta.get("solver_mode"),
+                                "solver_device": shard_meta.get("solver_device"),
+                                "solver_version": shard_meta.get("solver_version"),
+                                "solver_capabilities": shard_meta.get("solver_capabilities"),
+                                "profile": unit.profile,
+                                "case_key": ck,
+                            },
+                        )
+            return (True, f"cases={len(shard_cases)} cores={format_core_list(cores)}", None)
+        finally:
+            try:
+                tmp_out.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    t_suite0 = time.monotonic()
+    failures: list[tuple[str, str]] = []
+
+    if all_units:
+        scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
+
+        def on_done(res, done_n: int, tot_n: int) -> None:
+            mark = "OK" if res.ok else "FAIL"
+            print(
+                f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:50s} "
+                f"({res.elapsed_s:6.1f}s) {res.message}",
+                flush=True,
+            )
+            if not res.ok:
+                failures.append((res.unit.unit_id, res.message))
+
+        scheduler.run_all(all_units, execute_unit, on_complete=on_done)
+
+    # Assemble complete sweep JSONs from cache + new shard results and run offline DP
+    for group_key, g in group_info.items():
+        if g["failed"]:
+            continue
+        spec: SolverSpec = g["spec"]
+        sweep_path: Path = g["sweep_path"]
+        dp_path: Path = g["dp_path"]
+        sweep_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if not args.dp_only:
+            missing_after = [k for k in g["ordered_keys"] if k not in g["cases_by_key"]]
+            if missing_after:
+                failures.append((group_key, f"missing {len(missing_after)} case(s) after sweep"))
+                continue
+
+            base_meta = g["base_meta"]
+            if base_meta is None:
+                # 100% L3 cache hit: synthesize meta from existing sweep or cache metadata
+                if sweep_path.is_file():
+                    try:
+                        base_meta = json.loads(sweep_path.read_text(encoding="utf-8")).get("meta")
+                    except (OSError, json.JSONDecodeError):
+                        base_meta = None
+                if base_meta is None:
+                    # Read solver metadata from first cached entry
+                    first_k = g["ordered_keys"][0]
+                    first_h = g["hashes_by_key"][first_k]
+                    cpath = cache.entry_path("cosmic_sweep", spec.solver_id, first_h)
+                    cmeta = json.loads(cpath.read_text(encoding="utf-8")).get("cache_meta", {})
+                    base_meta = {
+                        "schema_version": "cosmic_sweep_v1",
+                        "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "solver_id": spec.solver_id,
+                        "solver_label": spec.solver_label,
+                        "solver_name": cmeta.get("solver_name") or spec.solver_label,
+                        "solver_mode": cmeta.get("solver_mode") or "step",
+                        "solver_device": cmeta.get("solver_device") or "cpu",
+                        "solver_version": cmeta.get("solver_version") or "cached",
+                        "solver_capabilities": cmeta.get("solver_capabilities") or {"mission_context": False},
+                        "solver_cmd": spec.solver_cmd,
+                        "mission_dataset_path": str(MISSION_DATASET),
+                        "profile": g["profile"],
+                        "episodes_per_case": args.episodes,
+                        "max_steps": args.max_steps,
+                        "seed_isolation": "sha256_domain_separated_v2",
+                        "seed_domain_env": "cosmic-sweep-env-v1:",
+                        "seed_domain_solver": "cosmic-sweep-solver-v1:",
+                        "env_salt_mode": "default_public_salt" if env_salt == DEFAULT_ENV_SALT else "custom_cli_salt",
+                        "orb_model_override": args.orb_model,
+                        "budget_ms": spec.budget_ms,
+                        "macro_budget_ms": spec.macro_budget_ms,
+                        "threads": spec.threads,
+                        "isolate_per_case": spec.isolate_per_mission,
+                        "only_missions": only_missions,
+                        "only_recipes": only_recipes,
+                        "hardware": {"hostname": "", "os": "linux", "arch": "x86_64", "cpu_model": "", "logical_cores": os.cpu_count() or 1, "total_ram_mib": 0.0},
+                    }
+
+            merged = merge_sweep_cases_to_report(
+                base_meta=base_meta,
+                ordered_case_keys=g["ordered_keys"],
+                cases_by_key=g["cases_by_key"],
+                total_wall_ms=g["wall_ms"],
+            )
+            tmp_sw = sweep_path.with_suffix(f".json.tmp.{os.getpid()}")
+            tmp_sw.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_sw, sweep_path)
+
+        if not sweep_path.is_file():
+            failures.append((group_key, f"missing sweep JSON {sweep_path}"))
+            continue
+
+        cmd_dp = [
+            str(RUNNER),
+            "--mode",
+            "cosmic-dp",
+            "--mission-dataset",
+            str(MISSION_DATASET),
+            "--sweep-input",
+            str(sweep_path),
+            "--out",
+            str(dp_path),
+        ]
+        if only_missions:
+            cmd_dp.extend(["--only-missions", ",".join(only_missions)])
+        proc_dp = subprocess.run(cmd_dp, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+        if proc_dp.returncode != 0:
+            err = (proc_dp.stderr or proc_dp.stdout or "").strip().splitlines()[-4:]
+            failures.append((group_key, f"DP failed: {' | '.join(err)}"))
+        else:
+            last = (proc_dp.stderr or "").strip().splitlines()
+            print(f"  [DP OK] {group_key:42s} {last[-1] if last else ''}")
 
     total_sec = time.monotonic() - t_suite0
     print(
-        f"\n[cosmic-sweep-suite] finished {completed}/{len(jobs)} jobs in {total_sec:.1f}s | failures={len(failures)}"
+        f"\n[cosmic-sweep-suite] finished {len(group_info)} group(s) in {total_sec:.2f}s "
+        f"(L3 cached={total_cases_cached}/{total_cases_planned}) | failures={len(failures)}"
     )
     if failures:
         for k, m in failures:

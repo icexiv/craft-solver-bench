@@ -12,6 +12,7 @@ dependencies = [
  "craftzero-nn",
  "craftzero-search",
  "rand",
+ "rayon",
  "serde",
  "serde_json",
 ]

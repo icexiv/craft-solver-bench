@@ -38,6 +38,8 @@ internal sealed class EpisodeContext
     public required int StartingQuality { get; init; }
     public required int CaseMaxSteps { get; init; }
     public required ulong EpisodeSeed { get; init; }
+    public required ActionType[] ActionPool { get; init; }
+    public required SolverConfig BaseConfigTemplate { get; init; }
 }
 
 internal static class Program
@@ -360,6 +362,26 @@ internal static class Program
             ? es
             : MixSeed(options.Seed, (ulong)recipeId);
 
+        var actionPool = BuildActionPool(SolverConfig.RandomizedActionPool, stats.IsSpecialist);
+        var iterationsCfg = options.Iterations ?? 1_000_000;
+        var effectiveThreads = Math.Max(1, options.Threads);
+        var baseMaxSteps = options.HasCliMaxSteps
+            ? Math.Max(1, options.MaxSteps)
+            : Math.Max(options.MaxSteps, caseMaxSteps);
+        var baseConfigTemplate = new SolverConfig
+        {
+            Algorithm = SolverAlgorithm.NextActionForked,
+            Iterations = iterationsCfg,
+            MaxIterations = Math.Max(iterationsCfg, 1_500_000),
+            MaxTimeMs = options.BudgetMs,
+            MaxStepCount = baseMaxSteps,
+            MaxRolloutStepCount = Math.Max(99, baseMaxSteps + 10),
+            MaxThreadCount = effectiveThreads,
+            PruneActionCount = effectiveThreads,
+            StrictActions = options.StrictActions,
+            ActionPool = actionPool,
+        };
+
         episodes[episodeId] = new EpisodeContext
         {
             EpisodeId = episodeId,
@@ -368,6 +390,8 @@ internal static class Program
             StartingQuality = startingQuality,
             CaseMaxSteps = caseMaxSteps,
             EpisodeSeed = episodeSeed,
+            ActionPool = actionPool,
+            BaseConfigTemplate = baseConfigTemplate,
         };
         sw.Stop();
 
@@ -437,21 +461,20 @@ internal static class Program
         var simInput = new SimulationInput(ctx.Stats, ctx.Recipe, ctx.StartingQuality, stepSeed);
         var simState = BuildSimulationState(simInput, stateEl, stepCount0Based);
 
-        var actionPool = BuildActionPool(SolverConfig.RandomizedActionPool, ctx.Stats.IsSpecialist);
-        var iterationsCfg = options.Iterations ?? 1_000_000;
-        var config = new SolverConfig
-        {
-            Algorithm = SolverAlgorithm.NextActionForked,
-            Iterations = iterationsCfg,
-            MaxIterations = Math.Max(iterationsCfg, 1_500_000),
-            MaxTimeMs = effectiveBudgetMs,
-            MaxStepCount = effectiveMaxSteps,
-            MaxRolloutStepCount = Math.Max(99, effectiveMaxSteps + 10),
-            MaxThreadCount = effectiveThreads,
-            PruneActionCount = effectiveThreads,
-            StrictActions = options.StrictActions,
-            ActionPool = actionPool,
-        };
+        var tpl = ctx.BaseConfigTemplate;
+        var config = (effectiveBudgetMs == tpl.MaxTimeMs
+                      && effectiveMaxSteps == tpl.MaxStepCount
+                      && effectiveThreads == tpl.MaxThreadCount)
+            ? tpl
+            : tpl with
+            {
+                MaxTimeMs = effectiveBudgetMs,
+                MaxStepCount = effectiveMaxSteps,
+                MaxRolloutStepCount = Math.Max(99, effectiveMaxSteps + 10),
+                MaxThreadCount = effectiveThreads,
+                PruneActionCount = effectiveThreads,
+                ActionPool = ctx.ActionPool,
+            };
 
         // Safety wall-clock cap generous enough for NextActionForked's own MaxTimeMs + TrimRotation finalize phase.
         var safetyTimeoutMs = effectiveBudgetMs > 0

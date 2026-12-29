@@ -14,6 +14,8 @@ export XDG_CONFIG_HOME="$CACHE_BASE/xdg/config"
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
+export DOTNET_gcServer=0
+export DOTNET_GCConserveMemory=5
 
 ARTIFACTS_DIR="$CACHE_BASE/artifacts"
 

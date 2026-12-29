@@ -67,6 +67,7 @@ fn base_mission_cfg(solver_cmd: String, solver_id: &str) -> MissionRunConfig {
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
     }
 }
 
@@ -191,6 +192,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         duty_charge_cap: Some(1),
+        pin_cores: None,
     };
 
     let rep = run_benchmark(&cfg).expect("duty_charge_cap benchmark failed");
@@ -2865,6 +2867,7 @@ for line in sys.stdin:
         isolate_per_case: false,
         only_missions: Some(vec!["U31".to_string(), "U1392".to_string()]),
         only_recipes: None,
+        only_cases: None,
         max_steps: 250,
         sample_interval_ms: 20,
         force_specialist: false,
@@ -2872,6 +2875,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
     };
     let rep_step = run_cosmic_sweep(&cfg_step).expect("step sweep failed");
     // U31: 36205 (c=0,1 unsupported) + 36206 (c=0,1 supported) + U1392: 37984 (c=0,1,2 supported) = 7 cases
@@ -3052,6 +3056,7 @@ for line in sys.stdin:
         isolate_per_case: false,
         only_missions: None,
         only_recipes: None,
+        only_cases: None,
         max_steps: 250,
         sample_interval_ms: 20,
         force_specialist: false,
@@ -3059,6 +3064,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
     };
     let sweep = run_cosmic_sweep(&sweep_cfg).expect("parity sweep failed");
     let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
@@ -3522,4 +3528,95 @@ for line in sys.stdin:
 
     let _ = fs::remove_file(&sweep_out);
     let _ = fs::remove_file(&dp_out);
+}
+
+#[test]
+fn test_cosmic_sweep_only_cases_and_child_core_pinning_env() {
+    use bench_runner::client::parse_core_list;
+    use bench_runner::mission::{CosmicSweepConfig, run_cosmic_sweep};
+
+    assert_eq!(parse_core_list("2").unwrap(), vec![2]);
+    assert_eq!(parse_core_list("8-10,2,2").unwrap(), vec![2, 8, 9, 10]);
+    assert!(parse_core_list("5-2").is_err());
+
+    let py_check = r#"
+import json, os, sys
+cpus_allowed = ""
+try:
+    for line in open("/proc/self/status"):
+        if line.startswith("Cpus_allowed_list:"):
+            cpus_allowed = line.split(":", 1)[1].strip()
+            break
+except OSError:
+    pass
+env_ok = (
+    os.environ.get("RAYON_NUM_THREADS") == "2"
+    and os.environ.get("OMP_NUM_THREADS") == "1"
+    and os.environ.get("DOTNET_gcServer") == "0"
+)
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "pin-mock", "solver_name": f"pin={cpus_allowed};env_ok={env_ok}",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "BasicSynthesis"}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let target_key = "r37984__era_bis_7_3__iq0__stellar_steady_hand_c2".to_string();
+    let cfg = CosmicSweepConfig {
+        mission_dataset_path: mission_dataset_path(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_check),
+        solver_id: "pin-mock".to_string(),
+        solver_label: "Pin Mock".to_string(),
+        episodes: 2,
+        budget_ms: 500,
+        macro_budget_ms: 5000,
+        prepare_timeout_ms: 10000,
+        step_timeout_grace_ms: 1000,
+        macro_timeout_grace_ms: 2000,
+        hello_timeout_ms: 10000,
+        threads: 2,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: None,
+        only_recipes: None,
+        only_cases: Some(vec![target_key.clone()]),
+        max_steps: 250,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: Some("0".to_string()),
+    };
+
+    let rep = run_cosmic_sweep(&cfg).expect("pin-cores only-cases sweep failed");
+    assert_eq!(rep.cases.len(), 1);
+    assert_eq!(rep.cases[0].case_key, target_key);
+    assert!(
+        rep.meta.solver_name.contains("env_ok=True"),
+        "expected child thread/GC env injection, got {}",
+        rep.meta.solver_name
+    );
+    #[cfg(target_os = "linux")]
+    assert!(
+        rep.meta.solver_name.contains("pin=0;"),
+        "expected child pinned to core 0, got {}",
+        rep.meta.solver_name
+    );
 }

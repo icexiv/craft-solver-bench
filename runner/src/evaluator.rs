@@ -47,6 +47,7 @@ pub struct RunConfig {
     pub random_env_salt: bool,
     pub orb_model_override: OrbModelOverride,
     pub duty_charge_cap: Option<u8>,
+    pub pin_cores: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +261,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
         seed: cfg.seed,
         solver_args: cfg.solver_args.clone(),
         hello_timeout_ms: cfg.hello_timeout_ms,
+        pin_cores: cfg.pin_cores.clone(),
     };
 
     let mut persistent_client: Option<SolverClient> = if cfg.isolate_per_recipe {

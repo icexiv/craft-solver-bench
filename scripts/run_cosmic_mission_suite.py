@@ -253,11 +253,11 @@ def build_cosmic_solver_catalog(
             threads=craftimizer_step_threads,
             est_ram_gib=0.40,
         ),
-        # Wave D: High-RAM neural MCTS (~3.5 GiB peak RSS per process)
+        # Wave D: High-RAM neural MCTS (~1.7-4.5 GiB peak RSS depending on ssh charges; threads set via hello.threads)
         SolverSpec(
             solver_id="craftzero-192",
             solver_label="CraftZero (ResNet-MLP+Gumbel 192)",
-            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192 --threads {craftzero_threads}",
+            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192",
             wave="D",
             budget_ms=5000,
             threads=craftzero_threads,

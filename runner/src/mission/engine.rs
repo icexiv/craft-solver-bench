@@ -64,6 +64,7 @@ pub struct MissionRunConfig {
     pub env_salt: Option<u64>,
     pub random_env_salt: bool,
     pub orb_model_override: OrbModelOverride,
+    pub pin_cores: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,6 +427,7 @@ pub fn run_mission_benchmark(cfg: &MissionRunConfig) -> Result<MissionBenchmarkR
         seed: cfg.seed,
         solver_args: cfg.solver_args.clone(),
         hello_timeout_ms: cfg.hello_timeout_ms,
+        pin_cores: cfg.pin_cores.clone(),
     };
 
     let mut persistent_client: Option<SolverClient> = if cfg.isolate_per_mission {
