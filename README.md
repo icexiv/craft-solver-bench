@@ -188,6 +188,33 @@ python3 scripts/run_benchmark_suite.py --suite waterway200
 python3 viz/generate_all.py
 ```
 
+### 5. Cosmic Mission Track（宇宙探索完整任务赛道）
+
+除 57 题单炉基准外，`bench-runner` 支持单炉充能上限对照（`--duty-charge-cap <u8>`）以及完整的 `WKSMissionUnit` 宇宙任务级评测（`dataset/cosmic_missions_7x.json`，10 个刻木匠代表任务、14 道内嵌配方，覆盖串行依赖链阻断、有限多炉共享充能与 240s/300s/420s 限时冲分）。
+
+```bash
+# 离线校验宇宙任务数据集
+python3 dataset/validate_cosmic_missions.py
+
+# 单炉充能上限对照示例（将单炉宇宙限定技能充能截断为 1）
+./runner/target/release/bench-runner \
+  --dataset dataset/recipes_2x_to_7x.json \
+  --duty-charge-cap 1 \
+  --solver-cmd "..." --solver-id my-solver --solver-label "My Solver" --out /tmp/single_cap1.json
+
+# 完整宇宙任务评测示例（支持 era_bis / current_lv100_175tool / budget_no_potion、standard_live / ideal_gcd 与 5 种统一包装策略 + NDJSON v2 native）
+./runner/target/release/bench-runner \
+  --mode mission \
+  --mission-dataset dataset/cosmic_missions_7x.json \
+  --profile era_bis \
+  --timing-model standard_live \
+  --mission-policy even_cap \
+  --episodes-mission 50 \
+  --solver-cmd "..." --solver-id my-solver --solver-label "My Solver" --out /tmp/cosmic_mission.json
+```
+
+任务协议扩展细节见 [protocol/SPEC.md](protocol/SPEC.md) 第 5 节，数据构建与校验细节见 [dataset/DATASET_REPORT.md](dataset/DATASET_REPORT.md)。
+
 如需将本地生成的原始结果 JSON 归档或对外分享，可先运行脱敏脚本剥离 `meta.solver_cmd`、`meta.dataset_path` 中的本机绝对路径和 `meta.hardware.hostname`（不改动任何测量数据）：
 
 ```bash

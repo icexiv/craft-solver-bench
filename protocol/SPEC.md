@@ -265,3 +265,135 @@
    - **能正常接收并输出有效推进解，但品质未达目标**（如 Raphael-RS 静态宏在 7.55 水道只打到 39.2% 品质、Craftimizer 在水道打到 50% 品质、RURI-Craft G1 在水道/宇宙输出动作但达不到目标品质）：记为 **`supported: true`、`effective_status: "supported"` + 真实实测达标率/品质比**，直观展示效果差距；宏求解器在预算内触发内部超时返回空宏（`truncated: true` / `timed_out: true` / `reason: "timeout"`）时记 `timeout_count = 1` 并保持 `effective_status: "supported"`。
 2. **绝不修改上游算法逻辑**：适配器只做数据格式与动作名转换，不替上游修复算法缺陷（如 Craftimizer 的 `Pliant` / `D<=45` Bug、BestCraft DP 的 Lv100 Bug、RURI 缺失 `TrainedFinesse` 均按上游原样评测）。
 3. **系统资源采样与外部耗时**：由 `runner/` 统一在外部通过 `/proc/<pid>/status`（`VmRSS`/`VmHWM`/`Threads`）与 `/proc/<pid>/stat`（`utime`/`stime`）按题目采样（并对大内存/缓存型求解器支持按题独立进程或显式缓存清理），同时输出兼容自报耗时（`step_ms_mean` / `solve_wall_ms`）与权威外部实测耗时（`runner_mean_step_ms` / `runner_solve_wall_ms`）及逐局达标向量（`episode_target_success`），确保所有求解器在同一套操作系统测量口径下对比。
+
+---
+
+## 5. 向后兼容的 NDJSON v2 宇宙任务扩展（Cosmic Mission Track）
+
+在完整保持上述 v1 单炉协议逐字节兼容的前提下，`bench-runner` 支持以 `--mission-dataset <path>`（或 `--mode mission --mission-dataset <path>`）运行完整 `WKSMissionUnit` 任务级评测。所有现有 v1 适配器无需任何修改即可直接参评。
+
+### 5.1 握手能力声明（`hello.capabilities`）
+
+`hello` 响应允许附加可选字段 `capabilities`（v1 适配器缺省时全部默认为 `false`）：
+
+```json
+{
+  "ok": true,
+  "solver_id": "icexiv-mission",
+  "solver_name": "icexiv (Mission-Aware)",
+  "mode": "step",
+  "device": "cpu",
+  "supported_actions": ["MuscleMemory", "..."],
+  "version": "1.0.0",
+  "capabilities": {
+    "mission_context": true,
+    "time_budget_aware": true
+  }
+}
+```
+
+- `mission_context`（`bool`，默认 `false`）：适配器是否支持 `mission_start` / `mission_end` 消息，并能读取 `episode_start` 与 `step` 中附带的 `mission_context` 对象。
+- `time_budget_aware`（`bool`，默认 `false`）：适配器是否根据任务剩余时间（`time_remaining_sec`）和计时模型参数调节步数与品质策略。
+
+### 5.2 任务级消息与上下文对象（仅 `native` 模式发送）
+
+当 `--mission-policy` 解析为 `native`（`auto` 模式下适配器声明 `capabilities.mission_context == true`，或显式传入 `--mission-policy native`）时：
+
+1. **`mission_start`（每局任务开始前）**：
+   ```json
+   // Runner -> Adapter
+   {
+     "op": "mission_start",
+     "req_id": 1,
+     "mission_episode_id": "dt_7_41_oizys_u1067_chain_ssh1_zero_retry#0",
+     "mission_id": "dt_7_41_oizys_u1067_chain_ssh1_zero_retry",
+     "mission_unit_id": 1067,
+     "mission_spec": {
+       "id": "dt_7_41_oizys_u1067_chain_ssh1_zero_retry",
+       "mission_id": 1067,
+       "mission_type": "fixed_chain",
+       "time_limit_sec": 480,
+       "duty_action": "stellar_steady_hand",
+       "total_duty_charges": 1,
+       "supply_items": [{"item_id": 48233, "name_en": "Cosmic Container", "name_zh": "宇宙探索用素材箱", "initial_qty": 1}],
+       "deliverables": [{"item_id": 49922, "name_en": "Oizys Quasicoke", "name_zh": "俄匊斯生物焦炭", "required_qty": 1}],
+       "recipes": [{"role": "intermediate", "item_id": 49878, "amount_result": 1, "ingredients": [...], "case": {...}}, "..."],
+       "timing_model": {"model_name": "standard_live", "buff_sec": 2.2, "action_sec": 3.2, "craft_overhead_sec": 5.0}
+     },
+     "mission_seed": 123456789
+   }
+   // Adapter -> Runner
+   {"req_id": 1, "ok": true, "supported": true, "reason": null, "error": null}
+   ```
+2. **只读 `mission_context` 字段（附加于 `episode_start` 与每回合 `step`）**：
+   ```json
+   "mission_context": {
+     "mission_id": "dt_7_51_auxesia_u1396_timed_ssh4",
+     "mission_unit_id": 1396,
+     "mission_episode_idx": 0,
+     "craft_attempt_idx": 1,
+     "recipe_role": "repeatable",
+     "recipe_id": 38199,
+     "remaining_supply": {"48233": 997},
+     "inventory": {"48233": 997, "52542": 1},
+     "remaining_duty_charges": 3,
+     "duty_action": "stellar_steady_hand",
+     "total_duty_charges": 4,
+     "time_limit_sec": 240,
+     "mission_elapsed_sec": 62.4,
+     "time_remaining_sec": 177.6,
+     "completed_crafts": 1,
+     "max_quality_crafts": 1,
+     "deliverables_completed": 1,
+     "deliverables_required": 0,
+     "timing_model": {"model_name": "standard_live", "buff_sec": 2.2, "action_sec": 3.2, "craft_overhead_sec": 5.0}
+   }
+   ```
+   > 说明：`mission_context` 只透传真实可观测任务状态（库存、剩余充能、任务时钟、已完成炉数与交付数），不包含任何猜测的品质换算分数。
+3. **`mission_end`（每局任务结束后）**：
+   ```json
+   // Runner -> Adapter
+   {
+     "op": "mission_end",
+     "req_id": 99,
+     "mission_episode_id": "dt_7_51_auxesia_u1396_timed_ssh4#0",
+     "mission_id": "dt_7_51_auxesia_u1396_timed_ssh4",
+     "outcome": "time_expired",
+     "summary": {
+       "deliverables_completed": 4,
+       "deliverables_required": 0,
+       "attempted_crafts": 5,
+       "completed_crafts": 4,
+       "max_quality_crafts": 4,
+       "cumulative_quality_ratio_sum": 4.0,
+       "timeout_aborted_crafts": 1,
+       "duty_charges_spent": 4,
+       "duty_charges_wasted": 0,
+       "mission_elapsed_sec": 241.6,
+       "gcd_overrun_seconds": 0.0
+     }
+   }
+   // Adapter -> Runner
+   {"req_id": 99, "ok": true, "error": null}
+   ```
+
+### 5.3 任务随机流域分离
+
+任务赛道沿用 `sha256_domain_separated_v2`，使用独立域前缀：
+- 环境侧：`mission-runner-env-v2:`，输入为 `env_salt_le || dataset_seed_le || mission_id_utf8 || ep_idx_le || craft_attempt_idx_le`。
+- 求解器侧：`mission-solver-rng-v2:`，同上格式下发为单炉 `episode_start.episode_seed`；`mission_start.mission_seed` 使用 `craft_attempt_idx = u64::MAX`。
+
+### 5.4 统一外置包装策略（用于全部 v1 适配器）
+
+对所有 `capabilities.mission_context == false` 的 v1 适配器（含 `step` 与 `macro` 两种模式），runner 不发送 `mission_start`/`mission_end`/`mission_context`，而是按 `--mission-policy` 统一分配每炉可见充能上限，并在每炉结束按实际消耗量从任务总充能池永久扣减：
+
+| 策略 (`--mission-policy`) | 单炉可见充能规则 | 适用定位 |
+| :--- | :--- | :--- |
+| `passthrough`（v1 默认） | 透传任务当前全部剩余充能 `remaining_duty_charges` | 测量不限制单炉用量时的真实行为 |
+| `even_cap` | 限时超难每炉 `min(remaining, 1)`；有限多炉/串行链按 `ceil(remaining / remaining_crafts_est)` 均分 | 统一均匀节流对照基线 |
+| `cap_first` | 串行链仅给前置配方（`intermediate`）、多炉仅给第 1 炉；后续炉给 `0` | 充能集中前置炉对照 |
+| `cap_second` | 串行链仅给成品配方（`final`）、多炉从第 2 炉起释放剩余充能；第 1 炉给 `0` | 充能留给后续炉对照 |
+| `zero_duty` | 所有炉次固定给 `0` | 无限定技能下界基线 |
+
+- **`macro` 模式缓存**：同一任务内按 `(recipe_id, effective_ssh_charges, effective_mm_charges)` 缓存 `solve_macro` 结果，并在任务时钟、库存状态机与随机球引擎下逐炉回放。
+- **计时模型与超 GCD 修正**：支持 `--timing-model standard_live`（Buff `2.2s` / 制作 `3.2s` / 每炉 UI 开销 `5.0s`，默认）与 `ideal_gcd`（`2.0s` / `3.0s` / `3.0s`）。单步求解墙钟在动作动画窗口内不扣游戏倒计时；超过当前动作耗时时将 `max(0, step_wall_sec - action_sec)` 累加至 `gcd_overrun_seconds`，并独立输出影子时钟指标 `realtime_adjusted_*`。
