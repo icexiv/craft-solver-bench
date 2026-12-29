@@ -508,7 +508,7 @@ def encode_features_v2(
     for name in STEP_BOOLEAN:
         feats.append(1.0 if step_state[name] else 0.0)
 
-    # [51..61] condition one-hot (11 dims; Robust at 61 is 0.0 under external observation)
+    # [51..61] condition one-hot (11 observable conditions including Robust at dim 61)
     cond = step_state["condition"]
     for c in CONDITIONS:
         feats.append(1.0 if cond == c else 0.0)

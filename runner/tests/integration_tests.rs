@@ -66,7 +66,7 @@ fn sample_recipe_and_crafter(
         is_cosmic: ssh_charges > 0 || mm_charges > 0,
         can_hq: !is_expert,
         conditions_flag: 1523,
-        condition_model: ConditionModel::from_dataset_spec("robust_hmm", &probs, level, 776),
+        condition_model: ConditionModel::from_dataset_spec("expert_markov", &probs, level, 776),
         objective_type: if is_expert {
             ObjectiveType::HardThreshold
         } else {
@@ -211,7 +211,7 @@ fn test_lv50_and_lv100_skill_unlocks() {
 }
 
 #[test]
-fn test_robust_hmm_exact_belief_and_monte_carlo_equivalence() {
+fn test_observable_robust_mechanics_and_monte_carlo_stationary() {
     let mut probs = BTreeMap::new();
     probs.insert("Normal".to_string(), 0.1835);
     probs.insert("Good".to_string(), 0.1331);
@@ -222,68 +222,114 @@ fn test_robust_hmm_exact_belief_and_monte_carlo_equivalence() {
     probs.insert("Primed".to_string(), 0.1092);
     probs.insert("Robust".to_string(), 0.0924);
 
-    let model = ConditionModel::from_dataset_spec("robust_hmm", &probs, 100, 776);
+    let model = ConditionModel::from_dataset_spec("expert_markov", &probs, 100, 776);
+    assert_eq!(model.protocol_name(), "iid");
+    assert_eq!(Condition::ALL.len(), 11);
+    assert_eq!("Robust".parse::<Condition>().unwrap(), Condition::Robust);
+    assert_eq!(Condition::Robust.as_str(), "Robust");
 
-    // 1. Exact analytical Bayesian belief filter check for sturdy_streak = 0..=12
-    let ps = 0.1074f64;
-    let pr = 0.0924f64;
-    let b0_expected = pr / (ps + 2.0 * pr);
-    assert!(
-        (f64::from(model.robust_belief_given_streak(Condition::Sturdy, 0)) - b0_expected).abs()
-            < 1e-6
+    // 1. Deterministic Robust -> Sturdy (100%) transition, symmetric with GoodOmen -> Good
+    assert_eq!(
+        model.next_distribution(Condition::Robust),
+        vec![(Condition::Sturdy, 1.0)]
     );
-    let mut b_rec = 0.0f64;
-    for k in 1..=12u8 {
-        let num = (1.0 - b_rec) * pr;
-        let den = (1.0 - b_rec) * (ps + pr) + b_rec;
-        b_rec = num / den;
-        let got = f64::from(model.robust_belief_given_streak(Condition::Sturdy, k));
-        assert!(
-            (got - b_rec).abs() < 1e-6,
-            "belief mismatch at streak {k}: {got} vs {b_rec}"
-        );
+    for u in [0.0f32, 0.25, 0.5, 0.999] {
+        assert_eq!(model.sample_next(Condition::Robust, u), Condition::Sturdy);
     }
 
-    // 2. Monte Carlo 200k-step stationary distribution check
+    // 2. Current-step physics: Robust halves durability cost identically to Sturdy (with WasteNot stacking),
+    //    while keeping 1.0x progress/quality, normal CP cost, and normal success rate.
+    let (recipe, crafter) = sample_recipe_and_crafter(100, 100, true, false, true, false, 0, 0);
+    let mut s_robust = SimState::initial(&recipe, &crafter);
+    s_robust.condition = Condition::Robust;
+    let mut s_sturdy = s_robust;
+    s_sturdy.condition = Condition::Sturdy;
+    let mut s_normal = s_robust;
+    s_normal.condition = Condition::Normal;
+
+    for act in [
+        Action::BasicSynthesis,
+        Action::Groundwork,
+        Action::PrudentTouch,
+        Action::PreparatoryTouch,
+        Action::RapidSynthesis,
+        Action::BasicTouch,
+        Action::MasterMend,
+    ] {
+        assert_eq!(
+            SimEngine::durability_cost(&s_robust, act),
+            SimEngine::durability_cost(&s_sturdy, act),
+            "Robust durability cost must match Sturdy for {act:?}"
+        );
+        assert_eq!(
+            SimEngine::cp_cost(&s_robust, act),
+            SimEngine::cp_cost(&s_normal, act)
+        );
+        assert_eq!(
+            SimEngine::success_rate(&s_robust, act),
+            SimEngine::success_rate(&s_normal, act)
+        );
+        assert_eq!(
+            SimEngine::progress_gain(&s_robust, &crafter, act),
+            SimEngine::progress_gain(&s_normal, &crafter, act)
+        );
+        assert_eq!(
+            SimEngine::quality_gain(&s_robust, &recipe, &crafter, act),
+            SimEngine::quality_gain(&s_normal, &recipe, &crafter, act)
+        );
+    }
+    assert_eq!(SimEngine::durability_cost(&s_robust, Action::BasicSynthesis), 5);
+    assert_eq!(SimEngine::durability_cost(&s_robust, Action::Groundwork), 10);
+    assert_eq!(SimEngine::durability_cost(&s_robust, Action::PrudentTouch), 3);
+
+    s_robust.buffs.waste_not = 4;
+    assert_eq!(SimEngine::durability_cost(&s_robust, Action::BasicSynthesis), 3);
+    assert_eq!(SimEngine::durability_cost(&s_robust, Action::Groundwork), 5);
+    s_robust.buffs.trained_perfection_active = true;
+    assert_eq!(SimEngine::durability_cost(&s_robust, Action::Groundwork), 0);
+
+    // 3. Monte Carlo 200k-step stationary distribution check for observable Robust -> Sturdy (100%)
     let mut rng = SplitMix64::new(987654321);
     let n_steps = 200_000usize;
     let mut cond = Condition::Normal;
-    let mut streak = 0u8;
+    let mut robust_cnt = 0usize;
     let mut sturdy_cnt = 0usize;
-    let mut after_streak1_total = 0usize;
-    let mut after_streak1_sturdy = 0usize;
+    let mut after_robust_total = 0usize;
+    let mut after_robust_sturdy = 0usize;
 
     for _ in 0..n_steps {
-        let was_streak1 = cond == Condition::Sturdy && streak == 1;
-        let next = model.sample_next(cond, streak, rng.next_f32());
-        if was_streak1 {
-            after_streak1_total += 1;
+        let was_robust = cond == Condition::Robust;
+        let next = model.sample_next(cond, rng.next_f32());
+        if was_robust {
+            after_robust_total += 1;
             if next == Condition::Sturdy {
-                after_streak1_sturdy += 1;
+                after_robust_sturdy += 1;
             }
         }
-        if next == Condition::Sturdy {
-            sturdy_cnt += 1;
-            streak = streak.saturating_add(1).min(12);
-        } else {
-            streak = 0;
+        match next {
+            Condition::Robust => robust_cnt += 1,
+            Condition::Sturdy => sturdy_cnt += 1,
+            _ => {}
         }
         cond = next;
     }
 
-    let expected_marginal_sturdy = (ps + 2.0 * pr) / (1.0 + pr); // ~0.26748
-    let emp_marginal_sturdy = sturdy_cnt as f64 / n_steps as f64;
-    assert!(
-        (emp_marginal_sturdy - expected_marginal_sturdy).abs() < 0.005,
-        "empirical marginal Sturdy {emp_marginal_sturdy:.5} != theoretical {expected_marginal_sturdy:.5}"
-    );
+    assert!(after_robust_total > 10_000);
+    assert_eq!(after_robust_sturdy, after_robust_total);
 
-    let b1 = pr / (ps + pr);
-    let expected_p_s_given_k1 = b1 + (1.0 - b1) * (ps + pr); // ~0.5698
-    let emp_p_s_given_k1 = after_streak1_sturdy as f64 / after_streak1_total as f64;
+    let ps = 0.1074f64;
+    let pr = 0.0924f64;
+    let expected_pi_robust = pr / (1.0 + pr); // ~0.08458
+    let expected_pi_sturdy = (ps + pr) / (1.0 + pr); // ~0.18290
+    let emp_pi_robust = robust_cnt as f64 / n_steps as f64;
+    let emp_pi_sturdy = sturdy_cnt as f64 / n_steps as f64;
     assert!(
-        (emp_p_s_given_k1 - expected_p_s_given_k1).abs() < 0.01,
-        "empirical P(Sturdy|streak=1) {emp_p_s_given_k1:.5} != theoretical {expected_p_s_given_k1:.5}"
+        (emp_pi_robust - expected_pi_robust).abs() < 0.005,
+        "empirical pi(Robust) {emp_pi_robust:.5} != theoretical {expected_pi_robust:.5}"
+    );
+    assert!(
+        (emp_pi_sturdy - expected_pi_sturdy).abs() < 0.005,
+        "empirical pi(Sturdy) {emp_pi_sturdy:.5} != theoretical {expected_pi_sturdy:.5}"
     );
 }
 
@@ -449,7 +495,7 @@ fn test_load_real_dataset_all_56_recipes_both_profiles() {
     }
 
     // Verify specific recipes:
-    // - 7.55 Waterway uses robust_hmm & min_quality=31500
+    // - 7.55 Waterway uses 11-state observable Robust (expert_markov -> iid) & min_quality=31500
     let opts = CaseResolutionOptions {
         profile: "era_bis".to_string(),
         max_steps: 250,
@@ -464,7 +510,21 @@ fn test_load_real_dataset_all_56_recipes_both_profiles() {
         .find(|(_, r)| r.id == "dt_7_55_aqueduct_5star")
         .unwrap();
     let res_ww = ds.resolve_recipe(ww.0, ww.1, &opts).unwrap();
-    assert_eq!(res_ww.recipe_spec.condition_model.protocol_name(), "robust_hmm");
+    assert_eq!(res_ww.recipe_spec.condition_model.protocol_name(), "iid");
+    assert_eq!(
+        res_ww
+            .recipe_spec
+            .condition_model
+            .next_distribution(Condition::Robust),
+        vec![(Condition::Sturdy, 1.0)]
+    );
+    assert!(
+        res_ww
+            .protocol_case
+            .recipe
+            .condition_probs
+            .contains_key("Robust")
+    );
     assert_eq!(res_ww.recipe_spec.min_quality, 31500);
     assert_eq!(res_ww.recipe_spec.objective_type, ObjectiveType::HardThreshold);
 
@@ -724,11 +784,11 @@ t1.join(); t2.join()
 }
 
 #[test]
-fn test_all_four_condition_models_and_qa_trait() {
+fn test_all_three_condition_models_and_qa_trait() {
     // 1. deterministic_normal always yields Normal
     let det = ConditionModel::from_dataset_spec("deterministic_normal", &BTreeMap::new(), 100, 776);
     for c in Condition::ALL {
-        assert_eq!(det.sample_next(c, 0, 0.42), Condition::Normal);
+        assert_eq!(det.sample_next(c, 0.42), Condition::Normal);
         assert_eq!(det.sample_fresh(0.42), Condition::Normal);
     }
 
@@ -739,9 +799,9 @@ fn test_all_four_condition_models_and_qa_trait() {
     std_probs.insert("Excellent".to_string(), 0.04);
 
     let std_lv50 = ConditionModel::from_dataset_spec("standard_markov", &std_probs, 50, 50);
-    assert_eq!(std_lv50.sample_next(Condition::Excellent, 0, 0.5), Condition::Poor);
-    assert_eq!(std_lv50.sample_next(Condition::Poor, 0, 0.5), Condition::Normal);
-    assert_eq!(std_lv50.sample_next(Condition::Good, 0, 0.5), Condition::Normal);
+    assert_eq!(std_lv50.sample_next(Condition::Excellent, 0.5), Condition::Poor);
+    assert_eq!(std_lv50.sample_next(Condition::Poor, 0.5), Condition::Normal);
+    assert_eq!(std_lv50.sample_next(Condition::Good, 0.5), Condition::Normal);
     let p_lv50 = std_lv50.to_protocol_probs();
     assert!((p_lv50["Good"] - 0.20).abs() < 1e-6);
 
@@ -751,14 +811,16 @@ fn test_all_four_condition_models_and_qa_trait() {
     assert!((p_lv100["Good"] - 0.25).abs() < 1e-6);
     assert!((p_lv100["Normal"] - 0.71).abs() < 1e-6);
 
-    // 3. iid / expert_markov: GoodOmen -> Good (100%)
+    // 3. iid / expert_markov: GoodOmen -> Good (100%) and Robust -> Sturdy (100%)
     let mut exp_probs = BTreeMap::new();
-    exp_probs.insert("Normal".to_string(), 0.50);
-    exp_probs.insert("Good".to_string(), 0.25);
-    exp_probs.insert("GoodOmen".to_string(), 0.25);
+    exp_probs.insert("Normal".to_string(), 0.40);
+    exp_probs.insert("Good".to_string(), 0.20);
+    exp_probs.insert("GoodOmen".to_string(), 0.20);
+    exp_probs.insert("Robust".to_string(), 0.20);
     let iid = ConditionModel::from_dataset_spec("expert_markov", &exp_probs, 100, 776);
     assert_eq!(iid.protocol_name(), "iid");
-    assert_eq!(iid.sample_next(Condition::GoodOmen, 0, 0.99), Condition::Good);
+    assert_eq!(iid.sample_next(Condition::GoodOmen, 0.99), Condition::Good);
+    assert_eq!(iid.sample_next(Condition::Robust, 0.99), Condition::Sturdy);
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -1055,50 +1117,53 @@ fn test_orb_model_override_dataset_vs_community() {
                 assert!((p_cm["Good"] - 0.20).abs() < 1e-5);
                 assert!((p_cm["Excellent"] - 0.04).abs() < 1e-5);
             }
-            // flag=1523 expert recipes: robust_hmm -> memoryless community i.i.d. without 2-turn persistence
-            "dt_7_41_cosmic_oizys_explus_iii" | "dt_7_55_aqueduct_5star" => {
-                assert_eq!(c_ds.recipe_spec.condition_model.protocol_name(), "robust_hmm");
-                assert!(c_ds.recipe_spec.condition_model.tracks_sturdy_streak());
-                assert!(
+            // flag=1523 expert recipes:
+            // - 7.41 Oizys EX+ III already uses community r/ffxiv row 16 weights in dataset -> unchanged under community override
+            // - 7.55 Waterway uses cn_live_755 weights in dataset -> overridden to community r/ffxiv row 16 weights under community override
+            // Both preserve conditions_flag=1523 and 11-state observable Robust (Robust -> Sturdy 100%).
+            "dt_7_41_cosmic_oizys_explus_iii" => {
+                assert_eq!(c_ds.recipe_spec.conditions_flag, 1523);
+                assert_eq!(c_cm.recipe_spec.conditions_flag, 1523);
+                assert_eq!(c_cm.orb_override_applied, None);
+                assert_eq!(c_ds.recipe_spec.condition_model, c_cm.recipe_spec.condition_model);
+                let p_ds = c_ds.recipe_spec.condition_model.to_protocol_probs();
+                assert!((p_ds["Sturdy"] - 0.08).abs() < 1e-5);
+                assert!((p_ds["Robust"] - 0.10).abs() < 1e-5);
+                assert_eq!(
                     c_ds.recipe_spec
                         .condition_model
-                        .robust_belief_given_streak(Condition::Sturdy, 1)
-                        > 0.40
+                        .next_distribution(Condition::Robust),
+                    vec![(Condition::Sturdy, 1.0)]
                 );
-
+            }
+            "dt_7_55_aqueduct_5star" => {
+                assert_eq!(c_ds.recipe_spec.condition_model.protocol_name(), "iid");
                 assert_eq!(c_ds.recipe_spec.conditions_flag, 1523);
                 assert_eq!(c_ds.protocol_case.recipe.conditions_flag, 1523);
-                assert_eq!(c_cm.orb_override_applied, Some("community_flag1523_iid"));
-                assert_eq!(c_cm.recipe_spec.conditions_flag, 499);
-                assert_eq!(c_cm.protocol_case.recipe.conditions_flag, 499);
+                let p_ds = c_ds.recipe_spec.condition_model.to_protocol_probs();
+                assert!((p_ds["Normal"] - 0.1835).abs() < 1e-5);
+                assert!((p_ds["Sturdy"] - 0.1074).abs() < 1e-5);
+                assert!((p_ds["Robust"] - 0.0924).abs() < 1e-5);
+
+                assert_eq!(c_cm.orb_override_applied, Some("community_flag1523"));
+                assert_eq!(c_cm.recipe_spec.conditions_flag, 1523);
+                assert_eq!(c_cm.protocol_case.recipe.conditions_flag, 1523);
                 assert_eq!(c_cm.recipe_spec.condition_model.protocol_name(), "iid");
-                assert!(!c_cm.recipe_spec.condition_model.tracks_sturdy_streak());
-                assert_eq!(
-                    c_cm.recipe_spec
-                        .condition_model
-                        .robust_belief_given_streak(Condition::Sturdy, 1),
-                    0.0
-                );
                 let p_cm = c_cm.recipe_spec.condition_model.to_protocol_probs();
-                assert!(!p_cm.contains_key("Robust"));
                 assert!((p_cm["Normal"] - 0.20).abs() < 1e-5);
                 assert!((p_cm["Good"] - 0.12).abs() < 1e-5);
                 assert!((p_cm["Centered"] - 0.15).abs() < 1e-5);
-                assert!((p_cm["Sturdy"] - 0.18).abs() < 1e-5);
+                assert!((p_cm["Sturdy"] - 0.08).abs() < 1e-5);
                 assert!((p_cm["Pliant"] - 0.15).abs() < 1e-5);
                 assert!((p_cm["Malleable"] - 0.10).abs() < 1e-5);
                 assert!((p_cm["Primed"] - 0.10).abs() < 1e-5);
-                // Memoryless check: P(Sturdy | Sturdy, streak=1) == 0.18 (not ~0.57)
-                let next_dist = c_cm
-                    .recipe_spec
-                    .condition_model
-                    .next_distribution(Condition::Sturdy, 1);
-                let p_sturdy_after_sturdy = next_dist
-                    .iter()
-                    .find(|(c, _)| *c == Condition::Sturdy)
-                    .map(|(_, p)| *p)
-                    .unwrap();
-                assert!((p_sturdy_after_sturdy - 0.18).abs() < 1e-5);
+                assert!((p_cm["Robust"] - 0.10).abs() < 1e-5);
+                assert_eq!(
+                    c_cm.recipe_spec
+                        .condition_model
+                        .next_distribution(Condition::Robust),
+                    vec![(Condition::Sturdy, 1.0)]
+                );
             }
             // Non-1523 community expert recipes remain unchanged
             "shb_5_21_ishgard_p2_expert" | "dt_7_21_cosmic_moon_explus_iii" => {
@@ -1110,21 +1175,15 @@ fn test_orb_model_override_dataset_vs_community() {
 
         if c_cm.orb_override_applied == Some("community_standard_markov") {
             std_overridden += 1;
-        } else if c_cm.orb_override_applied == Some("community_flag1523_iid") {
+        } else if c_cm.orb_override_applied == Some("community_flag1523") {
             flag1523_overridden += 1;
         }
     }
 
     assert_eq!(std_overridden, 17, "expected all 17 6.x/7.x cn_live_755 regular recipes to be overridden");
-    let expected_flag1523 = ds
-        .recipes
-        .iter()
-        .filter(|r| r.effective_conditions_flag.unwrap_or(r.conditions_flag) == 1523)
-        .count();
-    assert!(expected_flag1523 >= 2);
     assert_eq!(
-        flag1523_overridden, expected_flag1523,
-        "expected all flag=1523 Robust HMM recipes to be overridden"
+        flag1523_overridden, 1,
+        "expected only cn_live_755 Waterway flag=1523 recipe to be overridden to community row 16 weights"
     );
 
     // Pre-QA Lv50 crafter on a cn_live_755 standard recipe under community override gets 76/20/4%

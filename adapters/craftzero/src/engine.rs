@@ -421,9 +421,9 @@ mod tests {
     }
 
     #[test]
-    fn sturdy_never_leaks_to_robust() {
+    fn observable_conditions_include_robust() {
         assert_eq!(parse_observable_condition("Sturdy"), Some(Condition::Sturdy));
-        assert_eq!(parse_observable_condition("Robust"), None);
+        assert_eq!(parse_observable_condition("Robust"), Some(Condition::Robust));
     }
 
     #[test]
@@ -464,7 +464,7 @@ mod tests {
                 is_cosmic: false,
                 can_hq: false,
                 conditions_flag: 1523,
-                condition_model: Some("robust_hmm".to_string()),
+                condition_model: Some("expert_markov".to_string()),
                 condition_probs: Some(probs),
                 stellar_steady_hand_charges: 0,
                 material_miracle_charges: 0,
@@ -492,15 +492,14 @@ mod tests {
         assert_eq!(ctx.base_progress, 324);
         assert_eq!(ctx.base_quality, 344);
 
-        // Verify Sturdy state with sturdy_streak=1 maps strictly to Condition::Sturdy (5).
+        // Verify observable Robust maps directly to Condition::Robust (10) and Sturdy maps to Condition::Sturdy (5).
         let state_payload = StepStatePayload {
             step: 1,
             durability: 60,
             progress: 0,
             quality: 0,
             cp: 776,
-            condition: "Sturdy".to_string(),
-            sturdy_streak: 1,
+            condition: "Robust".to_string(),
             steady_hand_left: 0,
             steady_hand_charges: 0,
             material_miracle_left: 0,
@@ -516,11 +515,18 @@ mod tests {
         };
         let st = map_step_state(&state_payload, &ctx, 1).expect("map state");
         assert_eq!(st.step, 0);
-        assert_eq!(st.condition, Condition::Sturdy as u8);
+        assert_eq!(st.condition, Condition::Robust as u8);
         assert!(!st.trained_perfection_used);
         assert!(!st.heart_and_soul_used);
         assert!(!st.quick_innovation_used);
         assert_eq!(st.careful_obs_used, 0);
+
+        let sturdy_payload = StepStatePayload {
+            condition: "Sturdy".to_string(),
+            ..state_payload
+        };
+        let st_sturdy = map_step_state(&sturdy_payload, &ctx, 1).expect("map sturdy state");
+        assert_eq!(st_sturdy.condition, Condition::Sturdy as u8);
 
         // Invalid level < 1 must be rejected.
         case.crafter.level = 0;

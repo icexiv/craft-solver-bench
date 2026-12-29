@@ -12,7 +12,7 @@
     "local_craftzero_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
     "condition_probabilities": {
       "expert_community_table": "r/ffxiv 'The precise odds of expert recipe conditions' (gid=1704064263 via CraftZero datagen/src/craftzero/sim/conditions.py)",
-      "standard_6x_7x_and_waterway_755_live_hmm": "icexiv-craft crates/craft-sim/src/sim.rs CalibratedOrbModel::cn_live_755 (Lv90-100 6.x/7.x standard 86/12/2% and 7.55 Waterway 2-turn Robust HMM Bayesian shrinkage; raw CN 7.55 capture logs are external to this repo, so main results are paired with --suite community / --orb-model-override community sensitivity controls to verify ranking stability)"
+      "standard_6x_7x_and_waterway_755_live": "icexiv-craft crates/craft-sim/src/sim.rs CalibratedOrbModel::cn_live_755 (Lv90-100 6.x/7.x standard 86/12/2% and 7.55 Waterway flag=1523 fresh-draw Bayesian shrinkage for 11-state observable Robust; raw CN 7.55 capture logs are external to this repo, so main results are paired with --suite community / --orb-model-override community sensitivity controls to verify ranking stability)"
     }
   },
   "condition_bit_definitions": {
@@ -63,8 +63,7 @@
   },
   "condition_transition_rules": {
     "standard_markov": "Normal draws from {Normal, Good, Excellent}; Good -> Normal (100%); Excellent -> Poor (100%); Poor -> Normal (100%). Note: when player_level >= 63 on Lv50-60 recipes (e.g. current_lv100 profile), Quality Assurance trait raises Good odds to 25% (or 12% for rlvl>=560).",
-    "expert_markov": "Fresh step draws from condition_probs; GoodOmen -> Good (100%) on next step; no Poor state.",
-    "robust_2turn_hmm": "Fresh step draws from condition_probs (Normal/Good/Centered/Sturdy/Pliant/Malleable/Primed/Robust). Drawing Robust yields visible Sturdy on current step AND forces visible Sturdy (100%) on the immediately following step before returning to fresh draw."
+    "expert_markov": "Fresh step draws from condition_probs; GoodOmen -> Good (100%) and Robust -> Sturdy (100%) on next step; Robust halves current-step durability cost identically to Sturdy; no Poor state."
   },
   "seed_protocol": {
     "version": 2,
@@ -366,7 +365,7 @@
       "patches": [
         "7.55"
       ],
-      "description": "7.55 100级5星高难（rLvl=776, ConditionsFlag=1523 含两回合 Robust 强结实、无好兆头），RequiredQuality=31500/31520 满品必成、不满品炸锅。",
+      "description": "7.55 100级5星高难（rLvl=776, ConditionsFlag=1523 含可观测 Robust 强韧球、Robust->Sturdy 100% 确定转移、无好兆头），RequiredQuality=31500/31520 满品必成、不满品炸锅。",
       "recipe_ids": [
         "dt_7_55_aqueduct_5star"
       ]
@@ -4778,7 +4777,7 @@
       "always_collectable": false,
       "conditions_flag": 1523,
       "effective_conditions_flag": 1523,
-      "condition_transition_model": "robust_2turn_hmm",
+      "condition_transition_model": "expert_markov",
       "condition_probs": {
         "Normal": 0.2,
         "Good": 0.12,
@@ -5227,7 +5226,7 @@
       "always_collectable": false,
       "conditions_flag": 1523,
       "effective_conditions_flag": 1523,
-      "condition_transition_model": "robust_2turn_hmm",
+      "condition_transition_model": "expert_markov",
       "condition_probs": {
         "Normal": 0.1835,
         "Good": 0.1331,
@@ -5238,7 +5237,7 @@
         "Primed": 0.1092,
         "Robust": 0.0924
       },
-      "condition_probs_source": "icexiv-craft:cn_live_755_robust_hmm (Bayesian Dirichlet shrinkage, EXD prior M=150 + CN 7.55 N_fresh=720.5)",
+      "condition_probs_source": "icexiv-craft:cn_live_755 (Bayesian Dirichlet shrinkage fresh-draw weights for 11-state observable Robust, EXD prior M=150 + CN 7.55 N_fresh=720.5)",
       "can_hq": false,
       "is_specialist_required": false,
       "secret_recipe_book": "Master Blacksmith XII",

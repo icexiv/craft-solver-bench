@@ -69,7 +69,7 @@ impl SimEngine {
         }
     }
 
-    /// Effective durability cost accounting for `TrainedPerfection`, `WasteNot`, and `Sturdy`.
+    /// Effective durability cost accounting for `TrainedPerfection`, `WasteNot`, and `Sturdy`/`Robust`.
     pub fn durability_cost(state: &SimState, action: Action) -> u16 {
         let base = action.base_durability_cost();
         if base == 0 {
@@ -83,7 +83,7 @@ impl SimEngine {
         } else {
             base
         };
-        if state.condition == Condition::Sturdy {
+        if matches!(state.condition, Condition::Sturdy | Condition::Robust) {
             after_wn.div_ceil(2)
         } else {
             after_wn
@@ -264,7 +264,8 @@ impl SimEngine {
             | Condition::Pliant
             | Condition::Malleable
             | Condition::Primed
-            | Condition::GoodOmen => 4,
+            | Condition::GoodOmen
+            | Condition::Robust => 4,
             Condition::Good => {
                 if crafter.splendorous_good_bonus {
                     7
@@ -498,31 +499,12 @@ impl SimEngine {
             _ => {}
         }
 
-        // 8. Condition & observable sturdy_streak update
-        let miracle_rolled = action == Action::MaterialMiracle || state.material_miracle_left > 0;
-        if action == Action::MaterialMiracle {
+        // 8. Condition update
+        if action == Action::MaterialMiracle
+            || action == Action::CarefulObservation
+            || action.advances_step()
+        {
             next.condition = next_condition;
-            next.sturdy_streak = 0;
-        } else if action == Action::CarefulObservation {
-            next.condition = next_condition;
-            next.sturdy_streak = if !miracle_rolled
-                && recipe.condition_model.tracks_sturdy_streak()
-                && next_condition == Condition::Sturdy
-            {
-                1
-            } else {
-                0
-            };
-        } else if action.advances_step() {
-            next.condition = next_condition;
-            next.sturdy_streak = if !miracle_rolled
-                && recipe.condition_model.tracks_sturdy_streak()
-                && next_condition == Condition::Sturdy
-            {
-                state.sturdy_streak.saturating_add(1).min(12)
-            } else {
-                0
-            };
         }
 
         Some(ActionOutcome {
@@ -560,9 +542,7 @@ impl SimEngine {
             } else if action == Action::CarefulObservation {
                 recipe.condition_model.sample_fresh(u)
             } else {
-                recipe
-                    .condition_model
-                    .sample_next(state.condition, state.sturdy_streak, u)
+                recipe.condition_model.sample_next(state.condition, u)
             }
         };
 

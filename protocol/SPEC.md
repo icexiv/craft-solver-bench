@@ -10,11 +10,10 @@
 
 ## 1. 规范枚举名称
 
-### 1.1 状态球（10 种可观测球色）
-`Normal`, `Good`, `Excellent`, `Poor`, `Centered`, `Sturdy`, `Pliant`, `Malleable`, `Primed`, `GoodOmen`
+### 1.1 状态球（11 种可观测球色）
+`Normal`, `Good`, `Excellent`, `Poor`, `Centered`, `Sturdy`, `Pliant`, `Malleable`, `Primed`, `GoodOmen`, `Robust`
 
-> 注意：对于含 `Robust`（bit 10）的 7.x 配方，权威模拟器使用 `RobustHmm` 维护隐藏强结实状态，但传给所有求解器的 `state.condition` 统一为玩家可观测的 `"Sturdy"`，并同步透传可观测的 `state.sturdy_streak`（连续结实步数）。严禁泄露隐藏强结实标记。
-> 在默认 `--orb-model-override dataset` 模式下，`case.recipe.condition_probs` 仍包含 `"Robust"` 键作为先验分布参数（非隐藏状态）；在 `--orb-model-override community` 模式下，`"Robust"` 键被移除且 `case.recipe.conditions_flag` 同步清除 bit 10（`1523 -> 499`）。
+> 说明：`Robust`（强韧 / bit 10 = 1024）是 FF14 7.x 真实独立可观测状态球，当步效果与 `Sturdy` 相同（耐久消耗减半、向上取整），且下一步 100% 确定性转移至 `Sturdy`（与 `GoodOmen -> Good` 对称）。`runner/` 与协议直接透传真实可观测 `"Robust"`，不隐藏为 `"Sturdy"`，亦不再发送 `sturdy_streak`。
 
 ### 1.2 动作名（FF14 英文 PascalCase，38 种）
 - **35 核心动作**：
@@ -60,7 +59,7 @@
     "is_cosmic": false,
     "can_hq": false,
     "conditions_flag": 1523,
-    "condition_model": "robust_hmm",
+    "condition_model": "iid",
     "condition_probs": {
       "Centered": 0.1341,
       "Good": 0.1331,
@@ -92,22 +91,21 @@
 
 > 字段类型与约束：
 > - `case.highlight_zone` 为可空字符串（`string | null`），非重点聚焦区配方为 `null`。
-> - `case.recipe.condition_probs` 为 `map<string, number>`，键名来自 10 种可观测球色；在 `dataset` 口径的 `robust_hmm` 配方中还会包含 `"Robust"` 键（表示 2 回合强结实新抽先验权重）。
+> - `case.recipe.condition_probs` 为 `map<string, number>`，键名来自 11 种可观测球色（`Poor` 由 `Excellent` 确定性触发，不参与随机抽样；`GoodOmen -> Good` 与 `Robust -> Sturdy` 均为 100% 确定性转移）。
 > - 默认 `max_steps` 为 `250`（仅作防死循环的极端安全护栏，避免截断真实游戏中合法的百步内长局）。评测输出 JSON 在 `meta.max_steps` 中记录本次步数上限，并在每道配方结果中记录 `max_steps_hits`（触发上限的局数）。
 
 ### 2.1 球色分布覆盖模式（`--orb-model-override <dataset|community>`）
 
-默认 `--orb-model-override dataset` 使用数据集原始校准分布。为支持脱离 `icexiv-craft:cn_live_755` 校准与 2 回合 `Robust` HMM 假设的敏感性对照，`bench-runner` 支持 `--orb-model-override community`（记录在 `meta.orb_model_override` 中），其精确覆盖规则如下：
+默认 `--orb-model-override dataset` 使用数据集原始校准分布。为支持脱离 `icexiv-craft:cn_live_755` 校准权重的敏感性对照，`bench-runner` 支持 `--orb-model-override community`（记录在 `meta.orb_model_override` 中），其精确覆盖规则如下：
 
 1. **常规 6.x / 7.x 配方（原 `cn_live_755` 86 / 12 / 2% `standard_markov`）**：
    - 覆盖为经典社区 / Teamcraft 常规 `standard_markov` 分布（`Good -> Normal`、`Excellent -> Poor -> Normal`）：
      - 工匠等级 `>= 63`（含「品质保证」特性，6.x/7.x 默认）：`Normal: 0.71`, `Good: 0.25`, `Excellent: 0.04`（与 4.x/5.x 数据集及 Teamcraft/Ruri 一致）。
      - 工匠等级 `< 63`（无「品质保证」特性）：`Normal: 0.76`, `Good: 0.20`, `Excellent: 0.04`（与 2.x/3.x 数据集一致）。
-2. **含 `Robust`（bit 10）的 `flag=1523` 高难配方（如 7.41 Oizys EX+ III、7.55 损毁的水道）**：
-   - 关闭 2 回合 `RobustHmm` 隐状态链（`condition_model` 改为 `"iid"`，禁用 `sturdy_streak` 连续追踪，移除 `condition_probs` 中的 `"Robust"` 键，并同步清除下发 `conditions_flag` 的 bit 10：`1523 -> 499`）。
-   - 改用经典社区 r/ffxiv（`gid=1704064263` row 16 / Artisan）`flag=1523` 分布的无记忆独立同分布（i.i.d.）抽样（`Robust = 0.10` 合并入可观测 `Sturdy = 0.08 + 0.10 = 0.18`）：
-     - `Normal: 0.20`, `Good: 0.12`, `Centered: 0.15`, `Sturdy: 0.18`, `Pliant: 0.15`, `Malleable: 0.10`, `Primed: 0.10`（总和 `1.00`）。
-   - 其余非 1523 社区高难表配方（`expert_markov`）与 2.x–5.x 常规配方保持不变。
+2. **使用 `cn_live_755` 权重的 `flag=1523` 高难配方（如 7.55 损毁的水道）**：
+   - 保持真实 11 态可观测 `Robust` 机制不变（`conditions_flag = 1523`、`Robust -> Sturdy (100%)`），仅将新抽权重覆盖为经典社区 r/ffxiv（`gid=1704064263` row 16 / Artisan / CraftZero / Ruri）`flag=1523` 分布：
+     - `Normal: 0.20`, `Good: 0.12`, `Centered: 0.15`, `Sturdy: 0.08`, `Pliant: 0.15`, `Malleable: 0.10`, `Primed: 0.10`, `Robust: 0.10`（总和 `1.00`）。
+   - 7.41 Oizys EX+ III 在数据集默认即使用上述社区 row 16 权重，其余非 1523 社区高难表配方（`expert_markov`）与 2.x–5.x 常规配方保持不变。
 
 ---
 
@@ -193,7 +191,6 @@
     "quality": 0,
     "cp": 776,
     "condition": "Normal",
-    "sturdy_streak": 0,
     "steady_hand_left": 0,
     "steady_hand_charges": 0,
     "material_miracle_left": 0, // 单位：秒（0..=45）；激活 MaterialMiracle 时置 45，此后每步按动作动画时长扣减 2 或 3 秒

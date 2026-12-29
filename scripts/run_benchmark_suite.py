@@ -6,9 +6,9 @@ Supports three reproducible suites:
   - main        : All 20 solvers x 56 distinct recipes, unified 30 normal / 50 expert
                   episodes, max_steps=250, orb_model=dataset, v2 env-salt -> results/final/
   - community   : 9 core solvers x 56 recipes, 30 normal / 50 expert, max_steps=250,
-                  orb_model=community (no 2-turn Robust HMM) -> results/sensitivity_community/
+                  orb_model=community (classic community weights with 11-state observable Robust) -> results/sensitivity_community/
   - waterway200 : Top 6 solvers x dt_7_55_aqueduct_5star (200 expert episodes, max_steps=250),
-                  both dataset (HMM) and community (no HMM) rounds -> results/waterway_200ep/
+                  both dataset (cn_live_755) and community (r/ffxiv row 16) rounds -> results/waterway_200ep/
 
 Adapts CPU/RAM wave concurrency and shard counts automatically to the host (configurable via
 --max-cores, --max-ram-gib, --raphael-memory-limit-mib) so latency and Peak RSS measurements

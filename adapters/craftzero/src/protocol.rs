@@ -192,8 +192,6 @@ pub struct StepStatePayload {
     pub cp: i32,
     pub condition: String,
     #[serde(default)]
-    pub sturdy_streak: i32,
-    #[serde(default)]
     pub steady_hand_left: u8,
     #[serde(default)]
     pub steady_hand_charges: u8,
@@ -370,7 +368,7 @@ pub fn format_output_action(action: Action, legal_actions: &[String]) -> (String
 }
 
 /// Parse an observable SPEC.md condition string (`step.state.condition`).
-/// Strictly maps the 10 observable conditions — NEVER maps `"Sturdy"` to hidden `Robust`!
+/// Maps all 11 observable FFXIV conditions, including `"Robust"` (bit 10).
 #[must_use]
 pub fn parse_observable_condition(name: &str) -> Option<Condition> {
     let norm: String = name
@@ -390,27 +388,15 @@ pub fn parse_observable_condition(name: &str) -> Option<Condition> {
         "malleable" => Some(Condition::Malleable),
         "primed" => Some(Condition::Primed),
         "goodomen" => Some(Condition::GoodOmen),
+        "robust" => Some(Condition::Robust),
         _ => None,
     }
 }
 
-/// Parse a recipe `condition_probs` key (includes `"Robust"` for the recipe prior table).
+/// Parse a recipe `condition_probs` key (all 11 observable conditions).
 #[must_use]
 pub fn parse_recipe_condition_key(name: &str) -> Option<Condition> {
-    if let Some(c) = parse_observable_condition(name) {
-        return Some(c);
-    }
-    let norm: String = name
-        .trim()
-        .chars()
-        .filter(|c| *c != '_' && *c != ' ')
-        .flat_map(char::to_lowercase)
-        .collect();
-    if norm == "robust" {
-        Some(Condition::Robust)
-    } else {
-        None
-    }
+    parse_observable_condition(name)
 }
 
 #[must_use]
@@ -602,8 +588,7 @@ pub fn build_sim_context(case: &CasePayload) -> Result<SimContext, String> {
 ///
 /// Key invariants:
 /// - `step` is converted from 1-based SPEC.md (`step=1` -> `cz_step=0`, unless `step_base==0`).
-/// - `condition` is strictly mapped from the 10 observable names; `"Sturdy"` ALWAYS maps to
-///   `Condition::Sturdy` (never hidden `Robust`), ignoring `sturdy_streak`.
+/// - `condition` is mapped across all 11 observable FFXIV conditions, including `"Robust"`.
 /// - Level/specialist-gated one-shot flags (`trained_perfection_used`, `heart_and_soul_used`,
 ///   `quick_innovation_used`, `careful_obs_used`) stay `false`/`0` when the crafter does not
 ///   have the skill unlocked, matching CraftZero's exact encoder training distribution.

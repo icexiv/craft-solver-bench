@@ -246,17 +246,6 @@ impl DatasetFile {
                 opts.orb_model_override,
             );
 
-        // When community override removes the 2-turn Robust HMM chain, also clear bit 10 (Robust)
-        // in the protocol conditions_flag (e.g. 1523 -> 499) so flag-based adapters see the same prior.
-        let resolved_conditions_flag = if matches!(
-            orb_override_applied,
-            Some("community_flag1523_iid" | "community_robust_folded_iid")
-        ) {
-            eff_flag & !(1 << 10)
-        } else {
-            eff_flag
-        };
-
         let is_collectable = r.always_collectable
             || matches!(
                 objective,
@@ -286,7 +275,7 @@ impl DatasetFile {
             is_collectable,
             is_cosmic: r.is_cosmic,
             can_hq: r.can_hq,
-            conditions_flag: resolved_conditions_flag,
+            conditions_flag: eff_flag,
             condition_model,
             objective_type: objective,
             stellar_steady_hand_charges: ssh_charges,

@@ -119,7 +119,7 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     specialist: bool,
 
-    /// Optional override for condition transition model (deterministic_normal|iid|standard_markov|robust_hmm)
+    /// Optional override for condition transition model (deterministic_normal|iid|standard_markov)
     #[arg(long)]
     condition_model_override: Option<String>,
 
@@ -131,7 +131,7 @@ struct Cli {
     #[arg(long, default_value_t = false, conflicts_with = "env_salt")]
     random_env_salt: bool,
 
-    /// Orb condition distribution override (dataset = calibrated default, community = classic community standard + memoryless i.i.d. without 2-turn Robust HMM)
+    /// Orb condition distribution override (dataset = calibrated default, community = classic community standard + r/ffxiv row 16 flag=1523 weights with observable Robust)
     #[arg(long, value_enum, default_value_t = OrbModelOverride::Dataset)]
     orb_model_override: OrbModelOverride,
 }

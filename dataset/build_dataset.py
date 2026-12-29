@@ -9,7 +9,7 @@ Extracts and cross-verifies every recipe against:
      HWDCrafterSupply, CollectablesShopItem)
   4. GarlandTools item patch metadata (garlandtools.org)
   5. Community & live-calibrated condition probability tables
-     (r/ffxiv gid=1704064263 via CraftZero conditions.py; CN 7.55 HMM via icexiv-craft)
+     (r/ffxiv gid=1704064263 via CraftZero conditions.py; CN 7.55 live calibration via icexiv-craft)
 """
 
 from __future__ import annotations
@@ -537,9 +537,9 @@ COMMUNITY_EXPERT_PROBS: dict[tuple[int, int, int, int], tuple[str, dict[str, flo
     # 7.51 Auxesia
     (45, 6900, 22100, 995): ("r/ffxiv:gid=1704064263:row8 (Auxesia Mastery II Steady Hand)", _vec(Good=0.12, Sturdy=0.15, Pliant=0.10, Malleable=0.15, Primed=0.10, GoodOmen=0.10)),
     (80, 7400, 26300, 515): ("r/ffxiv:gid=1704064263:row9 (Auxesia Mastery III Miracle)", _vec(Good=0.25, GoodOmen=0.25)),
-    # 7.55 Crumbling Aqueduct (CN 7.55 live-calibrated 2-turn Robust HMM fresh-draw distribution from icexiv-craft)
+    # 7.55 Crumbling Aqueduct (CN 7.55 live-calibrated fresh-draw weights for 11-state observable Robust)
     (60, 11250, 31520, 1523): (
-        "icexiv-craft:cn_live_755_robust_hmm (Bayesian Dirichlet shrinkage, EXD prior M=150 + CN 7.55 N_fresh=720.5)",
+        "icexiv-craft:cn_live_755 (Bayesian Dirichlet shrinkage fresh-draw weights for 11-state observable Robust, EXD prior M=150 + CN 7.55 N_fresh=720.5)",
         {
             "Normal": 0.1835,
             "Good": 0.1331,
@@ -621,7 +621,7 @@ def resolve_condition_probs(
         if key not in COMMUNITY_EXPERT_PROBS:
             raise ValueError(f"Missing verified community/calibrated condition_probs for expert key={key}")
         src, probs = COMMUNITY_EXPERT_PROBS[key]
-        tmodel = "robust_2turn_hmm" if (cond_flag & (1 << 10)) else "expert_markov"
+        tmodel = "expert_markov"
         return cond_flag, probs, tmodel, src
 
     # Special verified case: non-expert Cosmic rlvl=751 has EXD flag=995 but runs 4-color pool in-game
@@ -1167,7 +1167,7 @@ def main() -> None:
             "name": "7.x 损毁的水道高难",
             "expansion": "7.x",
             "patches": ["7.55"],
-            "description": "7.55 100级5星高难（rLvl=776, ConditionsFlag=1523 含两回合 Robust 强结实、无好兆头），RequiredQuality=31500/31520 满品必成、不满品炸锅。",
+            "description": "7.55 100级5星高难（rLvl=776, ConditionsFlag=1523 含可观测 Robust 强韧球、Robust->Sturdy 100% 确定转移、无好兆头），RequiredQuality=31500/31520 满品必成、不满品炸锅。",
             "recipe_ids": [r["id"] for r in built_recipes if r["highlight_zone"] == "7.x 损毁的水道高难"],
         },
     ]
@@ -1186,9 +1186,9 @@ def main() -> None:
             "local_craftzero_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
             "condition_probabilities": {
                 "expert_community_table": "r/ffxiv 'The precise odds of expert recipe conditions' (gid=1704064263 via CraftZero datagen/src/craftzero/sim/conditions.py)",
-                "standard_6x_7x_and_waterway_755_live_hmm": (
+                "standard_6x_7x_and_waterway_755_live": (
                     "icexiv-craft crates/craft-sim/src/sim.rs CalibratedOrbModel::cn_live_755 "
-                    "(Lv90-100 6.x/7.x standard 86/12/2% and 7.55 Waterway 2-turn Robust HMM Bayesian shrinkage; "
+                    "(Lv90-100 6.x/7.x standard 86/12/2% and 7.55 Waterway flag=1523 fresh-draw Bayesian shrinkage for 11-state observable Robust; "
                     "raw CN 7.55 capture logs are external to this repo, so main results are paired with "
                     "--suite community / --orb-model-override community sensitivity controls to verify ranking stability)"
                 ),
@@ -1199,8 +1199,7 @@ def main() -> None:
         },
         "condition_transition_rules": {
             "standard_markov": "Normal draws from {Normal, Good, Excellent}; Good -> Normal (100%); Excellent -> Poor (100%); Poor -> Normal (100%). Note: when player_level >= 63 on Lv50-60 recipes (e.g. current_lv100 profile), Quality Assurance trait raises Good odds to 25% (or 12% for rlvl>=560).",
-            "expert_markov": "Fresh step draws from condition_probs; GoodOmen -> Good (100%) on next step; no Poor state.",
-            "robust_2turn_hmm": "Fresh step draws from condition_probs (Normal/Good/Centered/Sturdy/Pliant/Malleable/Primed/Robust). Drawing Robust yields visible Sturdy on current step AND forces visible Sturdy (100%) on the immediately following step before returning to fresh draw.",
+            "expert_markov": "Fresh step draws from condition_probs; GoodOmen -> Good (100%) and Robust -> Sturdy (100%) on next step; Robust halves current-step durability cost identically to Sturdy; no Poor state.",
         },
         "seed_protocol": {
             "version": 2,

@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-/// The 10 observable crafting conditions in FF14 (NDJSON Protocol v1).
-/// Note: hidden `Robust` (bit 10) is NEVER exposed to solvers; it is observed as `Sturdy` + `sturdy_streak`.
+/// All 11 observable crafting conditions in FF14 (NDJSON Protocol v1).
+/// `Robust` (bit 10 = 1024) has the same current-step half-durability effect as `Sturdy`
+/// and deterministically transitions to `Sturdy` (100%) on the next step (symmetric with `GoodOmen -> Good`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Condition {
     Normal,
@@ -17,10 +18,11 @@ pub enum Condition {
     Malleable,
     Primed,
     GoodOmen,
+    Robust,
 }
 
 impl Condition {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Normal,
         Self::Good,
         Self::Excellent,
@@ -31,6 +33,7 @@ impl Condition {
         Self::Malleable,
         Self::Primed,
         Self::GoodOmen,
+        Self::Robust,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -45,6 +48,7 @@ impl Condition {
             Self::Malleable => "Malleable",
             Self::Primed => "Primed",
             Self::GoodOmen => "GoodOmen",
+            Self::Robust => "Robust",
         }
     }
 }
@@ -70,6 +74,7 @@ impl FromStr for Condition {
             "Malleable" => Ok(Self::Malleable),
             "Primed" => Ok(Self::Primed),
             "GoodOmen" => Ok(Self::GoodOmen),
+            "Robust" => Ok(Self::Robust),
             _ => Err(format!("unknown observable condition: {s}")),
         }
     }
@@ -90,18 +95,17 @@ pub const MATERIAL_MIRACLE_DIST: [(Condition, f32); 6] = [
 #[serde(rename_all = "snake_case")]
 pub enum OrbModelOverride {
     /// Use dataset's default condition transition models and probabilities
-    /// (includes `cn_live_755` 86/12/2% endgame standard & 2-turn `RobustHmm` on flag=1523).
+    /// (includes `cn_live_755` 86/12/2% endgame standard & `cn_live_755` fresh weights on 7.55 Waterway).
     #[default]
     Dataset,
     /// Sensitivity-control community distribution:
     /// 1. Overrides `cn_live_755` endgame regular recipes (`86/12/2%`) back to classic community/Teamcraft
     ///    standard Markov distribution (`Normal 71% / Good 25% / Excellent 4%` for crafter Lv63+ with
     ///    Quality Assurance; `Normal 76% / Good 20% / Excellent 4%` for crafter Lv1–62 pre-QA).
-    /// 2. Disables the unverified 2-turn `Robust` HMM chain on `ConditionsFlag = 1523` expert recipes
-    ///    (and any other `robust_hmm` recipes), replacing it with memoryless i.i.d. sampling using the
-    ///    community r/ffxiv (gid=1704064263 row 16 / Artisan) `flag=1523` weights with `Robust` folded
-    ///    into observable `Sturdy`:
-    ///    `Normal 0.20 / Good 0.12 / Centered 0.15 / Sturdy 0.18 (0.08 + 0.10) / Pliant 0.15 / Malleable 0.10 / Primed 0.10`.
+    /// 2. Overrides `cn_live_755` fresh weights on `ConditionsFlag = 1523` expert recipes (7.55 Waterway)
+    ///    back to classic community r/ffxiv (gid=1704064263 row 16 / Artisan / CraftZero / Ruri) weights,
+    ///    preserving FF14's true 11-state observable `Robust` (`Robust -> Sturdy` 100%):
+    ///    `Normal 0.20 / Good 0.12 / Centered 0.15 / Sturdy 0.08 / Pliant 0.15 / Malleable 0.10 / Primed 0.10 / Robust 0.10`.
     Community,
 }
 
@@ -132,49 +136,40 @@ pub const COMMUNITY_STANDARD_QA: [(Condition, f32); 3] = [
     (Condition::Excellent, 0.04),
 ];
 
-/// Classic community r/ffxiv (gid=1704064263 row 16 / Artisan / Ruri `ExpertProfiles[1523]`) distribution
-/// for `ConditionsFlag = 1523`, converted to memoryless i.i.d. by folding `Robust (0.10)` into observable
-/// `Sturdy (0.08 + 0.10 = 0.18)` and completely removing the 2-turn Robust HMM chain.
+/// Classic community r/ffxiv (gid=1704064263 row 16 / Artisan / CraftZero / Ruri `ExpertProfiles[1523]`)
+/// fresh-draw distribution for `ConditionsFlag = 1523`, with FF14's true 11-state observable `Robust`
+/// (`Robust -> Sturdy` 100% deterministic next-turn transition).
 ///
 /// Exact comparison against dataset defaults:
-/// - 7.55 Aqueduct (`cn_live_755` 2-turn `robust_hmm` fresh-draw):
+/// - 7.55 Aqueduct (`cn_live_755` Bayesian-shrunk fresh-draw weights):
 ///   `Normal=0.1835, Good=0.1331, Centered=0.1341, Sturdy=0.1074, Pliant=0.1458, Malleable=0.0945, Primed=0.1092, Robust=0.0924`
-///   (stationary marginal Sturdy ≈ 0.2675, `P(Sturdy | streak=1) ≈ 0.5698`)
-/// - 7.41 Oizys EX+ III (community row 16 with 2-turn `robust_hmm`):
+///   (stationary `Robust = 0.0924 / 1.0924 ≈ 0.0846`, `Sturdy = 0.1998 / 1.0924 ≈ 0.1829`, combined half-durability `≈ 0.2675`)
+/// - 7.41 Oizys EX+ III & Community override (`COMMUNITY_FLAG1523_PROBS`, r/ffxiv row 16):
 ///   `Normal=0.20, Good=0.12, Centered=0.15, Sturdy=0.08, Pliant=0.15, Malleable=0.10, Primed=0.10, Robust=0.10`
-///   (stationary marginal Sturdy ≈ 0.2545, `P(Sturdy | streak=1) ≈ 0.6356`)
-/// - Community memoryless i.i.d. override (`COMMUNITY_FLAG1523_IID`):
-///   `Normal=0.20, Good=0.12, Centered=0.15, Sturdy=0.18, Pliant=0.15, Malleable=0.10, Primed=0.10`
-///   (sum = 1.00, `tracks_sturdy_streak() == false`, zero 2-turn persistence)
-pub const COMMUNITY_FLAG1523_IID: [(Condition, f32); 7] = [
+///   (stationary `Robust = 0.10 / 1.10 ≈ 0.0909`, `Sturdy = 0.18 / 1.10 ≈ 0.1636`, combined half-durability `≈ 0.2545`)
+pub const COMMUNITY_FLAG1523_PROBS: [(Condition, f32); 8] = [
     (Condition::Normal, 0.20),
     (Condition::Good, 0.12),
     (Condition::Centered, 0.15),
-    (Condition::Sturdy, 0.18),
+    (Condition::Sturdy, 0.08),
     (Condition::Pliant, 0.15),
     (Condition::Malleable, 0.10),
     (Condition::Primed, 0.10),
+    (Condition::Robust, 0.10),
 ];
 
-/// The 4 authoritative condition transition models.
+/// The 3 authoritative condition transition models.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ConditionModel {
     /// Always remains `Normal` (deterministic macro/ablation mode).
     DeterministicNormal,
-    /// Fresh i.i.d. draw on every step (with `Excellent -> Poor` and `GoodOmen -> Good` rules).
-    /// Covers `expert_markov` recipes in the dataset.
+    /// Fresh i.i.d. draw on non-forced steps, with deterministic transitions:
+    /// `Excellent -> Poor (100%)`, `GoodOmen -> Good (100%)`, and `Robust -> Sturdy (100%)`.
+    /// Covers all `expert_markov` recipes (including `flag=1523` observable `Robust`).
     Iid { probs: Vec<(Condition, f32)> },
     /// Standard 4-condition FF14 Markov chain:
     /// `Normal -> from_normal`, `Good -> Normal`, `Excellent -> Poor`, `Poor -> Normal`.
     StandardMarkov { from_normal: Vec<(Condition, f32)> },
-    /// Exact 2-turn `Robust` (bit 10) Hidden Markov Model sampled via exact Bayesian belief filter
-    /// `b(k) = P(h_t = 1 | y_{1:t})` over observable `(Sturdy, sturdy_streak)`, guaranteeing strict
-    /// distributional equivalence with the hidden 2-turn Robust process without ever leaking hidden state.
-    RobustHmm {
-        p_sturdy_fresh: f32,
-        p_robust_fresh: f32,
-        fresh_non_sturdy: Vec<(Condition, f32)>,
-    },
 }
 
 impl ConditionModel {
@@ -183,15 +178,10 @@ impl ConditionModel {
             Self::DeterministicNormal => "deterministic_normal",
             Self::Iid { .. } => "iid",
             Self::StandardMarkov { .. } => "standard_markov",
-            Self::RobustHmm { .. } => "robust_hmm",
         }
     }
 
-    pub fn tracks_sturdy_streak(&self) -> bool {
-        matches!(self, Self::RobustHmm { .. })
-    }
-
-    /// Construct a `ConditionModel` from a model string + raw `condition_probs` map (which may include `"Robust"`).
+    /// Construct a `ConditionModel` from a model string + raw `condition_probs` map.
     pub fn from_dataset_spec(
         model_name: &str,
         raw_probs: &BTreeMap<String, f64>,
@@ -239,44 +229,16 @@ impl ConditionModel {
                 }
             }
 
-            // 2. Disable 2-turn Robust HMM on flag=1523 (and any other robust_hmm recipe),
-            //    converting to memoryless i.i.d. sampling with zero 2-turn Robust persistence.
-            let is_robust_hmm = matches!(model_name, "robust_hmm" | "robust_2turn_hmm")
-                || (effective_conditions_flag & (1 << 10)) != 0;
-            if is_robust_hmm {
-                if effective_conditions_flag == 1523 {
-                    return (
-                        Self::Iid {
-                            probs: COMMUNITY_FLAG1523_IID.to_vec(),
-                        },
-                        Some("community_flag1523_iid"),
-                    );
-                }
-                // Generic fallback for any non-1523 Robust recipe: fold Robust weight into observable Sturdy, memoryless i.i.d.
-                let mut map: BTreeMap<Condition, f32> = BTreeMap::new();
-                for cond in Condition::ALL {
-                    if let Some(&v) = raw_probs.get(cond.as_str()) {
-                        let w = v.max(0.0) as f32;
-                        if w > 0.0 {
-                            *map.entry(cond).or_insert(0.0) += w;
-                        }
-                    }
-                }
-                if let Some(&v) = raw_probs.get("Robust") {
-                    let w = v.max(0.0) as f32;
-                    if w > 0.0 {
-                        *map.entry(Condition::Sturdy).or_insert(0.0) += w;
-                    }
-                }
-                let entries: Vec<(Condition, f32)> = Condition::ALL
-                    .into_iter()
-                    .filter_map(|c| map.get(&c).copied().filter(|&w| w > 0.0).map(|w| (c, w)))
-                    .collect();
+            // 2. Override cn_live_755 weights on flag=1523 expert recipes (e.g. 7.55 Waterway)
+            //    back to classic community r/ffxiv row 16 weights while preserving 11-state observable Robust.
+            if effective_conditions_flag == 1523
+                && !matches_community_flag1523(raw_probs)
+            {
                 return (
                     Self::Iid {
-                        probs: normalize_entries(entries),
+                        probs: COMMUNITY_FLAG1523_PROBS.to_vec(),
                     },
-                    Some("community_robust_folded_iid"),
+                    Some("community_flag1523"),
                 );
             }
         }
@@ -307,40 +269,6 @@ impl ConditionModel {
                 }
                 Self::StandardMarkov {
                     from_normal: normalize_entries(map.into_iter().collect()),
-                }
-            }
-            "robust_hmm" | "robust_2turn_hmm" => {
-                let mut p_sturdy = 0.0f32;
-                let mut p_robust = 0.0f32;
-                let mut non_sturdy: Vec<(Condition, f32)> = Vec::new();
-                // Deterministic canonical order matching Condition::ALL
-                for cond in Condition::ALL {
-                    if let Some(&v) = raw_probs.get(cond.as_str()) {
-                        let w = v.max(0.0) as f32;
-                        if cond == Condition::Sturdy {
-                            p_sturdy = w;
-                        } else if w > 0.0 {
-                            non_sturdy.push((cond, w));
-                        }
-                    }
-                }
-                if let Some(&v) = raw_probs.get("Robust") {
-                    p_robust = v.max(0.0) as f32;
-                }
-                let sum = (p_sturdy
-                    + p_robust
-                    + non_sturdy.iter().map(|(_, w)| *w).sum::<f32>())
-                .max(1e-6);
-                let p_sturdy_fresh = p_sturdy / sum;
-                let p_robust_fresh = p_robust / sum;
-                let fresh_non_sturdy = non_sturdy
-                    .into_iter()
-                    .map(|(c, w)| (c, w / sum))
-                    .collect();
-                Self::RobustHmm {
-                    p_sturdy_fresh,
-                    p_robust_fresh,
-                    fresh_non_sturdy,
                 }
             }
             // "iid" | "expert_markov"
@@ -379,75 +307,19 @@ impl ConditionModel {
                     out.insert(c.as_str().to_string(), f64::from(w));
                 }
             }
-            Self::RobustHmm {
-                p_sturdy_fresh,
-                p_robust_fresh,
-                fresh_non_sturdy,
-            } => {
-                for &(c, w) in fresh_non_sturdy {
-                    out.insert(c.as_str().to_string(), f64::from(w));
-                }
-                if *p_sturdy_fresh > 0.0 {
-                    out.insert("Sturdy".to_string(), f64::from(*p_sturdy_fresh));
-                }
-                if *p_robust_fresh > 0.0 {
-                    out.insert("Robust".to_string(), f64::from(*p_robust_fresh));
-                }
-            }
         }
         out
     }
 
-    /// Exact Bayesian hidden-state posterior `b(k) = P(h_t = 1 | y_{1:t})` for `RobustHmm`
-    /// matching `craft_sim::ConditionWeights::robust_belief_given_streak` bit-for-bit.
-    pub fn robust_belief_given_streak(&self, current: Condition, sturdy_streak: u8) -> f32 {
-        let Self::RobustHmm {
-            p_sturdy_fresh,
-            p_robust_fresh,
-            ..
-        } = self
-        else {
-            return 0.0;
-        };
-        if current != Condition::Sturdy {
-            return 0.0;
-        }
-        let ps = p_sturdy_fresh.max(0.0);
-        let pr = p_robust_fresh.max(0.0);
-        if pr <= 1e-7 {
-            return 0.0;
-        }
-        if sturdy_streak == 0 {
-            let denom = ps + 2.0 * pr;
-            return if denom > 1e-7 {
-                (pr / denom).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-        }
-        let mut b = 0.0f32;
-        let k = sturdy_streak.min(16);
-        for _ in 0..k {
-            let one_minus_b = 1.0 - b;
-            let num = one_minus_b * pr;
-            let den = one_minus_b * (ps + pr) + b;
-            b = if den > 1e-9 {
-                (num / den).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-        }
-        b
-    }
-
-    /// Exact next-condition distribution given current observable condition and `sturdy_streak`.
-    pub fn next_distribution(&self, current: Condition, sturdy_streak: u8) -> Vec<(Condition, f32)> {
+    /// Exact next-condition distribution given current observable condition.
+    pub fn next_distribution(&self, current: Condition) -> Vec<(Condition, f32)> {
         if matches!(self, Self::DeterministicNormal) {
             return vec![(Condition::Normal, 1.0)];
         }
         match current {
             Condition::Excellent => return vec![(Condition::Poor, 1.0)],
             Condition::GoodOmen => return vec![(Condition::Good, 1.0)],
+            Condition::Robust => return vec![(Condition::Sturdy, 1.0)],
             _ => {}
         }
         match self {
@@ -457,72 +329,29 @@ impl ConditionModel {
                 Condition::Good | Condition::Poor => vec![(Condition::Normal, 1.0)],
                 _ => from_normal.clone(),
             },
-            Self::RobustHmm {
-                p_sturdy_fresh,
-                p_robust_fresh,
-                fresh_non_sturdy,
-            } => {
-                let b = self.robust_belief_given_streak(current, sturdy_streak);
-                let one_minus_b = (1.0 - b).max(0.0);
-                let p_s_next =
-                    (b + one_minus_b * (p_sturdy_fresh + p_robust_fresh)).clamp(0.0, 1.0);
-                let mut out = Vec::with_capacity(fresh_non_sturdy.len() + 1);
-                if one_minus_b > 1e-7 {
-                    for &(cond, w) in fresh_non_sturdy {
-                        let p = one_minus_b * w;
-                        if p > 1e-7 {
-                            out.push((cond, p));
-                        }
-                    }
-                }
-                if p_s_next > 1e-7 {
-                    out.push((Condition::Sturdy, p_s_next));
-                }
-                out
-            }
         }
     }
 
-    /// Sample a fresh draw (used by `CarefulObservation`, equivalent to `h = 0`).
+    /// Sample a fresh draw (used by `CarefulObservation`).
     #[inline]
     pub fn sample_fresh(&self, u: f32) -> Condition {
         match self {
             Self::DeterministicNormal => Condition::Normal,
             Self::Iid { probs } => sample_from_slice(probs, u),
             Self::StandardMarkov { from_normal } => sample_from_slice(from_normal, u),
-            Self::RobustHmm {
-                p_sturdy_fresh,
-                p_robust_fresh,
-                fresh_non_sturdy,
-            } => {
-                let p_s_tot = p_sturdy_fresh + p_robust_fresh;
-                if u < p_s_tot {
-                    return Condition::Sturdy;
-                }
-                let mut acc = p_s_tot;
-                for &(cond, prob) in fresh_non_sturdy {
-                    acc += prob;
-                    if u < acc {
-                        return cond;
-                    }
-                }
-                fresh_non_sturdy
-                    .last()
-                    .map(|(c, _)| *c)
-                    .unwrap_or(Condition::Normal)
-            }
         }
     }
 
-    /// Sample next observable condition given `(current, sturdy_streak)` and uniform `u in [0, 1)`.
+    /// Sample next observable condition given `current` and uniform `u in [0, 1)`.
     #[inline]
-    pub fn sample_next(&self, current: Condition, sturdy_streak: u8, u: f32) -> Condition {
+    pub fn sample_next(&self, current: Condition, u: f32) -> Condition {
         if matches!(self, Self::DeterministicNormal) {
             return Condition::Normal;
         }
         match current {
             Condition::Excellent => return Condition::Poor,
             Condition::GoodOmen => return Condition::Good,
+            Condition::Robust => return Condition::Sturdy,
             _ => {}
         }
         match self {
@@ -532,29 +361,6 @@ impl ConditionModel {
                 Condition::Good | Condition::Poor => Condition::Normal,
                 _ => sample_from_slice(from_normal, u),
             },
-            Self::RobustHmm {
-                p_sturdy_fresh,
-                p_robust_fresh,
-                fresh_non_sturdy,
-            } => {
-                let b = self.robust_belief_given_streak(current, sturdy_streak);
-                let one_minus_b = (1.0 - b).max(0.0);
-                let p_s_next = b + one_minus_b * (p_sturdy_fresh + p_robust_fresh);
-                if u < p_s_next {
-                    return Condition::Sturdy;
-                }
-                let mut acc = p_s_next;
-                for &(cond, w) in fresh_non_sturdy {
-                    acc += one_minus_b * w;
-                    if u < acc {
-                        return cond;
-                    }
-                }
-                fresh_non_sturdy
-                    .last()
-                    .map(|(c, _)| *c)
-                    .unwrap_or(Condition::Normal)
-            }
         }
     }
 
@@ -563,6 +369,17 @@ impl ConditionModel {
     pub fn sample_material_miracle(u: f32) -> Condition {
         sample_from_slice(&MATERIAL_MIRACLE_DIST, u)
     }
+}
+
+fn matches_community_flag1523(raw_probs: &BTreeMap<String, f64>) -> bool {
+    if raw_probs.len() != COMMUNITY_FLAG1523_PROBS.len() {
+        return false;
+    }
+    COMMUNITY_FLAG1523_PROBS.iter().all(|&(cond, expected)| {
+        raw_probs
+            .get(cond.as_str())
+            .is_some_and(|&v| (v - f64::from(expected)).abs() <= 1e-4)
+    })
 }
 
 #[inline]

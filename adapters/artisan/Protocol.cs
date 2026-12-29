@@ -446,7 +446,6 @@ internal sealed class StepStateDto
     [JsonPropertyName("quality")] public int Quality { get; set; }
     [JsonPropertyName("cp")] public int Cp { get; set; }
     [JsonPropertyName("condition")] public string? Condition { get; set; }
-    [JsonPropertyName("sturdy_streak")] public int SturdyStreak { get; set; }
     [JsonPropertyName("steady_hand_left")] public int SteadyHandLeft { get; set; }
     [JsonPropertyName("steady_hand_charges")] public int SteadyHandCharges { get; set; }
     [JsonPropertyName("material_miracle_left")] public int MaterialMiracleLeft { get; set; }

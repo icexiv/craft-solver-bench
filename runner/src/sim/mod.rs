@@ -6,7 +6,7 @@ pub mod utility;
 
 pub use action::{ACTION_COUNT, Action};
 pub use condition::{
-    COMMUNITY_FLAG1523_IID, COMMUNITY_STANDARD_PRE_QA, COMMUNITY_STANDARD_QA, Condition,
+    COMMUNITY_FLAG1523_PROBS, COMMUNITY_STANDARD_PRE_QA, COMMUNITY_STANDARD_QA, Condition,
     ConditionModel, MATERIAL_MIRACLE_DIST, OrbModelOverride,
 };
 pub use engine::SimEngine;
