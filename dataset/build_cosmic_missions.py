@@ -797,7 +797,17 @@ def main() -> None:
                 objective_type = "cosmic_collectable"
                 min_quality = 0
                 target_quality = max_qual
-                grade_thresholds = None
+                t0_q = (max_qual * 50 // 1000) * 10
+                t2_q = (max_qual * 85 // 1000) * 10
+                grade_thresholds = {
+                    "type": "cosmic_collectable",
+                    "quality_tiers": [t0_q, t2_q, max_qual],
+                    "min_quality": 0,
+                    "target_quality": max_qual,
+                    "max_quality": max_qual,
+                    "fail_if_below_min": False,
+                    "source": f"CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/{rid}",
+                }
             else:
                 objective_type = "hq_max_quality"
                 min_quality = 0
@@ -835,6 +845,18 @@ def main() -> None:
             )
             if derived_refin is not None:
                 assert 300 % (100 - derived_refin[2]) == 0, f"U{mid} rid={rid}: invalid refin {derived_refin}"
+                # Sync grade_thresholds to exact derived_refin [low*10, high*10, max_quality]
+                t0_q = (max_qual * derived_refin[0] // 1000) * 10
+                t2_q = (max_qual * derived_refin[2] // 1000) * 10
+                grade_thresholds = {
+                    "type": "cosmic_collectable",
+                    "quality_tiers": [t0_q, t2_q, max_qual],
+                    "min_quality": 0,
+                    "target_quality": max_qual,
+                    "max_quality": max_qual,
+                    "fail_if_below_min": False,
+                    "source": f"CN 7.55 EXD CollectablesShopRefine {derived_refin} -> [low*10, high*10, max_quality] for Recipe/{rid}",
+                }
 
             # Verify all 3 profile tiers satisfy RequiredCraftsmanship and RequiredControl
             for pkey in (spec["era_profile"], "current_lv100_175tool", spec["bare_profile"]):
@@ -1097,6 +1119,7 @@ def main() -> None:
             "master_seed": master_seed,
             "domain_env": "mission-runner-env-v2:",
             "domain_solver": "mission-solver-rng-v2:",
+            "domain_hq_roll": "mission-hq-roll-v2:",
             "default_env_salt": 0x4943455849565632,
             "default_env_salt_hex": "0x4943455849565632",
             "episodes_per_mission": episodes_per_mission,

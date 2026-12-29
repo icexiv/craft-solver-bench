@@ -318,7 +318,10 @@
        "supply_items": [{"item_id": 48233, "name_en": "Cosmic Container", "name_zh": "宇宙探索用素材箱", "initial_qty": 1}],
        "deliverables": [{"item_id": 49922, "name_en": "Oizys Quasicoke", "name_zh": "俄匊斯生物焦炭", "required_qty": 1}],
        "recipes": [{"role": "intermediate", "item_id": 49878, "amount_result": 1, "ingredients": [...], "case": {...}}, "..."],
-       "timing_model": {"model_name": "standard_live", "buff_sec": 2.2, "action_sec": 3.2, "craft_overhead_sec": 5.0}
+       "timing_model": {"model_name": "standard_live", "buff_sec": 2.2, "action_sec": 3.2, "craft_overhead_sec": 5.0},
+       "bronze_score": 0,
+       "silver_score": 1000,
+       "gold_score": 1080
      },
      "mission_seed": 123456789
    }
@@ -351,11 +354,16 @@
      "current_stage": 1,
      "current_multiplier_pct": 150,
      "next_stage_threshold": 2500,
+     "stages": [
+       {"stage": 0, "threshold": 1000, "multiplier_pct": 100, "recover_time_sec": 180, "recover_charges": 2},
+       {"stage": 1, "threshold": 2500, "multiplier_pct": 150, "recover_time_sec": 360, "recover_charges": 6},
+       {"stage": 2, "multiplier_pct": 200, "recover_time_sec": 0, "recover_charges": 0}
+     ],
      "mission_type": "score_timed_3stage",
      "craft_elapsed_sec": 0.0
    }
    ```
-   > 说明：`mission_context` 透传国服 7.55 实测可观测任务状态（库存、剩余充能、任务时钟、已完成炉数与交付数，以及可选的实测计分字段 `mission_score`、`current_stage`、`current_multiplier_pct`、`silver_score`、`gold_score`、`next_stage_threshold`、`mission_type`、`craft_elapsed_sec`，均按 `skip_serializing_if = "Option::is_none"` 保持向后兼容）。
+   > 说明：`mission_context` 透传国服 7.55 实测可观测任务状态（库存、剩余充能、任务时钟、已完成炉数与交付数，以及可选的实测计分字段 `mission_score`、`current_stage`、`current_multiplier_pct`、`bronze_score`、`silver_score`、`gold_score`、`next_stage_threshold`、`stages`、`mission_type`、`craft_elapsed_sec`，均按 `skip_serializing_if = "Option::is_none"` 保持向后兼容）。`mission_start.mission_spec` 同样包含可选的 `bronze_score`/`silver_score`/`gold_score`（标准任务）与 `stages`（3 阶段超难任务）。
 3. **`mission_end`（每局任务结束后）**：
    ```json
    // Runner -> Adapter
@@ -399,7 +407,7 @@
 | 策略 (`--mission-policy`) | 单炉可见充能规则 | 适用定位 |
 | :--- | :--- | :--- |
 | `passthrough`（v1 默认） | 透传任务当前全部剩余充能 `remaining_duty_charges` | 测量不限制单炉用量时的真实行为 |
-| `even_cap` | 限时超难每炉 `min(remaining, 1)`；有限多炉/串行链按 `ceil(remaining / remaining_crafts_est)` 均分 | 统一均匀节流对照基线 |
+| `even_cap` | 限时 3 阶段超难为**单炉固定上限 1 次**（`min(remaining, 1)`，用于防止单炉透支与宏求解器充能状态空间爆炸）；有限多炉/串行链按 `ceil(remaining / remaining_crafts_est)` 均分 | 统一均匀/固定上限节流对照基线 |
 | `cap_first` | 串行链仅给前置配方（`intermediate`）、多炉仅给第 1 炉；后续炉给 `0` | 充能集中前置炉对照 |
 | `cap_second` | 串行链仅给成品配方（`final`）、多炉从第 2 炉起释放剩余充能；第 1 炉给 `0` | 充能留给后续炉对照 |
 | `zero_duty` | 所有炉次固定给 `0` | 无限定技能下界基线 |
@@ -407,7 +415,7 @@
 - **`macro` 模式缓存与任务内重算**：同一任务内按 `(recipe_id, effective_ssh_charges, effective_mm_charges, profile_key, specialist)` 缓存正常 `solve_macro` 结果，并在任务时钟、库存状态机与随机球引擎下逐炉回放（瞬态 RPC/进程错误不写入缓存；求解器自报超时单独短路且不计入正常 `macro_cache_hits`）。`MissionResult.macro_solve_wall_ms` 汇总缓存未命中的宏求解墙钟耗时；对 `craft_idx > 0` 因剩余充能变化触发的缓存未命中 `solve_macro`，其墙钟耗时超过 `craft_overhead_sec` 的部分计入影子时钟 `gcd_overrun_seconds`。
 - **计时模型与超 GCD 影子时钟**：支持 `--timing-model standard_live`（Buff `2.2s` / 制作 `3.2s` / 每炉 UI 开销 `5.0s`，默认）与 `ideal_gcd`（`2.0s` / `3.0s` / `3.0s`）。任务主时钟以整数毫秒精确累计与判界，避免浮点舍入误差。`step` 模式按物理思考窗口对齐影子时钟：首步思考窗口为 `craft_overhead_sec`，之后每步思考窗口为上一步动作动画时长 `prev_window_sec`，单步墙钟超出部分 `(step_wall_sec - prev_window_sec).max(0)` 累加至 `gcd_overrun_seconds`；对 `craft_idx > 0` 的 `episode_start` 墙钟耗时超出 `craft_overhead_sec` 的部分同样计入 `gcd_overrun_seconds`（同时扣减首步剩余窗口），并独立输出影子时钟指标 `realtime_adjusted_*`（3 阶段超难任务下影子时钟独立运行同一套过段延长与倍率状态机，慢求解器未及时过段时不享受后续延时与倍率）。
 - **官方国服 7.55 计分与阶段恢复规则（`official_cn_755_v1`）**：
-  - 计分引擎位于独立纯函数模块 `runner/src/mission/scoring.rs`；同时每局落盘完整逐炉原始轨迹 `episodes[].crafts[]`，便于离线重算或替换评分规则。
+  - 计分引擎位于独立纯函数模块 `runner/src/mission/scoring.rs`；同时每局落盘完整逐炉原始轨迹 `episodes[].crafts[]`（含 `mission_elapsed_sec_at_finish` 与 `gcd_overrun_sec_at_finish`），支持主时钟分数与影子时钟 `realtime_adjusted_mission_score` 的 100% 离线重算。
   - 标准银/金星任务（7 题）：达基础交纳条件且 `mission_score >= gold_score` 时提前以 `gold` 停时；未达金星且仍有备箱原料与剩余时间时自动继续补分（包括 `U31`/`U1065` 自动开启第 2 轮 `intermediate -> final`）。
   - 3 阶段超难任务（`U1395`/`U1396`/`U1397`）：每完成一炉成品按当前阶段倍率（`100%`/`150%`/`200%`）计分，过段后立刻叠加 EXD `WKSMissionToDoRecover` 对应延长时间与限定技能充能（充能池不截断回初始上限，如 `U1396` 过 Stage 2 后最高可达 `4+2+6=12` 次）。
 - **非法动作审查**：跨炉严禁透支任务充能池或误放另一种限定技能；`MissionResult.illegal_events` 记录前 50 条拒绝事件（含 `mission_id`、`episode_idx`、`craft_idx`、`step`、`attempted_action`、`reason`），离线宏额外统计 `macro_skipped_duty_actions_mean`。

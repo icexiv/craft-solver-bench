@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0.0",
-  "generated_at_utc": "2026-12-29T16:10:40Z",
+  "generated_at_utc": "2026-12-29T16:36:14Z",
   "game_version": "7.55",
   "mission_count": 10,
   "recipe_count": 14,
@@ -65,6 +65,7 @@
     "master_seed": 20260755,
     "domain_env": "mission-runner-env-v2:",
     "domain_solver": "mission-solver-rng-v2:",
+    "domain_hq_roll": "mission-hq-roll-v2:",
     "default_env_salt": 5279139433698186802,
     "default_env_salt_hex": "0x4943455849565632",
     "episodes_per_mission": 100,
@@ -935,7 +936,19 @@
           "target_quality": 27900,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              13950,
+              23710,
+              27900
+            ],
+            "min_quality": 0,
+            "target_quality": 27900,
+            "max_quality": 27900,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/37527"
+          },
           "durability": 50,
           "progress_factor": 98,
           "quality_factor": 279,
@@ -1316,7 +1329,19 @@
           "target_quality": 14600,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              7300,
+              12410,
+              14600
+            ],
+            "min_quality": 0,
+            "target_quality": 14600,
+            "max_quality": 14600,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/36999"
+          },
           "durability": 65,
           "progress_factor": 42,
           "quality_factor": 146,
@@ -1464,7 +1489,19 @@
           "target_quality": 17300,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              8650,
+              14700,
+              17300
+            ],
+            "min_quality": 0,
+            "target_quality": 17300,
+            "max_quality": 17300,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/37520"
+          },
           "durability": 70,
           "progress_factor": 97,
           "quality_factor": 173,
@@ -1613,7 +1650,19 @@
           "target_quality": 21100,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              10550,
+              17930,
+              21100
+            ],
+            "min_quality": 0,
+            "target_quality": 21100,
+            "max_quality": 21100,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/37984"
+          },
           "durability": 55,
           "progress_factor": 76,
           "quality_factor": 211,
@@ -1783,7 +1832,19 @@
           "target_quality": 25100,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              12550,
+              21330,
+              25100
+            ],
+            "min_quality": 0,
+            "target_quality": 25100,
+            "max_quality": 25100,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/38198"
+          },
           "durability": 60,
           "progress_factor": 78,
           "quality_factor": 251,
@@ -1960,7 +2021,19 @@
           "target_quality": 22100,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              11050,
+              18780,
+              22100
+            ],
+            "min_quality": 0,
+            "target_quality": 22100,
+            "max_quality": 22100,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/38199"
+          },
           "durability": 45,
           "progress_factor": 69,
           "quality_factor": 221,
@@ -2136,7 +2209,19 @@
           "target_quality": 26300,
           "initial_quality": 0,
           "objective_type": "cosmic_collectable",
-          "grade_thresholds": null,
+          "grade_thresholds": {
+            "type": "cosmic_collectable",
+            "quality_tiers": [
+              13150,
+              22350,
+              26300
+            ],
+            "min_quality": 0,
+            "target_quality": 26300,
+            "max_quality": 26300,
+            "fail_if_below_min": false,
+            "source": "CN 7.55 EXD CollectablesShopRefine [50, 60, 85] -> [low*10, high*10, max_quality] for Recipe/38200"
+          },
           "durability": 80,
           "progress_factor": 74,
           "quality_factor": 263,

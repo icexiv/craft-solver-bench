@@ -789,6 +789,8 @@ for line in sys.stdin:
             "mission_id": msg["mission_id"],
             "mission_unit_id": msg["mission_unit_id"],
             "total_duty_charges": msg["mission_spec"]["total_duty_charges"],
+            "bronze_score": msg["mission_spec"].get("bronze_score"),
+            "gold_score": msg["mission_spec"].get("gold_score"),
             "mission_seed": msg["mission_seed"],
         }})
         print(json.dumps({{"req_id": msg["req_id"], "ok": True, "supported": True}}), flush=True)
@@ -861,7 +863,10 @@ for line in sys.stdin:
     assert_eq!(trace["mission_starts"].as_array().unwrap().len(), 1);
     assert_eq!(trace["mission_starts"][0]["mission_unit_id"], 1392);
     assert_eq!(trace["mission_starts"][0]["total_duty_charges"], 2);
+    assert_eq!(trace["mission_starts"][0]["bronze_score"], 0);
+    assert_eq!(trace["mission_starts"][0]["gold_score"], 2000);
     assert_eq!(trace["episode_starts"].as_array().unwrap().len(), 2);
+    assert_eq!(trace["episode_starts"][0]["mission_context"]["bronze_score"], 0);
     assert_eq!(trace["episode_starts"][0]["mission_context"]["craft_attempt_idx"], 0);
     assert_eq!(trace["episode_starts"][0]["mission_context"]["remaining_duty_charges"], 2);
     assert_eq!(trace["episode_starts"][1]["mission_context"]["craft_attempt_idx"], 1);
@@ -1043,10 +1048,11 @@ for line in sys.stdin:
     let mt = &rep_t.per_mission[0];
     assert_eq!(mt.macro_cache_misses, 1);
     assert_eq!(mt.macro_cache_hits, 0, "graceful timeout must NOT increment macro_cache_hits");
-    assert_eq!(mt.timeout_count, 6);
+    // H2 fix: deterministic identical timeout key (37984, 0, 0) stops spinning within each episode (1 per ep = 3 total)
+    assert_eq!(mt.timeout_count, 3);
     for ep in &mt.episodes {
         assert_eq!(ep.outcome, MissionOutcome::OutOfSupply);
-        assert_eq!(ep.attempted_crafts, 2);
+        assert_eq!(ep.attempted_crafts, 1);
     }
 }
 
@@ -2384,4 +2390,338 @@ for line in sys.stdin:
             assert_eq!(recomputed_mission_score, ep.mission_score);
         }
     }
+}
+
+#[test]
+fn test_h1_collectable_grade_thresholds_aligned_to_exd_refin() {
+    let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
+    let opts = MissionResolutionOptions {
+        profile: "era_bis".to_string(),
+        max_steps: 250,
+        force_specialist: false,
+        condition_model_override: None,
+        orb_model_override: OrbModelOverride::Dataset,
+        timing_model: TimingModelKind::StandardLive,
+    };
+
+    let mut checked_collectables = 0usize;
+    for m in &ds.missions {
+        let res = ds.resolve_mission(m, &opts).unwrap();
+        for r in &res.recipes {
+            if r.item_eval_kind == ItemEvalKind::CollectableFinal {
+                checked_collectables += 1;
+                let refin = r.refin_thresholds.expect("collectable must have refin_thresholds");
+                let tiers = compute_collectability_tiers(r.recipe_spec.max_quality, refin);
+                let expected = [tiers[0] * 10, tiers[2] * 10, r.recipe_spec.max_quality];
+                assert_eq!(r.recipe_spec.min_quality, 0, "collectable min_quality must stay 0");
+                assert_eq!(r.protocol_case.recipe.min_quality, 0);
+                assert_eq!(r.recipe_spec.target_quality, r.recipe_spec.max_quality);
+                assert_eq!(r.recipe_spec.grade_thresholds, expected);
+                assert_eq!(r.protocol_case.recipe.grade_thresholds, expected);
+                if r.recipe_spec.recipe_id == 37527 {
+                    assert_eq!(expected, [13950, 23710, 27900]);
+                }
+            }
+        }
+    }
+    assert_eq!(checked_collectables, 7);
+}
+
+#[test]
+fn test_h2_macro_timeout_prevents_u1396_spin_while_allowing_changed_alloc() {
+    // Part A: U1396 (supply=999, 240s->780s) under passthrough:
+    // Macro succeeds when ssh <= 4 (spending all allocated charges via StellarSteadyHand + BasicTouch + BasicSynthesis),
+    // then times out when Stage 2 unlocks alloc=6!
+    // Must stop immediately after 1 timeout craft (attempted_crafts == 3, NOT 100+!).
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["id"] = json!("h2_u1396_no_spin");
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+    ds["missions"] = json!([u1396]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("h2_u1396_nospin", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py_spin = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "h2-u1396", "solver_name": "H2 U1396",
+            "mode": "macro", "device": "cpu",
+            "supported_actions": ["StellarSteadyHand", "BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        ssh = msg["case"]["recipe"]["stellar_steady_hand_charges"]
+        if ssh >= 6:
+            print(json.dumps({
+                "req_id": msg["req_id"], "ok": True, "supported": True,
+                "actions": [], "reason": "timeout", "timed_out": True, "truncated": True
+            }), flush=True)
+        else:
+            acts = ["StellarSteadyHand"] * ssh + ["BasicTouch", "BasicSynthesis"]
+            print(json.dumps({
+                "req_id": msg["req_id"], "ok": True, "supported": True, "actions": acts
+            }), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut cfg = base_mission_cfg(py_cmd(py_spin), "h2-u1396");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 2;
+    cfg.mission_policy = MissionPolicy::Passthrough;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let rep = run_mission_benchmark(&cfg).expect("H2 U1396 no-spin test failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    let m = &rep.per_mission[0];
+    assert_eq!(m.stage1_clear_rate, 1.0);
+    assert_eq!(m.stage2_clear_rate, 1.0);
+    assert_eq!(m.mean_mission_score, 2500.0);
+    assert_eq!(m.attempted_crafts_mean, 3.0, "must stop immediately after 1 timeout on ssh=6, not spin 98 times");
+    assert_eq!(m.timeout_count, 2, "exactly 1 timeout per episode across 2 episodes");
+    assert_eq!(m.macro_cache_misses, 3);
+    assert_eq!(m.macro_cache_hits, 2);
+
+    // Part B: U1392 (supply=2) under even_cap: Craft 0 (alloc=1) times out -> Craft 1 gets alloc=2 (changed key!) -> succeeds!
+    let py_changed = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "h2-u1392-chg", "solver_name": "H2 U1392 Changed",
+            "mode": "macro", "device": "cpu",
+            "supported_actions": ["Veneration", "WasteNot2", "MasterMend", "Groundwork"], "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        ssh = msg["case"]["recipe"]["stellar_steady_hand_charges"]
+        if ssh == 1:
+            print(json.dumps({
+                "req_id": msg["req_id"], "ok": True, "supported": True,
+                "actions": [], "reason": "timeout", "timed_out": True, "truncated": True
+            }), flush=True)
+        else:
+            acts = ["Veneration", "WasteNot2", "Groundwork", "Groundwork", "Groundwork", "Groundwork", "MasterMend", "Veneration", "Groundwork", "Groundwork"]
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "actions": acts}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    let mut cfg_c = base_mission_cfg(py_cmd(py_changed), "h2-u1392-chg");
+    cfg_c.only_missions = Some(vec!["U1392".to_string()]);
+    cfg_c.episodes_mission = 1;
+    cfg_c.mission_policy = MissionPolicy::EvenCap;
+    let rep_c = run_mission_benchmark(&cfg_c).expect("H2 changed alloc test failed");
+    let ep_c = &rep_c.per_mission[0].episodes[0];
+    assert_eq!(ep_c.attempted_crafts, 2, "changed alloc (1 -> 2) must NOT be short-circuited");
+    assert_eq!(ep_c.completed_crafts, 1);
+}
+
+#[test]
+fn test_m1_summary_overall_no_cross_track_denominator_dilution() {
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut u1060 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1060)
+        .unwrap()
+        .clone();
+    u1060["recipes"][0]["max_progress"] = json!(100);
+    u1060["recipes"][0]["difficulty"] = json!(100);
+    u1060["recipes"][0]["max_quality"] = json!(100);
+    u1060["recipes"][0]["target_quality"] = json!(100);
+
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["supply_items"][0]["initial_qty"] = json!(3);
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+
+    ds["missions"] = json!([u1060, u1396]);
+    ds["mission_count"] = json!(2);
+    let tmp_ds = unique_temp_path("m1_summary_denom", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "m1-denom", "solver_name": "M1 Denom",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        act = "BasicTouch" if msg["state"]["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut cfg = base_mission_cfg(py_cmd(py), "m1-denom");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 1;
+    cfg.mission_policy = MissionPolicy::ZeroDuty;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let rep = run_mission_benchmark(&cfg).expect("M1 summary denom test failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    // Overall summary must NOT dilute gold_rate (1 standard mission -> 1.0) or stage1/2 (1 timed mission -> 1.0)
+    assert_eq!(rep.summary.overall.supported_count, 2);
+    assert!((rep.summary.overall.mean_gold_rate - 1.0).abs() < 1e-12);
+    assert!((rep.summary.overall.mean_silver_or_better_rate - 1.0).abs() < 1e-12);
+    assert!((rep.summary.overall.mean_bronze_or_better_rate - 1.0).abs() < 1e-12);
+    assert!((rep.summary.overall.mean_stage1_clear_rate - 1.0).abs() < 1e-12);
+    assert!((rep.summary.overall.mean_stage2_clear_rate - 1.0).abs() < 1e-12);
+    assert_eq!(rep.summary.by_category["timed_3stage"].mean_gold_rate, 0.0);
+    assert_eq!(rep.summary.by_category["limited_multi"].mean_stage1_clear_rate, 0.0);
+}
+
+#[test]
+fn test_m3_offline_recompute_realtime_adjusted_mission_score_from_crafts() {
+    // Craft 0 is fast (finishes at 0.15s <= 1.0s on BOTH primary & shadow -> unlocks Stage 1 +1s, 1.5x);
+    // Craft 1 sleeps 1.2s on step 1 -> finishes at 0.30s on primary (unlocks Stage 2 +2s, 2.0x)
+    //   but shadow_elapsed > 2.0s (misses Stage 1 shadow limit 2.0s -> 0 shadow pts, stays Stage 1!);
+    // Craft 2 is fast -> primary gets 2000 (total 4500), shadow still > 2.0s -> total shadow stays 1000!
+    // Verify offline recomputation strictly from serialized crafts[] matches ep.realtime_adjusted_mission_score == 1000!
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    ds["timing_models"]["standard_live"] = json!({
+        "buff_sec": 0.05,
+        "action_sec": 0.05,
+        "craft_overhead_sec": 0.05
+    });
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["id"] = json!("m3_shadow_recompute");
+    u1396["time_limit_sec"] = json!(1);
+    u1396["supply_items"][0]["initial_qty"] = json!(3);
+    u1396["stages"][0]["recover_time_sec"] = json!(1);
+    u1396["stages"][1]["recover_time_sec"] = json!(2);
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+    ds["missions"] = json!([u1396]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("m3_shadow_recomp", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py = r##"
+import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "m3-shadow", "solver_name": "M3 Shadow",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        if msg["episode_id"].endswith("#c1") and msg["state"]["step"] == 1:
+            time.sleep(1.9)
+        act = "BasicTouch" if msg["state"]["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+
+    let mut cfg = base_mission_cfg(py_cmd(py), "m3-shadow");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 1;
+    cfg.budget_ms = 2500;
+    cfg.step_timeout_grace_ms = 1000;
+    cfg.mission_policy = MissionPolicy::ZeroDuty;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let rep = run_mission_benchmark(&cfg).expect("M3 shadow recompute test failed");
+    let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
+    let _ = fs::remove_file(&tmp_ds);
+
+    assert_eq!(
+        rep.meta.seed_domain_hq_roll.as_deref(),
+        Some("mission-hq-roll-v2:")
+    );
+    let rep_back: bench_runner::mission::MissionBenchmarkReport =
+        serde_json::from_str(&serde_json::to_string(&rep).unwrap()).unwrap();
+    let m_entry = &loaded_ds.missions[0];
+    let ep = &rep_back.per_mission[0].episodes[0];
+    assert_eq!(ep.mission_score, 4500);
+    assert_eq!(ep.realtime_adjusted_mission_score, 1000);
+
+    // Offline recompute shadow score purely from crafts[] (mission_elapsed_sec_at_finish + gcd_overrun_sec_at_finish)
+    let mut shadow_score = 0u32;
+    let mut shadow_stage = 0usize;
+    let mut shadow_limit_sec = f64::from(m_entry.time_limit_sec);
+    for c in &ep.crafts {
+        if !c.in_game_completed {
+            continue;
+        }
+        let shadow_elapsed = c.mission_elapsed_sec_at_finish + c.gcd_overrun_sec_at_finish;
+        if shadow_elapsed <= shadow_limit_sec + 1e-9 {
+            let mult = m_entry.stages[shadow_stage].multiplier_pct;
+            let base = score_item(
+                rep_back.per_mission[0].scoring_rule,
+                m_entry.recipes[0].item_eval_kind.unwrap(),
+                true,
+                c.final_quality,
+                c.max_quality,
+                m_entry.recipes[0].required_quality,
+                m_entry.recipes[0].refin_thresholds,
+                c.hq_rolled,
+            );
+            shadow_score += base * mult / 100;
+            while let Some(st) = m_entry.stages.get(shadow_stage) {
+                if let Some(th) = st.threshold
+                    && shadow_score >= th
+                {
+                    shadow_limit_sec += f64::from(st.recover_time_sec);
+                    shadow_stage += 1;
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    assert_eq!(shadow_score, ep.realtime_adjusted_mission_score);
 }

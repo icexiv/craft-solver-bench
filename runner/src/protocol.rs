@@ -58,6 +58,16 @@ pub struct ProtocolMissionRecipeEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolMissionStageSpec {
+    pub stage: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<u32>,
+    pub multiplier_pct: u32,
+    pub recover_time_sec: u32,
+    pub recover_charges: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProtocolMissionSpec {
     pub id: String,
     pub mission_id: u32,
@@ -74,6 +84,14 @@ pub struct ProtocolMissionSpec {
     pub deliverables: Vec<ProtocolDeliverable>,
     pub recipes: Vec<ProtocolMissionRecipeEntry>,
     pub timing_model: MissionTimingParams,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bronze_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silver_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gold_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stages: Option<Vec<ProtocolMissionStageSpec>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,11 +122,15 @@ pub struct MissionContext {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_multiplier_pct: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bronze_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silver_score: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gold_score: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_stage_threshold: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stages: Option<Vec<ProtocolMissionStageSpec>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -14,8 +14,9 @@ use crate::mission::dataset::{
 };
 use crate::mission::policy::{EffectiveMissionPolicy, MissionPolicy, allocate_craft_charges};
 use crate::mission::rng::{
-    MISSION_ENV_SEED_DOMAIN, MISSION_SOLVER_SEED_DOMAIN, derive_mission_attempt_seeds,
-    derive_mission_base_seed, derive_mission_episode_seed, derive_mission_hq_roll_seed,
+    MISSION_ENV_SEED_DOMAIN, MISSION_HQ_ROLL_SEED_DOMAIN, MISSION_SOLVER_SEED_DOMAIN,
+    derive_mission_attempt_seeds, derive_mission_base_seed, derive_mission_episode_seed,
+    derive_mission_hq_roll_seed,
 };
 use crate::mission::scoring::{
     BaseCompletionMode, MissionRank, ScoringRule, evaluate_hq_roll, evaluate_standard_rank,
@@ -121,6 +122,8 @@ pub struct CraftEpisodeTrace {
     pub action_steps: u16,
     pub craft_sim_seconds: f64,
     pub mission_elapsed_sec_at_finish: f64,
+    #[serde(default)]
+    pub gcd_overrun_sec_at_finish: f64,
     pub duty_charges_allocated: u8,
     pub duty_charges_spent: u8,
     pub stage_at_finish: u8,
@@ -207,6 +210,8 @@ pub struct MissionReportMeta {
     pub seed_isolation: String,
     pub seed_domain_env: String,
     pub seed_domain_solver: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_domain_hq_roll: Option<String>,
     pub env_salt_mode: String,
     pub orb_model_override: OrbModelOverride,
     pub budget_ms: u64,
@@ -576,6 +581,9 @@ pub fn run_mission_benchmark(cfg: &MissionRunConfig) -> Result<MissionBenchmarkR
         seed_isolation: SEED_ISOLATION_SCHEME.to_string(),
         seed_domain_env: String::from_utf8_lossy(MISSION_ENV_SEED_DOMAIN).to_string(),
         seed_domain_solver: String::from_utf8_lossy(MISSION_SOLVER_SEED_DOMAIN).to_string(),
+        seed_domain_hq_roll: Some(
+            String::from_utf8_lossy(MISSION_HQ_ROLL_SEED_DOMAIN).to_string(),
+        ),
         env_salt_mode,
         orb_model_override: cfg.orb_model_override,
         budget_ms: cfg.budget_ms,
@@ -930,6 +938,8 @@ fn eval_mission(
                 total_charges_unlocked,
             };
 
+            let cur_macro_key = build_macro_cache_key(mission, recipe, allocated_charges);
+
             let craft_run = match solver_mode {
                 SolverMode::Step => run_craft_step(
                     client_slot,
@@ -1164,6 +1174,10 @@ fn eval_mission(
                     }
 
                     let was_timeout_aborted = trace.timeout_aborted;
+                    let was_zero_step_macro_timeout = solver_mode == SolverMode::Macro
+                        && trace.timeout
+                        && trace.steps == 0
+                        && trace.duty_charges_spent == 0;
                     if was_timeout_aborted {
                         timeout_aborted_crafts += 1;
                     }
@@ -1186,6 +1200,36 @@ fn eval_mission(
                                 MissionOutcome::AbortedError
                             };
                         break;
+                    }
+                    // H2 fix: prevent deterministic infinite spin on macro_timeout_keys when the
+                    // next craft would select the exact same (recipe_id, ssh, mm) timeout key.
+                    if was_zero_step_macro_timeout
+                        && let Some(next_r) = select_next_recipe(mission, &inventory)
+                    {
+                        let next_deliv =
+                            inventory.get(&deliverable_item_id).copied().unwrap_or(0);
+                        let next_rem_est =
+                            estimate_remaining_crafts(mission, &inventory, next_r, next_deliv);
+                        let next_alloc = allocate_craft_charges(
+                            effective_policy,
+                            mission.entry.mission_type,
+                            next_r.role,
+                            craft_idx + 1,
+                            remaining_duty_charges,
+                            next_rem_est,
+                        );
+                        let next_key = build_macro_cache_key(mission, next_r, next_alloc);
+                        if next_key == cur_macro_key && macro_timeout_keys.contains(&next_key) {
+                            episode_outcome =
+                                if !is_timed_3stage && is_base_met(&inventory, mission_score) {
+                                    MissionOutcome::Completed
+                                } else if is_timed_3stage {
+                                    MissionOutcome::TimeExpired
+                                } else {
+                                    MissionOutcome::OutOfSupply
+                                };
+                            break;
+                        }
                     }
                 }
             }
@@ -1224,7 +1268,7 @@ fn eval_mission(
         };
 
         let min_crafts_first_round: usize = match mission.entry.mission_type {
-            MissionType::FixedChain => 2,
+            MissionType::FixedChain => 2 * deliverables_required.max(1) as usize,
             MissionType::LimitedMultiScore => 1,
             MissionType::FixedMulti => deliverables_required.max(1) as usize,
             MissionType::ScoreTimed3Stage => 0,
@@ -1443,6 +1487,11 @@ fn run_craft_step(
             mission_score: Some(ctx_rt.mission_score),
             current_stage: Some(ctx_rt.current_stage),
             current_multiplier_pct: Some(ctx_rt.current_multiplier_pct),
+            bronze_score: if is_timed_3stage {
+                None
+            } else {
+                Some(mission.entry.bronze_score)
+            },
             silver_score: if is_timed_3stage {
                 None
             } else {
@@ -1454,6 +1503,7 @@ fn run_craft_step(
                 Some(mission.entry.gold_score)
             },
             next_stage_threshold: ctx_rt.next_stage_threshold,
+            stages: mission.protocol_mission_spec.stages.clone(),
             mission_type: Some(mission.entry.mission_type.as_str().to_string()),
             craft_elapsed_sec: Some(craft_ms as f64 / 1000.0),
         }
@@ -1498,6 +1548,7 @@ fn run_craft_step(
                 craft_recipe_spec,
                 allocated_charges,
                 *mission_elapsed_ms as f64 / 1000.0,
+                *gcd_overrun_seconds,
                 true,
                 false,
                 "episode_start_error",
@@ -1519,6 +1570,7 @@ fn run_craft_step(
                 craft_recipe_spec,
                 allocated_charges,
                 *mission_elapsed_ms as f64 / 1000.0,
+                *gcd_overrun_seconds,
                 false,
                 true,
                 "prepare_timeout",
@@ -1542,6 +1594,7 @@ fn run_craft_step(
                 craft_recipe_spec,
                 allocated_charges,
                 *mission_elapsed_ms as f64 / 1000.0,
+                *gcd_overrun_seconds,
                 true,
                 false,
                 "protocol_error",
@@ -1860,6 +1913,7 @@ fn run_craft_step(
         action_steps,
         craft_sim_seconds: craft_action_ms as f64 / 1000.0,
         mission_elapsed_sec_at_finish: *mission_elapsed_ms as f64 / 1000.0,
+        gcd_overrun_sec_at_finish: *gcd_overrun_seconds,
         duty_charges_allocated: allocated_charges,
         duty_charges_spent: spent,
         stage_at_finish: 0,
@@ -1925,6 +1979,7 @@ fn run_craft_macro(
             craft_recipe_spec,
             allocated_charges,
             *mission_elapsed_ms as f64 / 1000.0,
+            *gcd_overrun_seconds,
             false,
             true,
             "timeout",
@@ -1969,6 +2024,7 @@ fn run_craft_macro(
                         craft_recipe_spec,
                         allocated_charges,
                         *mission_elapsed_ms as f64 / 1000.0,
+                        *gcd_overrun_seconds,
                         true,
                         false,
                         "illegal_action",
@@ -1992,6 +2048,7 @@ fn run_craft_macro(
                         craft_recipe_spec,
                         allocated_charges,
                         *mission_elapsed_ms as f64 / 1000.0,
+                        *gcd_overrun_seconds,
                         false,
                         true,
                         "timeout",
@@ -2028,6 +2085,7 @@ fn run_craft_macro(
                     craft_recipe_spec,
                     allocated_charges,
                     *mission_elapsed_ms as f64 / 1000.0,
+                    *gcd_overrun_seconds,
                     false,
                     true,
                     "timeout",
@@ -2051,6 +2109,7 @@ fn run_craft_macro(
                     craft_recipe_spec,
                     allocated_charges,
                     *mission_elapsed_ms as f64 / 1000.0,
+                    *gcd_overrun_seconds,
                     true,
                     false,
                     "protocol_error",
@@ -2078,6 +2137,7 @@ fn run_craft_macro(
             craft_recipe_spec,
             allocated_charges,
             *mission_elapsed_ms as f64 / 1000.0,
+            *gcd_overrun_seconds,
             true,
             false,
             "illegal_action",
@@ -2200,6 +2260,7 @@ fn run_craft_macro(
         action_steps,
         craft_sim_seconds: craft_action_ms as f64 / 1000.0,
         mission_elapsed_sec_at_finish: *mission_elapsed_ms as f64 / 1000.0,
+        gcd_overrun_sec_at_finish: *gcd_overrun_seconds,
         duty_charges_allocated: allocated_charges,
         duty_charges_spent: spent,
         stage_at_finish: 0,
@@ -2216,6 +2277,24 @@ fn run_craft_macro(
         macro_skipped: skipped,
         macro_skipped_duty_actions: skipped_duty,
     })
+}
+
+fn build_macro_cache_key(
+    mission: &ResolvedMission,
+    recipe: &ResolvedMissionRecipe,
+    allocated_charges: u8,
+) -> MacroCacheKey {
+    let (ssh, mm) = match mission.entry.duty_action.action {
+        MissionDutyActionKind::StellarSteadyHand => (allocated_charges, 0),
+        MissionDutyActionKind::MaterialMiracle => (0, allocated_charges),
+    };
+    (
+        recipe.recipe_spec.recipe_id,
+        ssh,
+        mm,
+        mission.resolved_profile_key.clone(),
+        recipe.crafter_spec.specialist,
+    )
 }
 
 fn charges_spent_in_craft(action: MissionDutyActionKind, allocated: u8, state: &SimState) -> u8 {
@@ -2363,6 +2442,7 @@ fn failed_craft_trace(
     spec: &crate::sim::RecipeSpec,
     allocated: u8,
     mission_elapsed_sec: f64,
+    gcd_overrun_sec: f64,
     illegal: bool,
     timeout: bool,
     outcome: &str,
@@ -2391,6 +2471,7 @@ fn failed_craft_trace(
         action_steps: 0,
         craft_sim_seconds: 0.0,
         mission_elapsed_sec_at_finish: mission_elapsed_sec,
+        gcd_overrun_sec_at_finish: gcd_overrun_sec,
         duty_charges_allocated: allocated,
         duty_charges_spent: 0,
         stage_at_finish: 0,
@@ -2852,11 +2933,29 @@ fn summarize_group(items: &[&MissionResult]) -> MissionGroupSummary {
     let unsupported_count = mission_count - supported_count;
     let sf = supported_count.max(1) as f64;
 
+    let std_sup: Vec<&&MissionResult> = sup
+        .iter()
+        .copied()
+        .filter(|m| m.mission_type != MissionType::ScoreTimed3Stage)
+        .collect();
+    let timed_sup: Vec<&&MissionResult> = sup
+        .iter()
+        .copied()
+        .filter(|m| m.mission_type == MissionType::ScoreTimed3Stage)
+        .collect();
+
     let mean_of = |f: fn(&MissionResult) -> f64| -> f64 {
         if supported_count == 0 {
             0.0
         } else {
             sup.iter().map(|m| f(m)).sum::<f64>() / sf
+        }
+    };
+    let mean_of_subset = |subset: &[&&MissionResult], f: fn(&MissionResult) -> f64| -> f64 {
+        if subset.is_empty() {
+            0.0
+        } else {
+            subset.iter().map(|m| f(m)).sum::<f64>() / subset.len() as f64
         }
     };
 
@@ -2866,13 +2965,13 @@ fn summarize_group(items: &[&MissionResult]) -> MissionGroupSummary {
         unsupported_count,
         mean_mission_completion_rate: mean_of(|m| m.mission_completion_rate),
         mean_mission_fail_rate: mean_of(|m| m.mission_fail_rate),
-        mean_gold_rate: mean_of(|m| m.gold_rate),
-        mean_silver_or_better_rate: mean_of(|m| m.silver_or_better_rate),
-        mean_bronze_or_better_rate: mean_of(|m| m.bronze_or_better_rate),
+        mean_gold_rate: mean_of_subset(&std_sup, |m| m.gold_rate),
+        mean_silver_or_better_rate: mean_of_subset(&std_sup, |m| m.silver_or_better_rate),
+        mean_bronze_or_better_rate: mean_of_subset(&std_sup, |m| m.bronze_or_better_rate),
         mean_mission_score: mean_of(|m| m.mean_mission_score),
         mean_realtime_adjusted_mission_score: mean_of(|m| m.realtime_adjusted_mission_score_mean),
-        mean_stage1_clear_rate: mean_of(|m| m.stage1_clear_rate),
-        mean_stage2_clear_rate: mean_of(|m| m.stage2_clear_rate),
+        mean_stage1_clear_rate: mean_of_subset(&timed_sup, |m| m.stage1_clear_rate),
+        mean_stage2_clear_rate: mean_of_subset(&timed_sup, |m| m.stage2_clear_rate),
         mean_intermediate_block_rate: mean_of(|m| m.intermediate_block_rate),
         mean_all_max_quality_rate: mean_of(|m| m.all_max_quality_rate),
         mean_completed_crafts: mean_of(|m| m.completed_crafts_mean),

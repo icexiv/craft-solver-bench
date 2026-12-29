@@ -250,6 +250,7 @@ def main() -> int:
     check(seed_proto.get("scheme") == "sha256_domain_separated_v2", "unexpected seed scheme")
     check(seed_proto.get("domain_env") == "mission-runner-env-v2:", "unexpected domain_env")
     check(seed_proto.get("domain_solver") == "mission-solver-rng-v2:", "unexpected domain_solver")
+    check(seed_proto.get("domain_hq_roll") == "mission-hq-roll-v2:", "unexpected domain_hq_roll")
     master_seed = seed_proto.get("master_seed")
     ep_seeds = seed_proto.get("episode_seeds", [])
     check(isinstance(master_seed, int), "master_seed must be int")
@@ -458,6 +459,19 @@ def main() -> int:
                     check(
                         300 % (100 - refin[2]) == 0,
                         f"{rlabel}: (100 - refin[2])={100 - refin[2]} must divide 300 evenly",
+                    )
+                    # Verify H1 fix: collectable grade_thresholds aligned to [low*10, high*10, max_quality] while keeping min_quality=0
+                    check(r["min_quality"] == 0, f"{rlabel}: collectable min_quality must stay 0")
+                    check(r["target_quality"] == r["max_quality"], f"{rlabel}: collectable target_quality must equal max_quality")
+                    exp_tiers = [
+                        (r["max_quality"] * refin[0] // 1000) * 10,
+                        (r["max_quality"] * refin[2] // 1000) * 10,
+                        r["max_quality"],
+                    ]
+                    gt = r.get("grade_thresholds")
+                    check(
+                        isinstance(gt, dict) and gt.get("quality_tiers") == exp_tiers,
+                        f"{rlabel}: grade_thresholds.quality_tiers {gt.get('quality_tiers') if isinstance(gt, dict) else gt} != expected {exp_tiers}",
                     )
             else:
                 check(refin is None, f"{rlabel}: non-collectable recipe must have refin_thresholds=null")

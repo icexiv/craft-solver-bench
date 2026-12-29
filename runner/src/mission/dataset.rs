@@ -5,10 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use crate::dataset::{DatasetGradeThresholds, PlayerStatProfile, SeedProtocol};
-use crate::mission::scoring::{BaseCompletionMode, ItemEvalKind};
+use crate::mission::scoring::{BaseCompletionMode, ItemEvalKind, compute_collectability_tiers};
 use crate::protocol::{
     MissionTimingParams, ProtocolCase, ProtocolCrafter, ProtocolDeliverable, ProtocolIngredient,
-    ProtocolMissionRecipeEntry, ProtocolMissionSpec, ProtocolRecipe, ProtocolSupplyItem,
+    ProtocolMissionRecipeEntry, ProtocolMissionSpec, ProtocolMissionStageSpec, ProtocolRecipe,
+    ProtocolSupplyItem,
 };
 use crate::sim::{Action, ConditionModel, CrafterSpec, ObjectiveType, OrbModelOverride, RecipeSpec};
 
@@ -621,6 +622,23 @@ impl MissionDatasetFile {
             });
         }
 
+        let proto_stages = if m.stages.is_empty() {
+            None
+        } else {
+            Some(
+                m.stages
+                    .iter()
+                    .map(|s| ProtocolMissionStageSpec {
+                        stage: s.stage,
+                        threshold: s.threshold,
+                        multiplier_pct: s.multiplier_pct,
+                        recover_time_sec: s.recover_time_sec,
+                        recover_charges: s.recover_charges,
+                    })
+                    .collect(),
+            )
+        };
+        let is_timed_3stage = m.mission_type == MissionType::ScoreTimed3Stage;
         let protocol_mission_spec = ProtocolMissionSpec {
             id: m.id.clone(),
             mission_id: m.mission_id,
@@ -655,6 +673,22 @@ impl MissionDatasetFile {
                 .collect(),
             recipes: proto_recipes,
             timing_model: timing_proto,
+            bronze_score: if is_timed_3stage {
+                None
+            } else {
+                Some(m.bronze_score)
+            },
+            silver_score: if is_timed_3stage {
+                None
+            } else {
+                Some(m.silver_score)
+            },
+            gold_score: if is_timed_3stage {
+                None
+            } else {
+                Some(m.gold_score)
+            },
+            stages: proto_stages,
         };
 
         Ok(ResolvedMission {
@@ -676,6 +710,19 @@ fn resolve_mission_grade_thresholds(
     min_quality: u32,
     target_quality: u32,
 ) -> [u32; 3] {
+    // H1 fix: whenever EXD refin_thresholds is present on a collectable recipe, always align
+    // protocol grade_thresholds to [low*10, high*10, max_quality] (e.g. [50%, 85%, 100%])
+    // using exact integer truncation, keeping min_quality=0 and top tier = 100% max_quality.
+    if let Some(refin) = r.refin_thresholds
+        && r.max_quality > 0
+    {
+        let tiers = compute_collectability_tiers(r.max_quality, refin);
+        return [
+            tiers[0].saturating_mul(10),
+            tiers[2].saturating_mul(10),
+            r.max_quality,
+        ];
+    }
     if let Some(gt) = &r.grade_thresholds {
         if let Some(tiers) = &gt.quality_tiers {
             match tiers.as_slice() {
