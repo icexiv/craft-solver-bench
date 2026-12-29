@@ -107,6 +107,9 @@ def run_probe(
             return {"ok": False, "cores": cores, "wall_s": wall_s, "error": " | ".join(err)}
         rep = json.loads(out_path.read_text(encoding="utf-8"))
         row = rep["per_recipe"][0]
+        raw_iters = row.get("iterations_mean")
+        if raw_iters is None:
+            raw_iters = row.get("mean_iterations")
         return {
             "ok": True,
             "cores": cores,
@@ -114,6 +117,7 @@ def run_probe(
             "step_ms_p50": float(row.get("runner_step_ms_p50") or row.get("step_ms_p50") or 0.0),
             "step_ms_p95": float(row.get("runner_step_ms_p95") or row.get("step_ms_p95") or 0.0),
             "step_ms_mean": float(row.get("runner_step_ms_mean") or row.get("step_ms_mean") or 0.0),
+            "iterations_mean": float(raw_iters) if raw_iters is not None else None,
             "mean_steps": float(row.get("mean_steps") or 0.0),
             "target_success_rate": float(row.get("target_success_rate") or 0.0),
             "peak_rss_mib": float(row.get("peak_rss_mib") or 0.0),
@@ -237,50 +241,74 @@ def main() -> int:
                 pc_runs.append(f.result())
 
         ok_c = [r for r in pc_runs if r.get("ok")]
-        base_p50 = pa.get("step_ms_p50", 0.0) if pa.get("ok") else 0.0
-        base_p95 = pa.get("step_ms_p95", 0.0) if pa.get("ok") else 0.0
-        ccd1_p50 = pb.get("step_ms_p50", 0.0) if pb.get("ok") else 0.0
-        ccd1_p95 = pb.get("step_ms_p95", 0.0) if pb.get("ok") else 0.0
+        probes_ok = bool(
+            pa.get("ok")
+            and pb.get("ok")
+            and len(ok_c) == len(phase_c_slots)
+            and float(pa.get("step_ms_p50") or 0.0) > 0.0
+        )
+        base_p50 = float(pa.get("step_ms_p50") or 0.0) if pa.get("ok") else 0.0
+        base_p95 = float(pa.get("step_ms_p95") or 0.0) if pa.get("ok") else 0.0
+        ccd1_p50 = float(pb.get("step_ms_p50") or 0.0) if pb.get("ok") else 0.0
+        ccd1_p95 = float(pb.get("step_ms_p95") or 0.0) if pb.get("ok") else 0.0
         load_p50_med = statistics.median([r["step_ms_p50"] for r in ok_c]) if ok_c else 0.0
         load_p95_med = statistics.median([r["step_ms_p95"] for r in ok_c]) if ok_c else 0.0
+
+        base_iter = pa.get("iterations_mean") if pa.get("ok") else None
+        ok_c_iters = [r["iterations_mean"] for r in ok_c if r.get("iterations_mean") is not None]
+        load_iter_med = statistics.median(ok_c_iters) if ok_c_iters else None
+        if base_iter is not None and base_iter > 0.0 and load_iter_med is not None:
+            load_iter_drift: float | None = pct_drift(load_iter_med, base_iter)
+            passed_iter = abs(load_iter_drift) < 2.0
+        else:
+            load_iter_drift = None
+            passed_iter = True
 
         ccd_p50_drift = pct_drift(ccd1_p50, base_p50)
         load_p50_drift = pct_drift(load_p50_med, base_p50)
         load_p95_drift = pct_drift(load_p95_med, base_p95)
-        passed_p50 = abs(load_p50_drift) < 2.0
-        passed_p95 = abs(load_p95_drift) < 5.0
+        passed_p50 = probes_ok and abs(load_p50_drift) < 2.0
+        passed_p95 = probes_ok and abs(load_p95_drift) < 5.0
+        gate_passed = probes_ok and passed_p50 and passed_p95 and passed_iter
 
+        iter_note = f" iter_drift={load_iter_drift:+.2f}%" if load_iter_drift is not None else ""
         print(
-            f"  Phase A (CCD0 {c0}): p50={base_p50:.2f}ms p95={base_p95:.2f}ms ({pa.get('wall_s', 0):.1f}s)\n"
-            f"  Phase B (CCD1 {c1}): p50={ccd1_p50:.2f}ms ({ccd_p50_drift:+.2f}%) p95={ccd1_p95:.2f}ms ({pb.get('wall_s', 0):.1f}s)\n"
-            f"  Phase C ({len(phase_c_slots)}x{req_t}T={len(phase_c_slots)*req_t}C): "
-            f"p50_med={load_p50_med:.2f}ms ({load_p50_drift:+.2f}%) p95_med={load_p95_med:.2f}ms ({load_p95_drift:+.2f}%) "
-            f"| gate={'PASS' if (passed_p50 and passed_p95) else 'WARN'}"
+            f"  Phase A (CCD0 {c0}): ok={pa.get('ok')} p50={base_p50:.2f}ms p95={base_p95:.2f}ms ({pa.get('wall_s', 0):.1f}s)\n"
+            f"  Phase B (CCD1 {c1}): ok={pb.get('ok')} p50={ccd1_p50:.2f}ms ({ccd_p50_drift:+.2f}%) p95={ccd1_p95:.2f}ms ({pb.get('wall_s', 0):.1f}s)\n"
+            f"  Phase C ({len(ok_c)}/{len(phase_c_slots)} ok, {len(phase_c_slots)}x{req_t}T={len(phase_c_slots)*req_t}C): "
+            f"p50_med={load_p50_med:.2f}ms ({load_p50_drift:+.2f}%) p95_med={load_p95_med:.2f}ms ({load_p95_drift:+.2f}%){iter_note} "
+            f"| gate={'PASS' if gate_passed else ('FAIL' if not probes_ok else 'WARN')}"
         )
 
         results[sid] = {
             "req_cores": req_t,
+            "probes_ok": probes_ok,
             "phase_a_ccd0": pa,
             "phase_b_ccd1": pb,
             "phase_c_concurrent": {
                 "slots": phase_c_slots,
                 "total_cores_loaded": len(phase_c_slots) * req_t,
+                "ok_count": len(ok_c),
                 "runs": pc_runs,
                 "p50_median_ms": round(load_p50_med, 3),
                 "p95_median_ms": round(load_p95_med, 3),
+                "iterations_median": round(load_iter_med, 2) if load_iter_med is not None else None,
             },
             "ccd1_vs_ccd0_p50_drift_pct": round(ccd_p50_drift, 3),
             "load_vs_ccd0_p50_drift_pct": round(load_p50_drift, 3),
             "load_vs_ccd0_p95_drift_pct": round(load_p95_drift, 3),
+            "load_vs_ccd0_iterations_drift_pct": round(load_iter_drift, 3) if load_iter_drift is not None else None,
             "gate_p50_lt_2pct": passed_p50,
             "gate_p95_lt_5pct": passed_p95,
+            "gate_iterations_lt_2pct": passed_iter,
+            "gate_passed": gate_passed,
         }
 
     # Recommend safe core budget & homogeneous-ccd flag
     any_ccd_skew = any(
         abs(v["ccd1_vs_ccd0_p50_drift_pct"]) >= 2.0 for v in results.values()
     )
-    all_load_ok = all(v["gate_p50_lt_2pct"] and v["gate_p95_lt_5pct"] for v in results.values())
+    all_load_ok = bool(results) and all(v["gate_passed"] for v in results.values())
     rec_cores = args.max_cores if all_load_ok else max(4, args.max_cores - 2)
 
     report = {

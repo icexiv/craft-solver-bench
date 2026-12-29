@@ -461,18 +461,23 @@ internal static class Program
         var simInput = new SimulationInput(ctx.Stats, ctx.Recipe, ctx.StartingQuality, stepSeed);
         var simState = BuildSimulationState(simInput, stateEl, stepCount0Based);
 
+        var effectiveIterations = options.Iterations ?? 100_000;
         var tpl = ctx.BaseConfigTemplate;
         var config = (effectiveBudgetMs == tpl.MaxTimeMs
                       && effectiveMaxSteps == tpl.MaxStepCount
-                      && effectiveThreads == tpl.MaxThreadCount)
+                      && effectiveThreads == tpl.MaxThreadCount
+                      && effectiveIterations == tpl.Iterations
+                      && options.StrictActions == tpl.StrictActions)
             ? tpl
             : tpl with
             {
+                Iterations = effectiveIterations,
                 MaxTimeMs = effectiveBudgetMs,
                 MaxStepCount = effectiveMaxSteps,
                 MaxRolloutStepCount = Math.Max(99, effectiveMaxSteps + 10),
                 MaxThreadCount = effectiveThreads,
                 PruneActionCount = effectiveThreads,
+                StrictActions = options.StrictActions,
                 ActionPool = ctx.ActionPool,
             };
 

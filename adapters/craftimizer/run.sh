@@ -38,20 +38,36 @@ run_dotnet() {
   fi
 }
 
-need_build=0
-if [ ! -f "$DLL" ]; then
-  need_build=1
-elif [ "$ROOT/Program.cs" -nt "$DLL" ] || [ "$ROOT/CraftimizerAdapter.csproj" -nt "$DLL" ]; then
-  need_build=1
-fi
+check_need_build() {
+  if [ ! -f "$DLL" ]; then
+    return 0
+  elif [ "$ROOT/Program.cs" -nt "$DLL" ] || [ "$ROOT/CraftimizerAdapter.csproj" -nt "$DLL" ]; then
+    return 0
+  fi
+  return 1
+}
 
-if [ "$need_build" -eq 1 ]; then
-  run_dotnet build "$ROOT/CraftimizerAdapter.csproj" \
-    -c Release \
-    -p:UseArtifactsOutput=true \
-    -p:ArtifactsPath="$ARTIFACTS_DIR" \
-    --nologo \
-    >&2
+if check_need_build; then
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x 9
+      if check_need_build; then
+        run_dotnet build "$ROOT/CraftimizerAdapter.csproj" \
+          -c Release \
+          -p:UseArtifactsOutput=true \
+          -p:ArtifactsPath="$ARTIFACTS_DIR" \
+          --nologo \
+          >&2
+      fi
+    ) 9>"$ARTIFACTS_DIR/.build.lock"
+  else
+    run_dotnet build "$ROOT/CraftimizerAdapter.csproj" \
+      -c Release \
+      -p:UseArtifactsOutput=true \
+      -p:ArtifactsPath="$ARTIFACTS_DIR" \
+      --nologo \
+      >&2
+  fi
 fi
 
 if [ -n "${DOTNET_BIN:-}" ] && [ -x "${DOTNET_BIN}" ]; then

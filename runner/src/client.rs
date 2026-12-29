@@ -49,6 +49,12 @@ pub struct SolverConfig {
 
 /// Parse a Linux CPU list string such as `"2"`, `"2,3"`, or `"8-11,13"` into sorted unique core IDs.
 pub fn parse_core_list(spec: &str) -> Result<Vec<usize>> {
+    #[cfg(target_os = "linux")]
+    let max_core_id: usize = libc::CPU_SETSIZE as usize;
+    #[cfg(not(target_os = "linux"))]
+    let max_core_id: usize = 4096;
+
+    const MAX_RANGE_SPAN: usize = 1024;
     let mut cores = Vec::new();
     for part in spec.split(',') {
         let p = part.trim();
@@ -67,6 +73,16 @@ pub fn parse_core_list(spec: &str) -> Result<Vec<usize>> {
             if start > end {
                 return Err(anyhow!("invalid reversed core range '{p}' in '{spec}'"));
             }
+            if end.saturating_sub(start) > MAX_RANGE_SPAN {
+                return Err(anyhow!(
+                    "core range '{p}' in '{spec}' exceeds maximum span {MAX_RANGE_SPAN}"
+                ));
+            }
+            if end >= max_core_id {
+                return Err(anyhow!(
+                    "core id {end} in '{spec}' exceeds platform limit (< {max_core_id})"
+                ));
+            }
             for c in start..=end {
                 cores.push(c);
             }
@@ -74,6 +90,11 @@ pub fn parse_core_list(spec: &str) -> Result<Vec<usize>> {
             let c: usize = p
                 .parse()
                 .with_context(|| format!("invalid core id '{p}' in '{spec}'"))?;
+            if c >= max_core_id {
+                return Err(anyhow!(
+                    "core id {c} in '{spec}' exceeds platform limit (< {max_core_id})"
+                ));
+            }
             cores.push(c);
         }
     }
@@ -104,6 +125,13 @@ impl SolverClient {
             Some(s) if !s.trim().is_empty() => Some(parse_core_list(s)?),
             _ => None,
         };
+        #[cfg(not(target_os = "linux"))]
+        if pinned_cores.is_some() {
+            return Err(anyhow!(
+                "--pin-cores is only supported on Linux (got {:?})",
+                cfg.pin_cores
+            ));
+        }
 
         let mut command = Command::new("sh");
         command
@@ -516,5 +544,19 @@ impl Drop for SolverClient {
         if !self.cleaned_up {
             self.kill_tree();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_core_list;
+
+    #[test]
+    fn parse_core_list_valid_and_rejects_huge_or_out_of_bounds_ids() {
+        assert_eq!(parse_core_list("2,4-6,2").unwrap(), vec![2, 4, 5, 6]);
+        assert!(parse_core_list("0-10000000").is_err());
+        assert!(parse_core_list("99999").is_err());
+        assert!(parse_core_list("5-2").is_err());
+        assert!(parse_core_list("").is_err());
     }
 }

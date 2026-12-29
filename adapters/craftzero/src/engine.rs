@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::Instant;
 
 use anyhow::Result;
@@ -71,15 +71,22 @@ impl<K: PartialEq, V> BudgetedLruCache<K, V> {
     }
 
     /// Evict oldest entries BEFORE allocating a new entry of estimated size `est_new_bytes`.
+    /// Checks BOTH tracked `used_bytes` AND live process RSS (`live_rss_bytes`) so hidden allocator/cache
+    /// growth (e.g. `metrics_cache` or glibc arena retention) cannot cause two large tables to overlap OOM.
     /// When `budget_bytes == 0` (single-slot mode) or `est_new_bytes >= budget_bytes`, clears all prior entries.
-    pub fn evict_before_alloc(&mut self, est_new_bytes: u64) {
+    pub fn evict_before_alloc(&mut self, est_new_bytes: u64, live_rss_bytes: u64) {
         if self.budget_bytes == 0 || est_new_bytes >= self.budget_bytes {
             self.clear();
             return;
         }
-        while !self.entries.is_empty() && self.used_bytes.saturating_add(est_new_bytes) > self.budget_bytes {
+        let mut approx_rss = live_rss_bytes;
+        while !self.entries.is_empty()
+            && (self.used_bytes.saturating_add(est_new_bytes) > self.budget_bytes
+                || approx_rss.saturating_add(est_new_bytes) > self.budget_bytes)
+        {
             if let Some((_, _, bytes)) = self.entries.pop_front() {
                 self.used_bytes = self.used_bytes.saturating_sub(bytes);
+                approx_rss = approx_rss.saturating_sub(bytes);
             }
         }
     }
@@ -112,18 +119,63 @@ impl<K: PartialEq, V> BudgetedLruCache<K, V> {
     }
 }
 
-/// Conservative pre-allocation byte estimate for a `ScenarioOracle` by `stellar_steady_hand_charges`.
-fn estimate_oracle_bytes(ssh_charges: u8) -> u64 {
+/// Conservative pre-allocation byte estimate for a `ScenarioOracle`, incorporating
+/// `ssh_charges`, `is_expert`, `specialist`, `max_cp`, and `max_durability` to prevent
+/// dual-table OOM overlap on high-CP / specialist expert recipes.
+fn estimate_oracle_bytes(
+    ssh_charges: u8,
+    is_expert: bool,
+    specialist: bool,
+    max_cp: u16,
+    max_durability: u16,
+) -> u64 {
     const MIB: u64 = 1024 * 1024;
-    match ssh_charges {
-        0 => 450 * MIB,
-        1 => 1200 * MIB,
-        2 => 2200 * MIB,
-        3 => 2800 * MIB,
-        4 => 3400 * MIB,
-        5 => 4400 * MIB,
-        _ => 4800 * MIB,
+    if is_expert && (specialist || max_cp >= 700) {
+        match ssh_charges {
+            0 => if specialist && max_cp >= 700 { 2000 * MIB } else { 1800 * MIB },
+            1 => if specialist { 2600 * MIB } else { 2400 * MIB },
+            2 => 2800 * MIB,
+            3 => 3400 * MIB,
+            4 => 4000 * MIB,
+            5 => 4600 * MIB,
+            _ => 5000 * MIB,
+        }
+    } else if is_expert && max_durability >= 65 {
+        match ssh_charges {
+            0 => 900 * MIB,
+            1 => 1500 * MIB,
+            2 => 2400 * MIB,
+            3 => 3000 * MIB,
+            4 => 3600 * MIB,
+            5 => 4400 * MIB,
+            _ => 4800 * MIB,
+        }
+    } else {
+        match ssh_charges {
+            0 => 500 * MIB,
+            1 => 1200 * MIB,
+            2 => 2200 * MIB,
+            3 => 2800 * MIB,
+            4 => 3400 * MIB,
+            5 => 4400 * MIB,
+            _ => 4800 * MIB,
+        }
     }
+}
+
+fn system_page_size_bytes() -> u64 {
+    static PAGE_SIZE: OnceLock<u64> = OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        #[cfg(unix)]
+        {
+            // SAFETY: `sysconf(_SC_PAGESIZE)` is a standard read-only POSIX query.
+            let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+            if ps > 0 {
+                return ps as u64;
+            }
+        }
+        4096
+    })
 }
 
 /// Read current process resident set size in bytes from `/proc/self/statm` (Linux), or 0 if unavailable.
@@ -136,18 +188,22 @@ fn read_self_rss_bytes() -> u64 {
     let Some(resident_pages) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
         return 0;
     };
-    resident_pages.saturating_mul(4096)
+    resident_pages.saturating_mul(system_page_size_bytes())
 }
 
 static RAYON_GLOBAL_INIT: Once = Once::new();
 
-fn ensure_global_rayon_cap(threads: usize) {
+fn ensure_global_rayon_cap(threads: usize, force_threads: bool) {
     RAYON_GLOBAL_INIT.call_once(|| {
-        let env_threads = std::env::var("RAYON_NUM_THREADS")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .filter(|&n| n >= 1);
-        let cap = env_threads.unwrap_or_else(|| threads.max(1));
+        let cap = if force_threads {
+            threads.max(1)
+        } else {
+            std::env::var("RAYON_NUM_THREADS")
+                .ok()
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .filter(|&n| n >= 1)
+                .unwrap_or_else(|| threads.max(1))
+        };
         let _ = rayon::ThreadPoolBuilder::new().num_threads(cap).build_global();
     });
 }
@@ -191,7 +247,7 @@ impl CraftZeroAdapter {
         let disk_cache = cache_dir.map(|d| SolverDiskCache::new(d.to_path_buf(), 2048));
         let default_threads = threads_cli.unwrap_or(4).max(1);
         if force_threads {
-            ensure_global_rayon_cap(default_threads);
+            ensure_global_rayon_cap(default_threads, true);
         }
         Ok(Self {
             backend: Arc::new(mlp),
@@ -221,7 +277,7 @@ impl CraftZeroAdapter {
         {
             self.threads = t;
         }
-        ensure_global_rayon_cap(self.threads);
+        ensure_global_rayon_cap(self.threads, self.force_threads);
         if let Some(seed) = req.seed {
             self.base_seed = seed;
         }
@@ -260,11 +316,18 @@ impl CraftZeroAdapter {
         let prepare_wall_ms = if self.oracle_cache.get_and_promote(&new_key).is_some() {
             0.0
         } else {
-            ensure_global_rayon_cap(self.threads);
-            let est_new_bytes = estimate_oracle_bytes(req.case.recipe.stellar_steady_hand_charges);
-            // CRITICAL: evict oldest cached oracles BEFORE allocating the new BumpPool so
-            // total RSS stays within budget and two huge tables never overlap.
-            self.oracle_cache.evict_before_alloc(est_new_bytes);
+            ensure_global_rayon_cap(self.threads, self.force_threads);
+            let est_new_bytes = estimate_oracle_bytes(
+                req.case.recipe.stellar_steady_hand_charges,
+                req.case.recipe.is_expert,
+                req.case.crafter.specialist,
+                req.case.crafter.max_cp.clamp(0, u16::MAX as i32) as u16,
+                req.case.recipe.max_durability.clamp(0, u16::MAX as i32) as u16,
+            );
+            // CRITICAL: evict oldest cached oracles BEFORE allocating the new BumpPool,
+            // checking both tracked cache bytes and live process RSS so two huge tables never overlap.
+            let live_rss = read_self_rss_bytes();
+            self.oracle_cache.evict_before_alloc(est_new_bytes, live_rss);
             let rss_before = read_self_rss_bytes();
 
             let t0 = Instant::now();
@@ -671,44 +734,67 @@ mod tests {
     #[test]
     fn lru_oracle_cache_hits_promotes_and_evicts_by_memory_budget() {
         const MIB: u64 = 1024 * 1024;
-        // Default-like 2560 MiB budget holds two chain recipes (450 + 1200 = 1650 MiB) with 100% hit rate
+        // Default-like 2560 MiB budget holds two chain recipes (500 + 1200 = 1700 MiB) with 100% hit rate
         let mut cache = BudgetedLruCache::new(2560 * MIB);
-        cache.evict_before_alloc(450 * MIB);
-        cache.insert("u1067_inter_c0", 1u32, 450 * MIB);
-        cache.evict_before_alloc(1200 * MIB);
+        cache.evict_before_alloc(500 * MIB, 0);
+        cache.insert("u1067_inter_c0", 1u32, 500 * MIB);
+        cache.evict_before_alloc(1200 * MIB, 500 * MIB);
         cache.insert("u1067_final_c1", 2u32, 1200 * MIB);
         assert_eq!(cache.len(), 2);
-        assert_eq!(cache.used_bytes(), 1650 * MIB);
+        assert_eq!(cache.used_bytes(), 1700 * MIB);
 
         // Accessing inter promotes it to MRU so final becomes LRU
         assert_eq!(cache.get_and_promote(&"u1067_inter_c0"), Some(&1));
         assert_eq!(cache.mru(), Some(&1));
 
-        // Adding a 1200 MiB entry (1650 + 1200 = 2850 > 2560) must evict LRU (u1067_final_c1) BEFORE alloc
-        cache.evict_before_alloc(1200 * MIB);
+        // Adding a 1200 MiB entry (1700 + 1200 = 2900 > 2560) must evict LRU (u1067_final_c1) BEFORE alloc
+        cache.evict_before_alloc(1200 * MIB, 1700 * MIB);
         assert_eq!(cache.len(), 1);
-        assert_eq!(cache.used_bytes(), 450 * MIB);
+        assert_eq!(cache.used_bytes(), 500 * MIB);
         assert_eq!(cache.get_and_promote(&"u1067_final_c1"), None);
         assert_eq!(cache.get_and_promote(&"u1067_inter_c0"), Some(&1));
         cache.insert("u1065_final_c1", 3u32, 1200 * MIB);
         assert_eq!(cache.len(), 2);
 
-        // A single entry exceeding the full budget (e.g. ssh=4, 3400 MiB > 2560 MiB) clears ALL prior entries first
-        cache.evict_before_alloc(3400 * MIB);
+        // H1/M2/L1: Live RSS exceeding budget (e.g. hidden metrics_cache/arena retention) must trigger
+        // pre-eviction even when tracked `used_bytes + est_new <= budget_bytes`.
+        let mut rss_guard = BudgetedLruCache::new(2560 * MIB);
+        rss_guard.insert("a", 1u32, 600 * MIB);
+        rss_guard.evict_before_alloc(600 * MIB, 2200 * MIB);
+        assert_eq!(rss_guard.len(), 0, "live_rss (2200) + est (600) > 2560 must evict prior slot");
+
+        // H1: Expert high-CP / specialist estimates must prevent dual-table overlap on 2560 MiB budget
+        let est_exp_c0 = estimate_oracle_bytes(0, true, false, 776, 60);
+        let est_spec_c0 = estimate_oracle_bytes(0, true, true, 791, 60);
+        let est_exp_c1 = estimate_oracle_bytes(1, true, false, 776, 60);
+        assert!(est_exp_c0 >= 1800 * MIB);
+        assert!(est_spec_c0 >= 1800 * MIB);
+        assert!(est_exp_c1 >= 2400 * MIB);
+        let mut exp_cache = BudgetedLruCache::new(2560 * MIB);
+        exp_cache.insert("waterway_c0", 1u32, est_exp_c0);
+        exp_cache.evict_before_alloc(est_spec_c0, est_exp_c0);
+        assert_eq!(exp_cache.len(), 0, "two high-CP/specialist expert ssh=0 tables must NOT overlap");
+
+        // Page size query must return a valid power-of-two >= 4096
+        let ps = system_page_size_bytes();
+        assert!(ps >= 4096 && ps.is_power_of_two());
+
+        // A single entry exceeding the full budget (e.g. ssh=4, 4000 MiB > 2560 MiB) clears ALL prior entries first
+        cache.evict_before_alloc(4000 * MIB, 1700 * MIB);
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.used_bytes(), 0);
-        cache.insert("u1396_c4", 4u32, 3400 * MIB);
+        cache.insert("u1396_c4", 4u32, 4000 * MIB);
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.get_and_promote(&"u1396_c4"), Some(&4));
 
         // Budget 0 degenerates to strict single-slot mode
         let mut single = BudgetedLruCache::new(0);
-        single.evict_before_alloc(450 * MIB);
-        single.insert("a", 10u32, 450 * MIB);
+        single.evict_before_alloc(500 * MIB, 0);
+        single.insert("a", 10u32, 500 * MIB);
         assert_eq!(single.len(), 1);
-        single.evict_before_alloc(450 * MIB);
+        single.evict_before_alloc(500 * MIB, 500 * MIB);
         assert_eq!(single.len(), 0);
-        single.insert("b", 20u32, 450 * MIB);
+        single.insert("b", 20u32, 500 * MIB);
         assert_eq!(single.len(), 1);
         assert_eq!(single.get_and_promote(&"a"), None);
         assert_eq!(single.get_and_promote(&"b"), Some(&20));

@@ -11,6 +11,7 @@ dependencies = [
  "craftzero-core",
  "craftzero-nn",
  "craftzero-search",
+ "libc",
  "rand",
  "rayon",
  "serde",

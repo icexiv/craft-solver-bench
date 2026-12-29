@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 BASE = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
-CACHE_FORMAT_VERSION = "bench-case-cache-2026-12"
+CACHE_FORMAT_VERSION = "bench-case-cache-2026-12-v2"
 DEFAULT_CACHE_ROOT = BASE / "results/.case_cache"
 DEFAULT_INTERACTIVE_RAM_GIB = 14.0
 
@@ -224,6 +224,14 @@ class CorePoolAllocator:
             for c in cores:
                 self._busy.discard(c)
 
+    def force_allocate_up_to(self, req_cores: int) -> list[int]:
+        """Deadlock-guard allocation (acquires lock cleanly) when req_cores > pool capacity."""
+        with self._lock:
+            take = max(1, min(req_cores, len(self.managed_cores)))
+            cores = list(self.managed_cores[:take])
+            self._busy.update(cores)
+            return cores
+
 
 # -----------------------------------------------------------------------------
 # Dynamic CraftZero RAM & Thread Sizing by ssh charges
@@ -339,6 +347,12 @@ class ContentHasher:
                 norm_args.append("<weights>")
                 i += 2
                 continue
+            if tok.startswith("--weights="):
+                weights_path = Path(tok.split("=", 1)[1])
+                norm_args.append("--weights")
+                norm_args.append("<weights>")
+                i += 1
+                continue
             try:
                 p = Path(tok)
                 if p.is_absolute() and str(p).startswith(str(self.base_dir)):
@@ -349,10 +363,18 @@ class ContentHasher:
                 norm_args.append(tok)
             i += 1
 
-        # Default weights discovery for adapters whose weights are resolved implicitly
+        # Default weights discovery for adapters whose weights are resolved implicitly or via env
         if weights_path is None:
             exe_s = str(exe)
-            if "craftzero" in exe_s:
+            if "adapter-icexiv" in exe_s or "icexiv-craft" in exe_s:
+                env_w = os.environ.get("ICEXIV_CRAFT_WEIGHTS")
+                if env_w and Path(env_w).is_file():
+                    weights_path = Path(env_w)
+                else:
+                    cand = self.base_dir / "solvers/icexiv-craft/weights/craft-rl-v1.icxv"
+                    if cand.is_file():
+                        weights_path = cand
+            elif "craftzero" in exe_s:
                 cand = self.base_dir / "solvers/craftzero/weights/exit44_soup.safetensors"
                 if cand.is_file():
                     weights_path = cand
@@ -365,11 +387,29 @@ class ContentHasher:
                         weights_path = cand
                         break
 
-        # Adapter fingerprint: direct binary hash for Rust release binaries; directory tree for scripts/.NET/Python
+        # Adapter fingerprint: direct binary hash for Rust release binaries; for scripts/.NET/Python
+        # hash adapter tree PLUS the corresponding upstream solver source tree + manifest so upstream
+        # patches always invalidate L3 cache.
         if exe.is_file() and ("target/release/" in str(exe) or exe.suffix in ("", ".bin") and not _is_text_script(exe)):
             adapter_hash = self.sha256_file(exe)
         elif exe.is_file():
-            adapter_hash = self.sha256_tree([exe.parent])
+            hash_roots: list[Path] = [exe.parent]
+            manifest = self.base_dir / "solvers/manifest.json"
+            if manifest.is_file():
+                hash_roots.append(manifest)
+            exe_s = str(exe)
+            upstream_candidates: list[Path] = []
+            if "craftimizer" in exe_s:
+                upstream_candidates.append(self.base_dir / "solvers/craftimizer/repo")
+            elif "artisan" in exe_s:
+                upstream_candidates.append(self.base_dir / "solvers/artisan/repo")
+            elif "ruri-craft" in exe_s or "ruri-" in exe_s:
+                upstream_candidates.append(self.base_dir / "solvers/ruri-craft/framework-repo")
+                upstream_candidates.append(self.base_dir / "solvers/ruri-craft/repo")
+            for up in upstream_candidates:
+                if up.exists():
+                    hash_roots.append(up)
+            adapter_hash = self.sha256_tree(hash_roots)
         else:
             adapter_hash = hashlib.sha256(solver_cmd.encode("utf-8")).hexdigest()
 
@@ -589,11 +629,9 @@ class LptScheduler:
                             continue
                     if not dispatched:
                         if active_count == 0 and pending:
-                            # Deadlock guard (e.g. req_cores > pool capacity): force-run head unit on all managed cores
+                            # Deadlock guard (e.g. req_cores > pool capacity): force-run head unit via locked allocator API
                             u = pending.pop(0)
-                            cores = list(self.core_pool.managed_cores[: max(1, min(u.req_cores, self.core_pool.capacity))])
-                            for c in cores:
-                                self.core_pool._busy.add(c)
+                            cores = self.core_pool.force_allocate_up_to(u.req_cores)
                             used_ram += u.est_ram_gib
                             active_count += 1
                             if u.exclusive_rss:

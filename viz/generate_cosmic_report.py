@@ -444,7 +444,7 @@ def load_pass1_dp_reports(dp_dir: Path) -> list[SolverPolicyRun]:
                     sm = shadow_pm_map.get(mid)
                     supported = bool(pm.get("supported", False))
                     exp_score = _opt_float(pm.get("expected_score"))
-                    sh_score = _opt_float(sm.get("expected_score")) if sm is not None else exp_score
+                    sh_score = _opt_float(sm.get("expected_score")) if sm is not None else None
                     run.per_mission[mid] = MissionMetrics(
                         mission_id_str=mid,
                         unit_num=int(pm.get("mission_id", 0)),
@@ -653,11 +653,23 @@ def build_two_pass_rows(
     p1_map: dict[str, SolverPolicyRun] = {}
     for r in pass1_runs:
         if r.profile == profile and r.timing == timing and r.policy == "dp_optimal":
+            if r.base_solver_id in p1_map:
+                print(
+                    f"[WARN] duplicate Pass 1 dp_optimal run for ({profile}, {timing}, {r.base_solver_id}): "
+                    f"overwriting {p1_map[r.base_solver_id].source_path} with {r.source_path}",
+                    file=sys.stderr,
+                )
             p1_map[r.base_solver_id] = r
 
     p2_map: dict[str, SolverPolicyRun] = {}
     for r in pass2_runs:
         if r.profile == profile and r.timing == timing and r.policy == "native":
+            if r.base_solver_id in p2_map:
+                print(
+                    f"[WARN] duplicate Pass 2 native run for ({profile}, {timing}, {r.base_solver_id}): "
+                    f"overwriting {p2_map[r.base_solver_id].source_path} with {r.source_path}",
+                    file=sys.stderr,
+                )
             p2_map[r.base_solver_id] = r
 
     all_ids = sorted(set(p1_map.keys()) | set(p2_map.keys()), key=solver_sort_order)
@@ -1322,15 +1334,20 @@ def plot_fig_c4_policy_ablation(
     timed_missions: list[MissionMeta],
 ) -> bool:
     idx_p1 = {
-        (r.solver_id, r.policy): r
+        (r.base_solver_id, r.policy): r
         for r in pass1_runs
         if r.profile == profile and r.timing == "standard_live"
     }
+    def _c4_sort_key(sid: str) -> tuple[int, float, float]:
+        r = idx_p1[(sid, "dp_optimal")]
+        s7 = aggregate_standard_7(r, std_missions)
+        t3 = aggregate_timed_3(r, timed_missions)
+        full_cov = 1 if (s7.supported == s7.total and t3.supported == t3.total) else 0
+        return (-full_cov, -(s7.gold_rate if s7.gold_rate is not None else -1.0), -(t3.expected_score if t3.expected_score is not None else -1.0))
+
     solvers = sorted(
         {sid for (sid, pol) in idx_p1 if pol == "dp_optimal"},
-        key=lambda sid: -(
-            aggregate_standard_7(idx_p1[(sid, "dp_optimal")], std_missions).gold_rate or -1.0
-        ),
+        key=_c4_sort_key,
     )
     if not solvers:
         return False
@@ -1347,7 +1364,15 @@ def plot_fig_c4_policy_ablation(
         "dp_optimal": ("#059669", "*", 10.5, "理论最优分配 (dp_optimal)"),
     }
 
-    y_labels = [solver_display_label(s, idx_p1[(s, "dp_optimal")].solver_label) for s in solvers]
+    y_labels: list[str] = []
+    for s in solvers:
+        r_dp = idx_p1[(s, "dp_optimal")]
+        s7_dp = aggregate_standard_7(r_dp, std_missions)
+        t3_dp = aggregate_timed_3(r_dp, timed_missions)
+        cov_tag = ""
+        if s7_dp.supported < s7_dp.total or t3_dp.supported < t3_dp.total:
+            cov_tag = f" [{s7_dp.supported}/{s7_dp.total}, {t3_dp.supported}/{t3_dp.total}]"
+        y_labels.append(f"{solver_display_label(s, r_dp.solver_label)}{cov_tag}")
     for row_idx, sid in enumerate(solvers):
         xs_l: list[float] = []
         xs_r: list[float] = []
@@ -1422,12 +1447,31 @@ def plot_fig_c5_gear_profile_scaling(
         if r.timing == "standard_live" and r.policy == "native"
     }
 
-    # Select top 8 full-coverage solvers on the last (hardest) profile.
+    # Select top 8 full-coverage solvers on the last (hardest) profile; fall back to partial coverage
+    # (labeled with [k/n]) only if fewer than 1 full-coverage solver exists.
     ref_prof = profiles[-1]
-    candidates = [sid for (p, sid) in idx_p1 if p == ref_prof]
+    all_candidates = [sid for (p, sid) in idx_p1 if p == ref_prof]
+    full_cov_candidates = [
+        sid
+        for sid in all_candidates
+        if (
+            aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).supported == len(std_missions)
+            and aggregate_timed_3(idx_p1[(ref_prof, sid)], timed_missions).supported == len(timed_missions)
+        )
+    ]
+    candidates = full_cov_candidates if full_cov_candidates else all_candidates
     candidates.sort(
-        key=lambda sid: -(
-            aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).gold_rate or -1.0
+        key=lambda sid: (
+            -(
+                1
+                if (
+                    aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).supported == len(std_missions)
+                    and aggregate_timed_3(idx_p1[(ref_prof, sid)], timed_missions).supported == len(timed_missions)
+                )
+                else 0
+            ),
+            -(aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).gold_rate or -1.0),
+            -(aggregate_timed_3(idx_p1[(ref_prof, sid)], timed_missions).expected_score or -1.0),
         )
     )
     top_solvers = candidates[:8]
@@ -1441,7 +1485,10 @@ def plot_fig_c5_gear_profile_scaling(
 
     for sid in top_solvers:
         col = solver_color(sid)
-        lbl = solver_display_label(sid)
+        ref_r = idx_p1[(ref_prof, sid)]
+        ref_s7 = aggregate_standard_7(ref_r, std_missions)
+        cov_note = f" [{ref_s7.supported}/{ref_s7.total}]" if ref_s7.supported < ref_s7.total else ""
+        lbl = f"{solver_display_label(sid)}{cov_note}"
         ys_l: list[float] = []
         ys_r: list[float] = []
         xs_l_valid: list[int] = []
@@ -1878,7 +1925,10 @@ def generate_markdown_report(
                 c1_t3 = (
                     "—"
                     if t3.supported == 0
-                    else f"{fmt_num(t3.expected_score, 0)} ({fmt_num(t3.shadow_score, 0)}) / {fmt_pct(t3.stage2_rate)}"
+                    else (
+                        f"{fmt_num(t3.expected_score, 0)} ({fmt_num(t3.shadow_score, 0)}) / {fmt_pct(t3.stage2_rate)}"
+                        + (f" ({t3.supported}/{t3.total})" if t3.supported < t3.total else "")
+                    )
                 )
             else:
                 c1_std, c1_t3 = "—", "—"
@@ -1888,11 +1938,15 @@ def generate_markdown_report(
                 t3_2 = aggregate_timed_3(r2, timed_missions)
                 c2_std = (
                     f"{fmt_pct(s7_2.gold_rate)} / {fmt_pct(s7_2.silver_or_better_rate)} / {fmt_num(s7_2.expected_score, 0)}"
+                    + (f" ({s7_2.supported}/{s7_2.total})" if s7_2.supported < s7_2.total else "")
                 )
                 c2_t3 = (
                     "—"
                     if t3_2.supported == 0
-                    else f"{fmt_num(t3_2.expected_score, 0)} ({fmt_num(t3_2.shadow_score, 0)}) / {fmt_pct(t3_2.stage2_rate)}"
+                    else (
+                        f"{fmt_num(t3_2.expected_score, 0)} ({fmt_num(t3_2.shadow_score, 0)}) / {fmt_pct(t3_2.stage2_rate)}"
+                        + (f" ({t3_2.supported}/{t3_2.total})" if t3_2.supported < t3_2.total else "")
+                    )
                 )
             else:
                 c2_std, c2_t3 = "—", "—"
@@ -1912,7 +1966,7 @@ def generate_markdown_report(
         std_missions,
         timed_missions,
     )
-    lines.append("| 求解器 | 回次 / 策略 | 支持数 | 金星率 | 银星及以上率 | 铜星及以上率 | 均分 | 1 发金星率 | 备箱翻盘率 | 均炉数 |")
+    lines.append("| 求解器 | 回次 / 策略 | 支持数 | 金星率 | 银星及以上率 | 铜星及以上率 | 均分 | 1 发金星率 | 备箱翻盘率 (7题均摊贡献) | 均炉数 |")
     lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for sid, r1, r2 in prim_pairs:
         for tag, run in (("第 1 回 · dp_optimal", r1), ("第 2 回 · native", r2)):
@@ -1957,7 +2011,7 @@ def generate_markdown_report(
     lines.append(f"## 5. 第 1 回跨炉充能策略消融（主档位：`{primary_profile}`）")
     lines.append("")
     idx_p1 = {
-        (r.solver_id, r.policy): r
+        (r.base_solver_id, r.policy): r
         for r in pass1_runs
         if r.profile == primary_profile and r.timing == "standard_live"
     }
@@ -1979,12 +2033,25 @@ def generate_markdown_report(
         )
         s_pa = aggregate_standard_7(r_pa, std_missions) if r_pa else None
         s_zr = aggregate_standard_7(r_zr, std_missions) if r_zr else None
+
+        def _fmt_std_cell(agg: Standard7Agg | None) -> str:
+            if agg is None:
+                return "—"
+            base = fmt_pct(agg.gold_rate)
+            return f"{base} ({agg.supported}/{agg.total})" if agg.supported < agg.total else base
+
+        def _fmt_t3_cell(agg: Timed3Agg | None) -> str:
+            if agg is None or agg.supported == 0:
+                return "—"
+            base = fmt_num(agg.expected_score, 0)
+            return f"{base} ({agg.supported}/{agg.total})" if agg.supported < agg.total else base
+
         lines.append(
             f"| {solver_display_label(sid, r_dp.solver_label)} | "
-            f"{fmt_pct(s_zr.gold_rate if s_zr else None)} | {fmt_pct(s_pa.gold_rate if s_pa else None)} | "
-            f"{fmt_pct(s_ev.gold_rate if s_ev else None)} | {fmt_pct(s_dp.gold_rate)} | "
+            f"{_fmt_std_cell(s_zr)} | {_fmt_std_cell(s_pa)} | "
+            f"{_fmt_std_cell(s_ev)} | {_fmt_std_cell(s_dp)} | "
             f"{fmt_delta_pp(s_dp.gold_rate, s_ev.gold_rate if s_ev else None)} | "
-            f"{fmt_num(t_ev.expected_score if t_ev else None, 0)} | {fmt_num(t_dp.expected_score, 0)} |"
+            f"{_fmt_t3_cell(t_ev)} | {_fmt_t3_cell(t_dp)} |"
         )
     lines.append("")
     if generated_charts.get("c4"):
@@ -2030,11 +2097,38 @@ def generate_markdown_report(
                 lines.append(f"![图 C6 正交因子效应与交互图]({charts_rel_prefix}/fig_c6_factor_effects.png)")
                 lines.append("")
 
-    # Section 7 (or 6 when single-profile): Data files index & coverage notes
+    # Section 7 (or 6 when single-profile): Data files index & dynamically generated coverage notes
     idx_sec_num = 7 if has_sec6 else 6
     lines.append(f"## {idx_sec_num}. 口径说明与产物索引")
     lines.append("")
-    lines.append("- **部分覆盖声明**：`Artisan Expert` 仅支持专家配方（标准 7 题中不支持非高难 `U1392`，覆盖 `6/7`；三阶段超难覆盖 `3/3`）；`Artisan Standard` 仅支持非高难配方（仅覆盖 `U1392`，标准 `1/7`、超难 `0/3`）。所有均值仅按各自支持子集计算。")
+    partial_notes: list[str] = []
+    seen_partial: set[tuple[str, str]] = set()
+    for r in sorted(
+        [x for x in (pass1_runs + pass2_runs) if x.timing == "standard_live" and x.policy in ("dp_optimal", "native")],
+        key=lambda x: (x.pass_name, solver_sort_order(x.solver_id), x.profile),
+    ):
+        s7 = aggregate_standard_7(r, std_missions)
+        t3 = aggregate_timed_3(r, timed_missions)
+        if s7.supported < s7.total or t3.supported < t3.total:
+            k = (r.pass_name, r.solver_id)
+            if k in seen_partial:
+                continue
+            seen_partial.add(k)
+            tag = "回1·DP" if r.pass_name == "pass1_dp" else "回2·原生"
+            partial_notes.append(
+                f"`{solver_display_label(r.solver_id, r.solver_label)}`（{tag}：标准 `{s7.supported}/{s7.total}`、超难 `{t3.supported}/{t3.total}`）"
+            )
+    if partial_notes:
+        lines.append(
+            f"- **部分覆盖声明**：以下求解器在本轮数据中未覆盖全部任务，所有聚合均值均严格按各自支持子集计算：{'；'.join(partial_notes)}。"
+        )
+    else:
+        lines.append(
+            "- **覆盖声明**：本轮数据中全部参评求解器均完整覆盖当前任务集（所有标准与三阶段超难任务 `supported == total`）。"
+        )
+    lines.append(
+        "- **影子时钟与指标口径**：仅 `standard_live` 具备 `standard_live_shadow` 影子时钟对照（`ideal_gcd` 影子列留空不伪造零折损）；第 2 回 `备箱翻盘率` 为全部 7 个标准任务的均摊贡献，满足 `1 发金星率 + 备箱翻盘率 = 金星率`。"
+    )
     lines.append("- **数据表**：")
     table_names = [
         "cosmic_two_pass_overview.csv",

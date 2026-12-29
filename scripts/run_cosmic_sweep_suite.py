@@ -134,11 +134,13 @@ def derive_cosmic_sweep_cases(
                     "recipe_id": rid,
                     "recipe_level": r.get("rlvl") or r.get("recipe_level"),
                     "class_job_level": r.get("class_job_level"),
+                    "stars": r.get("stars", 0),
                     "max_progress": r.get("max_progress"),
                     "max_quality": r.get("max_quality"),
                     "required_quality": r.get("required_quality", 0),
                     "min_quality": r.get("min_quality", 0),
                     "target_quality": r.get("target_quality", r.get("max_quality")),
+                    "objective_type": r.get("objective_type"),
                     "grade_thresholds": r.get("grade_thresholds"),
                     "refin_thresholds": r.get("refin_thresholds"),
                     "initial_quality": init_q,
@@ -147,9 +149,13 @@ def derive_cosmic_sweep_cases(
                     "quality_divider": r.get("quality_divider"),
                     "progress_modifier": r.get("progress_modifier"),
                     "quality_modifier": r.get("quality_modifier"),
+                    "required_craftsmanship": r.get("required_craftsmanship", 0),
+                    "required_control": r.get("required_control", 0),
                     "is_expert": r.get("is_expert", False),
+                    "is_cosmic": r.get("is_cosmic", True),
                     "always_collectable": r.get("always_collectable", False),
                     "can_hq": r.get("can_hq", False),
+                    "is_specialist_required": r.get("is_specialist_required", False),
                     "conditions_flag": r.get("effective_conditions_flag", r.get("conditions_flag")),
                     "condition_transition_model": r.get("condition_transition_model"),
                     "condition_probs": r.get("condition_probs"),
@@ -162,7 +168,7 @@ def derive_cosmic_sweep_cases(
                         "control": prof_obj.get("control"),
                         "cp": prof_obj.get("cp"),
                         "manipulation": prof_obj.get("manipulation"),
-                        "specialist": prof_obj.get("specialist"),
+                        "specialist": bool(prof_obj.get("specialist")) or bool(r.get("is_specialist_required", False)),
                         "splendorous_good_bonus": prof_obj.get("splendorous_good_bonus", False),
                     },
                 }
@@ -196,6 +202,10 @@ def compute_sweep_case_hash(
     max_steps: int,
     env_salt: int,
     orb_model: str,
+    seed_protocol: dict[str, Any],
+    timing_models: dict[str, Any],
+    force_specialist: bool = False,
+    condition_model_override: str | None = None,
     seed: int = 42,
 ) -> str:
     key_dict = {
@@ -212,6 +222,10 @@ def compute_sweep_case_hash(
         "macro_budget_ms": spec.macro_budget_ms,
         "max_sims": None,
         "isolate_per_case": spec.isolate_per_mission,
+        "force_specialist": force_specialist,
+        "condition_model_override": condition_model_override,
+        "dataset_seed_protocol": seed_protocol,
+        "dataset_timing_models": timing_models,
         "case_payload": {**case_info.canonical_payload, "max_steps": max_steps},
         "episodes": episodes,
         "seed": seed,
@@ -597,6 +611,8 @@ def main() -> int:
                     max_steps=args.max_steps,
                     env_salt=env_salt,
                     orb_model=args.orb_model,
+                    seed_protocol=ds.get("seed_protocol", {}),
+                    timing_models=ds.get("timing_models", {}),
                 )
                 hashes_by_key[cinfo.case_key] = digest
                 total_cases_planned += 1
@@ -799,11 +815,19 @@ def main() -> int:
                     except (OSError, json.JSONDecodeError):
                         base_meta = None
                 if base_meta is None:
-                    # Read solver metadata from first cached entry
-                    first_k = g["ordered_keys"][0]
-                    first_h = g["hashes_by_key"][first_k]
-                    cpath = cache.entry_path("cosmic_sweep", spec.solver_id, first_h)
-                    cmeta = json.loads(cpath.read_text(encoding="utf-8")).get("cache_meta", {})
+                    # Read solver metadata safely from first available cached entry
+                    cmeta: dict[str, Any] = {}
+                    for cand_k in g["ordered_keys"]:
+                        cand_h = g["hashes_by_key"].get(cand_k)
+                        if not cand_h:
+                            continue
+                        cpath = cache.entry_path("cosmic_sweep", spec.solver_id, cand_h)
+                        try:
+                            cmeta = json.loads(cpath.read_text(encoding="utf-8")).get("cache_meta", {})
+                            if cmeta:
+                                break
+                        except (OSError, json.JSONDecodeError):
+                            continue
                     base_meta = {
                         "schema_version": "cosmic_sweep_v1",
                         "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -828,6 +852,9 @@ def main() -> int:
                         "macro_budget_ms": spec.macro_budget_ms,
                         "threads": spec.threads,
                         "isolate_per_case": spec.isolate_per_mission,
+                        "force_specialist": False,
+                        "condition_model_override": None,
+                        "macro_shadow_policy": "subsequent_uncached_solve_overrun",
                         "only_missions": only_missions,
                         "only_recipes": only_recipes,
                         "hardware": cmeta.get("hardware") or {
@@ -838,13 +865,26 @@ def main() -> int:
                             "kernel": "",
                         },
                     }
+            else:
+                # Explicitly normalize shard-merged metadata so --only-cases shards never drop
+                # top-level filters or race on per-shard thread counts.
+                base_meta = dict(base_meta)
+                base_meta["only_missions"] = only_missions
+                base_meta["only_recipes"] = only_recipes
+                base_meta["threads"] = spec.threads
+                base_meta.setdefault("force_specialist", False)
+                base_meta.setdefault("condition_model_override", None)
+                base_meta.setdefault("macro_shadow_policy", "subsequent_uncached_solve_overrun")
 
+            # Preserve clear wall-time semantics: distinguish freshly executed shard time vs cached replay
+            total_wall_ms = g["wall_ms"] if g["base_meta"] is not None else 0.0
             merged = merge_sweep_cases_to_report(
                 base_meta=base_meta,
                 ordered_case_keys=g["ordered_keys"],
                 cases_by_key=g["cases_by_key"],
-                total_wall_ms=g["wall_ms"],
+                total_wall_ms=total_wall_ms,
             )
+            merged["meta"]["assembled_from_l3_cache_only"] = g["base_meta"] is None
             tmp_sw = sweep_path.with_suffix(f".json.tmp.{os.getpid()}")
             tmp_sw.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp_sw, sweep_path)

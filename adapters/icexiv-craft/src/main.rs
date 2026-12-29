@@ -350,6 +350,30 @@ struct ActiveEpisode {
     solver: Option<CachedSolver>,
     native_plan: Option<CraftExecutionPlan>,
     last_mission_elapsed_sec: f64,
+    last_action_duration_sec: f64,
+}
+
+fn action_duration_sec_from_name(action: &str, timing: &crate::mission_planner::MissionTimingInput) -> f64 {
+    match action {
+        "Veneration"
+        | "Innovation"
+        | "GreatStrides"
+        | "Manipulation"
+        | "WasteNot"
+        | "WasteNot2"
+        | "MasterMend"
+        | "ImmaculateMend"
+        | "Observe"
+        | "TricksOfTheTrade"
+        | "HeartAndSoul"
+        | "CarefulObservation"
+        | "TrainedPerfection"
+        | "QuickInnovation"
+        | "StellarSteadyHand"
+        | "FinalAppraisal"
+        | "MaterialMiracle" => timing.buff_sec,
+        _ => timing.action_sec,
+    }
 }
 
 fn write_json_line<W: Write, T: Serialize>(out: &mut W, msg: &T) -> io::Result<()> {
@@ -816,6 +840,7 @@ fn main() {
                                 solver,
                                 native_plan,
                                 last_mission_elapsed_sec,
+                                last_action_duration_sec: 0.0,
                             },
                         );
                         EpisodeStartResponse {
@@ -926,6 +951,8 @@ fn main() {
                         duty_action,
                         eff_engine,
                         effective_budget_ms,
+                        effective_max_sims,
+                        sh_det_c_scale,
                         effective_threads,
                         enable_tree_reuse,
                         enable_adaptive_time,
@@ -935,6 +962,8 @@ fn main() {
                         &mut slot_pool,
                     ) {
                         Ok(dec) => {
+                            ep.last_action_duration_sec =
+                                action_duration_sec_from_name(&dec.action, &ctx.timing_model);
                             let resp = StepResponse {
                                 req_id: req.req_id,
                                 ok: true,
@@ -1014,7 +1043,9 @@ fn main() {
                 if let Some(ep) = episodes.remove(&req.episode_id) {
                     if ep.native_plan.is_some() {
                         if let Some(m) = active_mission.as_mut() {
-                            m.record_craft_finished(ep.last_mission_elapsed_sec);
+                            m.record_craft_finished(
+                                ep.last_mission_elapsed_sec + ep.last_action_duration_sec,
+                            );
                         }
                         slot_pool.clear_trees();
                     }

@@ -399,12 +399,54 @@ pub struct CraftExecutionPlan {
     pub dualbox_tau: f32,
     /// Optional chain Bellman future success probs `(F_final(0), F_final(1))` on intermediate crafts.
     pub chain_future_final_probs: Option<(f32, f32)>,
+    /// Optional Bellman marginal opportunity cost `(F_future(1) - F_future(0))` for `MissionStrategy::Bellman`.
+    pub bellman_opportunity_cost: Option<f32>,
     /// Per-craft locked `SpeedPreferenceMode`.
     pub speed_pref: SpeedPreferenceMode,
     /// Initial total-step horizon cap (`None` if ample time or untimed).
     pub max_steps_limit: Option<u16>,
     /// Estimated future crafts after this craft finishes (0 = terminal craft).
     pub future_crafts_est: u32,
+}
+
+/// Complete calibration cache key preventing cross-profile (e.g. 1.75x / specialist) and
+/// cross-target (e.g. lowered collectable deficit tiers) cache collisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CalibCacheKey {
+    pub recipe_id: u32,
+    pub duty_action: DutyActionKind,
+    pub base_progress: u32,
+    pub base_quality: u32,
+    pub max_cp: u16,
+    pub specialist: bool,
+    pub splendorous_good_bonus: bool,
+    pub quality_tiers: [u32; 3],
+    pub utility_w_hq_bits: u32,
+    pub utility_w_tiers_bits: [u32; 3],
+    pub charges: u8,
+}
+
+impl CalibCacheKey {
+    pub fn from_spec(spec: &ExpertRecipeSpec, duty_action: DutyActionKind, charges: u8) -> Self {
+        let uw = spec.effective_utility_weights();
+        Self {
+            recipe_id: spec.recipe_id.unwrap_or(0),
+            duty_action,
+            base_progress: spec.base_progress,
+            base_quality: spec.base_quality,
+            max_cp: spec.max_cp,
+            specialist: spec.specialist,
+            splendorous_good_bonus: spec.splendorous_good_bonus,
+            quality_tiers: spec.effective_quality_tiers(),
+            utility_w_hq_bits: uw.w_hq.to_bits(),
+            utility_w_tiers_bits: [
+                uw.w_tiers[0].to_bits(),
+                uw.w_tiers[1].to_bits(),
+                uw.w_tiers[2].to_bits(),
+            ],
+            charges,
+        }
+    }
 }
 
 /// Per-mission runtime state retained across crafts from `mission_start` to `mission_end`.
@@ -422,8 +464,8 @@ pub struct ActiveMissionState {
     pub stages: Vec<MissionStageSpecInput>,
     pub timing: MissionTimingInput,
     pub recipes: Vec<MappedMissionRecipe>,
-    /// Process-level calibration cache: `(recipe_id, base_p, base_q, max_cp, c) -> (p_full, exp_steps)`.
-    pub calib_cache: HashMap<(u32, u32, u32, u16, u8), (f32, f32)>,
+    /// Process-level calibration cache keyed by full recipe/profile/target fingerprint.
+    pub calib_cache: HashMap<CalibCacheKey, (f32, f32)>,
     /// EMA of actual craft total duration (including `craft_overhead_sec`) for timed pacing.
     pub craft_total_sec_ema: f64,
     /// EMA of actual craft action-only duration (excluding `craft_overhead_sec`).
@@ -506,13 +548,7 @@ impl ActiveMissionState {
         charges: u8,
         neural: Option<&Arc<MlpPolicyValueEvaluator>>,
     ) -> (f32, f32) {
-        let key = (
-            base_spec.recipe_id.unwrap_or(0),
-            base_spec.base_progress,
-            base_spec.base_quality,
-            base_spec.max_cp,
-            charges,
-        );
+        let key = CalibCacheKey::from_spec(base_spec, self.duty_action, charges);
         if let Some(&cached) = self.calib_cache.get(&key) {
             return cached;
         }
@@ -719,11 +755,16 @@ impl ActiveMissionState {
                             gold_score,
                         );
                     } else {
-                        // Craft 1: must score 1000 (100% quality) to keep Gold 2000 alive.
+                        // M9: Craft 1 pushes hard for 1000 (100% quality, keeping Gold 2000 alive)
+                        // while protecting 900 (95% quality, preserving Silver 1800 + base delivery)
+                        // instead of treating 95% and a broken 0-pt craft as equivalent.
                         let max_q = adjusted_spec.max_quality;
+                        let tiers = collectability_tiers(max_q, refin);
+                        let min_q_900 = min_quality_for_collectable_score(900, max_q, refin)
+                            .unwrap_or_else(|| (tiers[2] * 10).min(max_q));
                         adjusted_spec.target_quality = Some(max_q);
-                        adjusted_spec.quality_tiers = [max_q, max_q, max_q];
-                        adjusted_spec.utility_weights = UtilityWeights::hard_threshold();
+                        adjusted_spec.quality_tiers = [min_q_900, min_q_900, max_q];
+                        adjusted_spec.utility_weights = UtilityWeights::multi_tier(0.15, 0.0, 0.85);
                     }
                 }
             }
@@ -744,16 +785,22 @@ impl ActiveMissionState {
                         if let Some(q_unlock) =
                             min_quality_for_collectable_score(base_need, adjusted_spec.max_quality, refin)
                             && q_unlock > 0
-                            && q_unlock < adjusted_spec.max_quality
                         {
-                            adjusted_spec.target_quality = Some(adjusted_spec.max_quality);
-                            adjusted_spec.quality_tiers = [
-                                q_unlock,
-                                q_unlock,
-                                adjusted_spec.max_quality,
-                            ];
-                            adjusted_spec.utility_weights =
-                                UtilityWeights::multi_tier(0.75, 0.0, 0.25);
+                            let max_q = adjusted_spec.max_quality;
+                            adjusted_spec.target_quality = Some(max_q);
+                            if q_unlock >= max_q {
+                                // M10: Full 100% quality is required to unlock next stage (+180..360s):
+                                // devote 95% weight to the unlock tier rather than settling at 85%.
+                                let tiers = collectability_tiers(max_q, refin);
+                                let t2 = (tiers[2] * 10).min(max_q);
+                                adjusted_spec.quality_tiers = [t2, max_q, max_q];
+                                adjusted_spec.utility_weights =
+                                    UtilityWeights::multi_tier(0.05, 0.0, 0.95);
+                            } else {
+                                adjusted_spec.quality_tiers = [q_unlock, q_unlock, max_q];
+                                adjusted_spec.utility_weights =
+                                    UtilityWeights::multi_tier(0.75, 0.0, 0.25);
+                            }
                         }
                     } else {
                         // Standard 3-tier collectable objective aligned with 100/300/700..1000 curve.
@@ -776,14 +823,16 @@ impl ActiveMissionState {
         }
 
         // 3. Allocate candidate duty charge budgets `(b_low, b_high)` & spending threshold `tau`.
-        let (b_low, b_high, dualbox_tau, chain_future_final_probs) = self.plan_charge_bracket(
-            ctx,
-            cfg,
-            future_crafts_est,
-            raw_supply_left,
-            current_score,
-            neural,
-        );
+        let (b_low, b_high, dualbox_tau, chain_future_final_probs, bellman_opportunity_cost) =
+            self.plan_charge_bracket(
+                &adjusted_spec,
+                ctx,
+                cfg,
+                future_crafts_est,
+                raw_supply_left,
+                current_score,
+                neural,
+            );
 
         // 4. Compute time horizon cap (`max_steps_limit`) and locked `SpeedPreferenceMode`.
         let max_steps_limit = if cfg.time_budget_aware {
@@ -810,24 +859,27 @@ impl ActiveMissionState {
             b_high,
             dualbox_tau,
             chain_future_final_probs,
+            bellman_opportunity_cost,
             speed_pref,
             max_steps_limit,
             future_crafts_est,
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn plan_charge_bracket(
         &mut self,
+        adjusted_spec: &ExpertRecipeSpec,
         ctx: &MissionContextInput,
         cfg: &MissionPlannerConfig,
         future_crafts_est: u32,
         k_sup: u32,
         current_score: u32,
         neural: Option<&Arc<MlpPolicyValueEvaluator>>,
-    ) -> (u8, u8, f32, Option<(f32, f32)>) {
+    ) -> (u8, u8, f32, Option<(f32, f32)>, Option<f32>) {
         let rem = ctx.remaining_duty_charges;
         if rem == 0 {
-            return (0, 0, cfg.dualbox_tau, None);
+            return (0, 0, cfg.dualbox_tau, None, None);
         }
 
         // EvenCap ablation inside native mode.
@@ -838,59 +890,74 @@ impl ActiveMissionState {
             } else {
                 (u32::from(rem) / denom) as u8
             };
-            return (cap, cap, cfg.dualbox_tau, None);
+            return (cap, cap, cfg.dualbox_tau, None, None);
         }
+
+        // M8: When `MissionStrategy::Bellman` is active and future crafts remain, compute the
+        // calibrated NN marginal opportunity cost of saving 1 charge for a future craft.
+        let bellman_opp = if cfg.strategy == MissionStrategy::Bellman && future_crafts_est > 0 {
+            let (p_fut_0, _) = self.estimate_recipe_nn(adjusted_spec, 0, neural);
+            let (p_fut_1, _) = self.estimate_recipe_nn(adjusted_spec, 1, neural);
+            Some((p_fut_1 - p_fut_0).clamp(0.02, 0.50))
+        } else {
+            None
+        };
 
         match self.mission_kind {
             MissionKind::LimitedMultiScore => {
                 if future_crafts_est == 0 {
-                    (rem, rem, cfg.dualbox_tau, None)
+                    (rem, rem, cfg.dualbox_tau, None, None)
                 } else {
-                    (0, rem.min(1), cfg.dualbox_tau.max(0.14), None)
+                    (0, rem.min(1), cfg.dualbox_tau.max(0.14), None, bellman_opp)
                 }
             }
             MissionKind::FixedMulti => {
                 // `U1392`: 2 deliverables, SSH x 2
                 if future_crafts_est == 0 {
-                    (rem, rem, cfg.dualbox_tau, None)
+                    (rem, rem, cfg.dualbox_tau, None, None)
                 } else {
                     // Never spend 2 charges on Craft 1 when Craft 2 still remains.
-                    (0, rem.min(1), cfg.dualbox_tau, None)
+                    (0, rem.min(1), cfg.dualbox_tau, None, bellman_opp)
                 }
             }
             MissionKind::FixedChain => {
                 if ctx.recipe_role == "final" {
                     if k_sup == 0 {
                         // Terminal final craft (`U586`, `U1067`, or Round 2 of `U31`/`U1065`): release all!
-                        (rem, rem, cfg.dualbox_tau, None)
+                        (rem, rem, cfg.dualbox_tau, None, None)
                     } else {
                         // Round 1 final of `U31`/`U1065`: willing to spend charge to clinch 1-round Gold.
-                        (0, rem.min(1), cfg.dualbox_tau, None)
+                        (0, rem.min(1), cfg.dualbox_tau, None, bellman_opp)
                     }
                 } else {
                     // Intermediate craft of a sequential chain.
+                    // L5: Align `U31` NormalHqFinal valuation with `hq_with_full_bonus(0.25)`.
                     let final_probs = self
                         .recipes
                         .iter()
                         .find(|r| r.role == "final")
                         .cloned()
                         .map(|fin| {
-                            let (f0, _) = self.estimate_recipe_nn(&fin.base_spec, 0, neural);
-                            let (f1, _) = self.estimate_recipe_nn(&fin.base_spec, 1, neural);
+                            let mut eval_spec = fin.base_spec.clone();
+                            if fin.scoring_class == RecipeScoringClass::NormalHqFinal {
+                                eval_spec.utility_weights = UtilityWeights::hq_with_full_bonus(0.25);
+                            }
+                            let (f0, _) = self.estimate_recipe_nn(&eval_spec, 0, neural);
+                            let (f1, _) = self.estimate_recipe_nn(&eval_spec, 1, neural);
                             (f0.max(0.01), f1.max(f0.max(0.01)))
                         });
 
                     if k_sup == 0 && current_score >= 700 {
                         // Round 2 intermediate of `U1065` when Round 1 already scored 700+:
                         // Round 2 final will be trivial (60% quality), so intermediate is the bottleneck!
-                        (0, rem.min(1), 0.05, None)
+                        (0, rem.min(1), 0.05, None, bellman_opp)
                     } else if k_sup == 0 {
                         // Zero-retry chain (`U586`/`U1067`) or Round 2 after failed Round 1:
                         // Reserve charge for harder final unless intermediate is in real danger.
-                        (0, rem.min(1), 0.20, final_probs)
+                        (0, rem.min(1), 0.20, final_probs, bellman_opp)
                     } else {
                         // Round 1 intermediate with backup supply (`U31`/`U1065`): strongly prefer saving charge.
-                        (0, rem.min(1), 0.24, final_probs)
+                        (0, rem.min(1), 0.24, final_probs, bellman_opp)
                     }
                 }
             }
@@ -901,11 +968,11 @@ impl ActiveMissionState {
                 if stage >= 2 {
                     // Stage 2 (`2.0x`): pure harvest over remaining time and charges.
                     if total_crafts_from_now <= 1 {
-                        (rem, rem, cfg.dualbox_tau, None)
+                        (rem, rem, cfg.dualbox_tau, None, None)
                     } else {
                         let base = (u32::from(rem) / total_crafts_from_now) as u8;
                         let hi = rem.min(base.saturating_add(1));
-                        (base, hi, cfg.dualbox_tau.min(0.10), None)
+                        (base, hi, cfg.dualbox_tau.min(0.10), None, bellman_opp)
                     }
                 } else {
                     // Stage 0 or Stage 1: ensure timely unlock without wasting the entire pool.
@@ -922,13 +989,13 @@ impl ActiveMissionState {
                         // Tight deadline to unlock next stage: permit up to 2 charges to avoid mission end.
                         let lo = rem.min(1);
                         let hi = rem.min(2);
-                        (lo, hi, 0.08, None)
+                        (lo, hi, 0.08, None, bellman_opp)
                     } else {
                         // Ample time in Stage 0/1: distribute smoothly while saving surplus for Stage 2.
                         let denom = total_crafts_from_now.saturating_add(1);
                         let base = (u32::from(rem) / denom) as u8;
                         let hi = rem.min(base.saturating_add(1));
-                        (base, hi, cfg.dualbox_tau.min(0.10), None)
+                        (base, hi, cfg.dualbox_tau.min(0.10), None, bellman_opp)
                     }
                 }
             }
@@ -1056,6 +1123,19 @@ pub fn apply_collectable_deficit_goal(
     }
 }
 
+/// Smoothly blend average step duration (mid/early craft: 35% buff + 65% action) down to
+/// conservative `action_sec` when `< 25s` remain, avoiding both premature mid-craft truncation
+/// and endgame timeout busts.
+#[inline]
+pub fn effective_horizon_step_sec(usable_sec: f64, timing: &MissionTimingInput) -> f64 {
+    let act = timing.action_sec.max(1.0);
+    let buff = timing.buff_sec.max(1.0).min(act);
+    let avg = 0.35 * buff + 0.65 * act;
+    // >= 55s: pure avg (~2.85s); <= 25s: pure conservative act (3.2s); linear ramp in between.
+    let alpha = ((55.0 - usable_sec) / 30.0).clamp(0.0, 1.0);
+    avg * (1.0 - alpha) + act * alpha
+}
+
 /// Compute initial total-step `max_steps_limit` at `episode_start` (`step == 1`).
 pub fn compute_initial_max_steps_limit(
     time_remaining_sec: Option<f64>,
@@ -1064,7 +1144,8 @@ pub fn compute_initial_max_steps_limit(
 ) -> Option<u16> {
     let t_rem = time_remaining_sec?;
     let usable = (t_rem - safety_margin_sec).max(0.0);
-    let safe_steps = (usable / timing.action_sec.max(1.0)).floor() as u16;
+    let step_sec = effective_horizon_step_sec(usable, timing);
+    let safe_steps = (usable / step_sec).floor() as u16;
     if safe_steps <= 45 {
         Some(safe_steps.max(1))
     } else {
@@ -1072,9 +1153,11 @@ pub fn compute_initial_max_steps_limit(
     }
 }
 
-/// Mid-craft hysteresis update for total-step `max_steps_limit`:
-/// only tightens when the new total-step limit drops by `>= hysteresis` steps, avoiding
-/// unnecessary `PersistentRlTree` invalidations from minor buff/action ratio variance.
+/// H4: Mid-craft bidirectional hysteresis update for total-step `max_steps_limit`:
+/// - Uses smooth blended `effective_horizon_step_sec` (avg mid-craft -> conservative `action_sec` < 25s);
+/// - Allows BOTH tightening AND relaxation when early buffs save time (`candidate_total >= prev + hysteresis`);
+/// - Drops tightening hysteresis to `1` in the endgame danger zone (`safe_rem <= 8`) so 0-step skills
+///   consuming `buff_sec` without incrementing `state.step` trigger immediate tightening before timeout.
 pub fn update_mid_craft_max_steps_limit(
     current_limit: Option<u16>,
     current_step: u16,
@@ -1087,13 +1170,24 @@ pub fn update_mid_craft_max_steps_limit(
         return current_limit;
     };
     let usable = (t_rem - safety_margin_sec).max(0.0);
-    let safe_rem = (usable / timing.action_sec.max(1.0)).floor() as u16;
+    let step_sec = effective_horizon_step_sec(usable, timing);
+    let safe_rem = (usable / step_sec).floor() as u16;
     let elapsed_steps = current_step.saturating_sub(1);
     let candidate_total = elapsed_steps.saturating_add(safe_rem.max(1));
+    let tighten_hyst = if safe_rem <= 8 {
+        1
+    } else {
+        hysteresis_steps.max(1)
+    };
+    let relax_hyst = hysteresis_steps.max(1);
 
     match current_limit {
         Some(prev) => {
-            if candidate_total.saturating_add(hysteresis_steps) <= prev {
+            if candidate_total.saturating_add(tighten_hyst) <= prev {
+                Some(candidate_total)
+            } else if safe_rem > 48 {
+                None
+            } else if candidate_total >= prev.saturating_add(relax_hyst) {
                 Some(candidate_total)
             } else {
                 Some(prev)
@@ -1153,14 +1247,22 @@ pub fn clone_state_with_charges(
     st
 }
 
+struct PooledSlotSolver {
+    solver: ExpertOnlineSolver,
+    max_sims: Option<u32>,
+    sh_det_c_scale: Option<f32>,
+}
+
 #[inline]
 fn slot_config_matches(
-    solver: &ExpertOnlineSolver,
+    entry: &PooledSlotSolver,
     engine: ExpertSolverEngine,
     cfg: &ExpertSolverConfig,
+    max_sims: Option<u32>,
+    sh_det_c_scale: Option<f32>,
 ) -> bool {
-    let cur = solver.config();
-    solver.effective_engine() == engine
+    let cur = entry.solver.config();
+    entry.solver.effective_engine() == engine
         && cur.budget_ms == cfg.budget_ms
         && cur.num_threads == cfg.num_threads
         && cur.speed_preference == cfg.speed_preference
@@ -1168,6 +1270,8 @@ fn slot_config_matches(
         && cur.collectible_goal_mode == cfg.collectible_goal_mode
         && cur.enable_tree_reuse == cfg.enable_tree_reuse
         && cur.enable_adaptive_time == cfg.enable_adaptive_time
+        && entry.max_sims == max_sims
+        && entry.sh_det_c_scale.map(f32::to_bits) == sh_det_c_scale.map(f32::to_bits)
 }
 
 /// Manages persistent `ExpertOnlineSolver` instances keyed by slot (`0 = low/primary`, `1 = high`).
@@ -1176,7 +1280,7 @@ fn slot_config_matches(
 /// `PersistentRlTree` transposition hits and ATM `time_bank_ms` are preserved across all steps.
 pub struct SlotSolverPool {
     episode_seed: u64,
-    slots: HashMap<u8, ExpertOnlineSolver>,
+    slots: HashMap<u8, PooledSlotSolver>,
 }
 
 impl SlotSolverPool {
@@ -1190,19 +1294,19 @@ impl SlotSolverPool {
     /// Reset all cached trees at episode boundaries and assign fresh deterministic seeds.
     pub fn begin_episode(&mut self, episode_seed: u64) {
         self.episode_seed = episode_seed;
-        for (&slot_id, solver) in &mut self.slots {
-            solver.reset_search_cache();
-            solver.set_seed(derive_slot_seed(episode_seed, slot_id));
+        for (&slot_id, entry) in &mut self.slots {
+            entry.solver.reset_search_cache();
+            entry.solver.set_seed(derive_slot_seed(episode_seed, slot_id));
         }
     }
 
     pub fn clear_trees(&mut self) {
-        for solver in self.slots.values() {
-            solver.reset_search_cache();
+        for entry in self.slots.values() {
+            entry.solver.reset_search_cache();
         }
     }
 
-    /// Solve on `slot_id` without mutating seed mid-episode.
+    /// Solve on `slot_id` without mutating seed mid-episode, forwarding `max_sims` & `sh_det_c_scale`.
     #[allow(clippy::too_many_arguments)]
     pub fn solve_slot(
         &mut self,
@@ -1210,6 +1314,8 @@ impl SlotSolverPool {
         engine: ExpertSolverEngine,
         neural: Option<&Arc<MlpPolicyValueEvaluator>>,
         budget_ms: u64,
+        max_sims: Option<u32>,
+        sh_det_c_scale: Option<f32>,
         threads: usize,
         speed_pref: SpeedPreferenceMode,
         max_steps_limit: Option<u16>,
@@ -1235,22 +1341,50 @@ impl SlotSolverPool {
 
         let need_build = !matches!(
             self.slots.get(&slot_id),
-            Some(existing) if slot_config_matches(existing, engine, &cfg)
+            Some(existing) if slot_config_matches(existing, engine, &cfg, max_sims, sh_det_c_scale)
         );
         if need_build {
-            let solver = ExpertOnlineSolver::with_engine(engine, neural.cloned(), cfg);
-            self.slots.insert(slot_id, solver);
+            let mut solver = ExpertOnlineSolver::with_engine(engine, neural.cloned(), cfg);
+            if engine == ExpertSolverEngine::RlShDet
+                && (max_sims.is_some() || sh_det_c_scale.is_some())
+            {
+                let mut eff = solver.effective_sh_det_config();
+                if let Some(ms) = max_sims {
+                    eff.max_sims = Some(ms);
+                }
+                if let Some(cs) = sh_det_c_scale {
+                    eff.c_scale = cs;
+                }
+                solver = solver.with_sh_det_config(eff);
+            }
+            self.slots.insert(
+                slot_id,
+                PooledSlotSolver {
+                    solver,
+                    max_sims,
+                    sh_det_c_scale,
+                },
+            );
         }
         // NOTE: Do NOT call `set_seed(...)` here! `seed` is fixed for the entire episode.
         self.slots
             .get(&slot_id)
             .expect("slot initialized")
+            .solver
             .solve(state, spec)
     }
 
     #[cfg(test)]
     pub fn slot_seed(&self, slot_id: u8) -> Option<u64> {
-        self.slots.get(&slot_id).map(|s| s.config().seed)
+        self.slots.get(&slot_id).map(|e| e.solver.config().seed)
+    }
+
+    #[cfg(test)]
+    pub fn slot_sh_det_config(&self, slot_id: u8) -> Option<(Option<u32>, f32)> {
+        self.slots.get(&slot_id).map(|e| {
+            let c = e.solver.effective_sh_det_config();
+            (c.max_sims, c.c_scale)
+        })
     }
 }
 
@@ -1288,15 +1422,16 @@ pub fn decide_dual_slot_choice(
     }
 
     let delta = v_high - v_low;
+    // M8: When Bellman opportunity cost is calibrated for future crafts, compare immediate
+    // marginal gain directly against the future craft's NN marginal value of 1 charge.
+    let threshold = plan.bellman_opportunity_cost.unwrap_or(plan.dualbox_tau);
     let top_high = out_high.recommendations.first().map(|r| r.action);
     let duty_act = duty_action.to_action();
 
     if top_high.is_some() && top_high == duty_act {
-        // Releasing the duty action right now: require clear value margin `>= tau`.
-        delta >= plan.dualbox_tau
+        delta >= threshold
     } else {
-        // Setup step: follow the `b_high` line only if keeping the charge option open is worth `>= tau`.
-        delta >= plan.dualbox_tau
+        delta >= threshold
     }
 }
 
@@ -1310,6 +1445,8 @@ pub fn solve_native_step(
     duty_action: DutyActionKind,
     engine: ExpertSolverEngine,
     budget_ms: u64,
+    max_sims: Option<u32>,
+    sh_det_c_scale: Option<f32>,
     threads: usize,
     enable_tree_reuse: bool,
     enable_adaptive_time: bool,
@@ -1369,7 +1506,7 @@ pub fn solve_native_step(
         .effective_max_quality_goal(&plan.adjusted_spec, plan.adjusted_spec.effective_quality_tiers());
     let goal_already_met = goal_q == 0 || state.quality >= goal_q;
 
-    let (chosen_out, total_iters, chosen_slot) = if b_low == b_high || goal_already_met {
+    let (chosen_out, total_iters, chosen_slot) = if b_low == b_high || goal_already_met || budget_ms == 1 {
         let b = if goal_already_met { b_low } else { b_high };
         let st_b = clone_state_with_charges(state, duty_action, b);
         let sp_b = clone_spec_with_charges(&plan.adjusted_spec, duty_action, b);
@@ -1378,6 +1515,8 @@ pub fn solve_native_step(
             engine,
             neural,
             budget_ms,
+            max_sims,
+            sh_det_c_scale,
             threads,
             plan.speed_pref,
             plan.max_steps_limit,
@@ -1394,14 +1533,21 @@ pub fn solve_native_step(
         let save_ms = if budget_ms == 0 {
             0
         } else {
-            ((budget_ms as f32) * cfg.dualbox_save_ratio.clamp(0.15, 0.70))
-                .round()
-                .max(1.0) as u64
+            (((budget_ms as f32) * cfg.dualbox_save_ratio.clamp(0.15, 0.70)).round() as u64)
+                .clamp(1, budget_ms.saturating_sub(1).max(1))
         };
         let spend_ms = if budget_ms == 0 {
             0
         } else {
-            budget_ms.saturating_sub(save_ms).max(1)
+            budget_ms.saturating_sub(save_ms)
+        };
+        let (save_sims, spend_sims) = match max_sims {
+            Some(ms) if ms >= 2 => {
+                let s0 = (((ms as f32) * cfg.dualbox_save_ratio.clamp(0.15, 0.70)).round() as u32)
+                    .clamp(1, ms - 1);
+                (Some(s0), Some(ms - s0))
+            }
+            other => (other, other),
         };
 
         let st_low = clone_state_with_charges(state, duty_action, b_low);
@@ -1411,6 +1557,8 @@ pub fn solve_native_step(
             engine,
             neural,
             save_ms,
+            save_sims,
+            sh_det_c_scale,
             threads,
             plan.speed_pref,
             plan.max_steps_limit,
@@ -1428,6 +1576,8 @@ pub fn solve_native_step(
             engine,
             neural,
             spend_ms,
+            spend_sims,
+            sh_det_c_scale,
             threads,
             plan.speed_pref,
             plan.max_steps_limit,
@@ -1696,6 +1846,7 @@ mod tests {
             b_high: 1,
             dualbox_tau: 0.20,
             chain_future_final_probs: Some((0.40, 0.85)),
+            bellman_opportunity_cost: None,
             speed_pref: SpeedPreferenceMode::Auto,
             max_steps_limit: None,
             future_crafts_est: 1,
@@ -1729,22 +1880,226 @@ mod tests {
             DutyActionKind::MaterialMiracle,
             &plan
         ));
+
+        // M8: Bellman strategy uses calibrated opportunity cost instead of fixed dualbox_tau
+        let mut bellman_plan = plan.clone();
+        bellman_plan.chain_future_final_probs = None;
+        bellman_plan.dualbox_tau = 0.10;
+        bellman_plan.bellman_opportunity_cost = Some(0.25);
+        assert!(!decide_dual_slot_choice(
+            &make_out(0.70),
+            &make_out(0.85), // delta 0.15 >= dualbox_tau 0.10, but < bellman_opp 0.25 -> SAVE!
+            DutyActionKind::MaterialMiracle,
+            &bellman_plan
+        ));
+        assert!(decide_dual_slot_choice(
+            &make_out(0.55),
+            &make_out(0.85), // delta 0.30 >= bellman_opp 0.25 -> SPEND!
+            DutyActionKind::MaterialMiracle,
+            &bellman_plan
+        ));
     }
 
     #[test]
     fn mid_craft_horizon_uses_total_steps_and_hysteresis() {
-        let timing = MissionTimingInput::default(); // action_sec = 3.2
-        // Episode start with 90s remaining -> usable 86.5s -> floor(86.5 / 3.2) = 27 steps
-        let init_lim = compute_initial_max_steps_limit(Some(90.0), &timing, 3.5);
-        assert_eq!(init_lim, Some(27));
+        let timing = MissionTimingInput::default(); // buff=2.2s, action=3.2s, avg=2.85s
+        // H4: With 110s remaining (usable 106.5s >= 55s), blended step_sec = 2.85s -> floor(106.5/2.85) = 37 steps
+        // (no premature 33-step truncation from conservative 3.2s division!).
+        let init_110 = compute_initial_max_steps_limit(Some(110.0), &timing, 3.5);
+        assert_eq!(init_110, Some(37));
 
-        // At step 6 (elapsed=5), 70s remaining -> safe_rem = floor(66.5/3.2)=20 -> total=25 (drift 2 < 3 -> keep 27!)
-        let kept = update_mid_craft_max_steps_limit(init_lim, 6, Some(70.0), &timing, 3.5, 3);
-        assert_eq!(kept, Some(27));
+        // Bidirectional relaxation: if buffs saved time early, limit relaxes upward when >= prev + hysteresis
+        let relaxed = update_mid_craft_max_steps_limit(Some(27), 10, Some(80.0), &timing, 3.5, 3);
+        assert!(
+            relaxed.unwrap_or(99) > 27,
+            "H4 must allow mid-craft horizon relaxation when early buffs save time, got {relaxed:?}"
+        );
 
-        // At step 6, 62s remaining -> safe_rem = floor(58.5/3.2)=18 -> total=23 (drift 4 >= 3 -> tighten to 23!)
-        let tightened = update_mid_craft_max_steps_limit(init_lim, 6, Some(62.0), &timing, 3.5, 3);
-        assert_eq!(tightened, Some(23));
+        // Tightening in mid-craft: with hysteresis=3, drift < 3 keeps prev; drift >= 3 tightens
+        let init_lim = Some(28);
+        let kept = update_mid_craft_max_steps_limit(init_lim, 6, Some(67.0), &timing, 3.5, 3);
+        assert_eq!(kept, Some(28));
+        let tightened = update_mid_craft_max_steps_limit(init_lim, 6, Some(52.0), &timing, 3.5, 3);
+        assert!(tightened.unwrap() < 28);
+
+        // H4 Endgame danger zone (safe_rem <= 8): hysteresis drops to 1 so 0-step skills burning 2.2s
+        // trigger immediate tightening before timeout!
+        // At step 20 (elapsed=19), 23.0s remaining -> usable 19.5s <= 25s -> step_sec=3.2s -> safe_rem=6 -> total=25.
+        let end_tight = update_mid_craft_max_steps_limit(Some(26), 20, Some(23.0), &timing, 3.5, 3);
+        assert_eq!(
+            end_tight,
+            Some(25),
+            "endgame safe_rem <= 8 must tighten immediately with hysteresis=1"
+        );
+    }
+
+    #[test]
+    fn blind_m6_m7_m9_m10_calib_key_cscale_u1392_and_stage_unlock() {
+        // M6: CalibCacheKey must distinguish splendorous_good_bonus, specialist, and utility_weights
+        let mut s_base = sample_spec(21100, true, false);
+        let mut s_175 = s_base.clone();
+        s_175.splendorous_good_bonus = true;
+        let mut s_spec = s_base.clone();
+        s_spec.specialist = true;
+        let mut s_uw = s_base.clone();
+        s_uw.utility_weights = UtilityWeights::multi_tier(0.15, 0.0, 0.85);
+        s_base.utility_weights = UtilityWeights::hard_threshold();
+
+        let k_base = CalibCacheKey::from_spec(&s_base, DutyActionKind::StellarSteadyHand, 0);
+        let k_175 = CalibCacheKey::from_spec(&s_175, DutyActionKind::StellarSteadyHand, 0);
+        let k_spec = CalibCacheKey::from_spec(&s_spec, DutyActionKind::StellarSteadyHand, 0);
+        let k_uw = CalibCacheKey::from_spec(&s_uw, DutyActionKind::StellarSteadyHand, 0);
+        assert_ne!(k_base, k_175);
+        assert_ne!(k_base, k_spec);
+        assert_ne!(k_base, k_uw);
+
+        // M9: U1392 Craft 1 must use Silver-protecting multi_tier(0.15, 0.0, 0.85) instead of pure hard_threshold
+        let u1392_spec = sample_spec(21100, true, false);
+        let mut m1392 = ActiveMissionState::new(
+            "dt_7_51_auxesia_u1392_multi_ssh2_normal".to_string(),
+            1392,
+            "fixed_multi",
+            "stellar_steady_hand",
+            2,
+            0,
+            Some(0),
+            Some(1800),
+            Some(2000),
+            Vec::new(),
+            MissionTimingInput::default(),
+            vec![MappedMissionRecipe {
+                recipe_id: 37984,
+                role: "repeatable".to_string(),
+                ingredients: vec![MissionIngredientInput { item_id: 48233, amount: 1 }],
+                scoring_class: RecipeScoringClass::CollectableFinal { refin: [50, 60, 85] },
+                base_spec: u1392_spec.clone(),
+            }],
+            None,
+        );
+        let ctx_c1 = MissionContextInput {
+            mission_id: m1392.mission_id.clone(),
+            mission_unit_id: 1392,
+            mission_episode_idx: 0,
+            craft_attempt_idx: 0,
+            recipe_role: "repeatable".to_string(),
+            recipe_id: 37984,
+            remaining_supply: BTreeMap::from([(48233, 1)]),
+            inventory: BTreeMap::from([(48233, 1)]),
+            remaining_duty_charges: 2,
+            duty_action: "stellar_steady_hand".to_string(),
+            total_duty_charges: 2,
+            time_limit_sec: 0,
+            mission_elapsed_sec: 5.0,
+            time_remaining_sec: None,
+            completed_crafts: 0,
+            max_quality_crafts: 0,
+            deliverables_completed: 0,
+            deliverables_required: 2,
+            timing_model: MissionTimingInput::default(),
+            mission_score: Some(0),
+            current_stage: Some(0),
+            current_multiplier_pct: Some(100),
+            bronze_score: Some(0),
+            silver_score: Some(1800),
+            gold_score: Some(2000),
+            next_stage_threshold: None,
+            stages: None,
+            mission_type: Some("fixed_multi".to_string()),
+            craft_elapsed_sec: Some(0.0),
+        };
+        let cfg = MissionPlannerConfig {
+            enabled: true,
+            ..MissionPlannerConfig::default()
+        };
+        let p_u1392 = m1392.plan_episode_start(&u1392_spec, &ctx_c1, &cfg, None);
+        assert_eq!(p_u1392.adjusted_spec.utility_weights, UtilityWeights::multi_tier(0.15, 0.0, 0.85));
+        assert_eq!(p_u1392.adjusted_spec.quality_tiers[2], 21100);
+        assert!(p_u1392.adjusted_spec.quality_tiers[0] < 21100 && p_u1392.adjusted_spec.quality_tiers[0] > 17000);
+
+        // M10: Timed 3-stage last craft in Stage 0 needing 1000 base pts (q_unlock == max_quality)
+        // must activate high top-tier unlock protection (0.95 weight on max_q), not 0.50!
+        let u1396_spec = sample_spec(22100, true, true);
+        let mut m1396 = ActiveMissionState::new(
+            "dt_7_51_auxesia_u1396_timed_ssh4".to_string(),
+            1396,
+            "score_timed_3stage",
+            "stellar_steady_hand",
+            4,
+            240,
+            Some(0),
+            Some(0),
+            Some(0),
+            vec![MissionStageSpecInput {
+                stage: 0,
+                threshold: Some(1000),
+                multiplier_pct: 100,
+                recover_time_sec: 180,
+                recover_charges: 2,
+            }],
+            MissionTimingInput::default(),
+            vec![MappedMissionRecipe {
+                recipe_id: 38199,
+                role: "repeatable".to_string(),
+                ingredients: vec![MissionIngredientInput { item_id: 48233, amount: 1 }],
+                scoring_class: RecipeScoringClass::CollectableFinal { refin: [50, 60, 85] },
+                base_spec: u1396_spec.clone(),
+            }],
+            None,
+        );
+        let ctx_s0_last = MissionContextInput {
+            mission_id: m1396.mission_id.clone(),
+            mission_unit_id: 1396,
+            mission_episode_idx: 0,
+            craft_attempt_idx: 1,
+            recipe_role: "repeatable".to_string(),
+            recipe_id: 38199,
+            remaining_supply: BTreeMap::from([(48233, 998)]),
+            inventory: BTreeMap::from([(48233, 998)]),
+            remaining_duty_charges: 4,
+            duty_action: "stellar_steady_hand".to_string(),
+            total_duty_charges: 4,
+            time_limit_sec: 240,
+            mission_elapsed_sec: 140.0,
+            time_remaining_sec: Some(100.0), // only 1 craft fits -> future_crafts_est == 0
+            completed_crafts: 0,
+            max_quality_crafts: 0,
+            deliverables_completed: 0,
+            deliverables_required: 0,
+            timing_model: MissionTimingInput::default(),
+            mission_score: Some(0), // need 1000 -> q_unlock == max_quality (22100)!
+            current_stage: Some(0),
+            current_multiplier_pct: Some(100),
+            bronze_score: Some(0),
+            silver_score: Some(0),
+            gold_score: Some(0),
+            next_stage_threshold: Some(1000),
+            stages: None,
+            mission_type: Some("score_timed_3stage".to_string()),
+            craft_elapsed_sec: Some(0.0),
+        };
+        let p_s0 = m1396.plan_episode_start(&u1396_spec, &ctx_s0_last, &cfg, None);
+        assert_eq!(p_s0.adjusted_spec.utility_weights, UtilityWeights::multi_tier(0.05, 0.0, 0.95));
+
+        // M7: SlotSolverPool forwards max_sims and sh_det_c_scale
+        let state = ExpertState::initial(&u1396_spec);
+        let mut pool = SlotSolverPool::new(777);
+        let _ = pool.solve_slot(
+            0,
+            ExpertSolverEngine::RlShDet,
+            None,
+            5,
+            Some(64),
+            Some(0.45),
+            1,
+            SpeedPreferenceMode::Auto,
+            None,
+            CollectibleGoalMode::MultiTier,
+            true,
+            true,
+            &state,
+            &u1396_spec,
+        );
+        assert_eq!(pool.slot_sh_det_config(0), Some((Some(64), 0.45)));
     }
 
     #[test]
@@ -1758,6 +2113,8 @@ mod tests {
             ExpertSolverEngine::HeuristicMcts,
             None,
             5,
+            None,
+            None,
             1,
             SpeedPreferenceMode::Auto,
             None,
@@ -1775,6 +2132,8 @@ mod tests {
             ExpertSolverEngine::HeuristicMcts,
             None,
             5,
+            None,
+            None,
             1,
             SpeedPreferenceMode::Auto,
             None,

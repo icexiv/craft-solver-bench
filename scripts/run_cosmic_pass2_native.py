@@ -162,7 +162,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--mission-strategy",
         default="dualbox",
-        choices=("dualbox", "greedy", "reserve"),
+        choices=("dualbox", "bellman", "even_cap"),
         help="Native mission planner strategy passed to adapter-icexiv (default: dualbox)",
     )
     p.add_argument(
@@ -361,6 +361,11 @@ def main() -> int:
         if not args.no_pin and pinned_cores:
             cmd.extend(["--pin-cores", format_core_list(pinned_cores)])
 
+        base_env = os.environ.copy()
+        for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+            base_env.pop(k, None)
+        base_env["BENCH_ROOT"] = str(BASE)
+
         t0 = time.monotonic()
         print(
             f"[START] {unit.unit_id} cores={format_core_list(pinned_cores) if not args.no_pin else 'unpinned'}",
@@ -368,6 +373,8 @@ def main() -> int:
         )
         proc = subprocess.Popen(
             cmd,
+            cwd=str(BASE),
+            env=base_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
