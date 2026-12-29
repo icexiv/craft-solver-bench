@@ -7,6 +7,7 @@ use crate::protocol::SolverCapabilities;
 /// Requested mission policy CLI option (`--mission-policy`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
 pub enum MissionPolicy {
     /// Use `native` if the adapter advertises `capabilities.mission_context == true`, otherwise `passthrough`.
     #[default]
@@ -16,12 +17,16 @@ pub enum MissionPolicy {
     /// Wrapped v1 baseline: forward all remaining mission duty charges to each craft unmodified.
     Passthrough,
     /// Wrapped v1 uniform cap: split remaining charges evenly across remaining crafts (min 1 per craft on timed 3-stage).
+    #[value(alias = "even-cap")]
     EvenCap,
     /// Wrapped v1 chain/multi ablation: allow charges on Craft #1 / intermediate only; 0 on Craft #2+ / final.
+    #[value(alias = "cap-first")]
     CapFirst,
     /// Wrapped v1 chain/multi ablation: withhold charges on Craft #1 / intermediate; allow remaining charges on Craft #2+ / final.
+    #[value(alias = "cap-second")]
     CapSecond,
     /// Wrapped v1 zero-duty lower bound: force 0 duty charges on every craft.
+    #[value(alias = "zero-duty")]
     ZeroDuty,
 }
 

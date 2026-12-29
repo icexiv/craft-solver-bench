@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-29T08:08:04Z",
+  "generated_at_utc": "2026-12-29T08:56:17Z",
   "game_version": "7.55",
   "mission_count": 10,
   "recipe_count": 14,
@@ -286,14 +286,14 @@
       },
       "gear_notes": "7.55 Lv100 BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ + 1.75x Cosmic mainhand tool (5811/5576/776, splendorous_good_bonus=true)."
     },
-    "budget_no_potion_7_1": {
-      "profile_group": "budget_no_potion",
+    "era_bis_7_1_bare": {
+      "profile_group": "era_bis_bare",
       "era": "7.1-7.21",
       "expansion": "7.x",
       "level": 100,
       "craftsmanship": 5425,
-      "control": 5195,
-      "cp": 720,
+      "control": 5098,
+      "cp": 628,
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": false,
@@ -303,25 +303,19 @@
         "cp": 628
       },
       "consumables": {
-        "meal": {
-          "item_id": 44091,
-          "name_en": "Rroneek Steak (HQ)",
-          "name_zh": "犎牛牛排 (HQ)",
-          "control_bonus": 97,
-          "cp_bonus": 92
-        },
+        "meal": null,
         "potion": null
       },
-      "gear_notes": "Derived strictly from era_bis_7_1 bare_stats + Rroneek Steak HQ with no potion (5425/5195/720)."
+      "gear_notes": "Derived strictly from era_bis_7_1 bare_stats with no meal and no potion (5425/5098/628)."
     },
-    "budget_no_potion_7_3": {
-      "profile_group": "budget_no_potion",
+    "era_bis_7_3_bare": {
+      "profile_group": "era_bis_bare",
       "era": "7.3-7.55",
       "expansion": "7.x",
       "level": 100,
       "craftsmanship": 5811,
-      "control": 5576,
-      "cp": 749,
+      "control": 5461,
+      "cp": 649,
       "manipulation": true,
       "specialist": false,
       "splendorous_good_bonus": false,
@@ -331,16 +325,10 @@
         "cp": 649
       },
       "consumables": {
-        "meal": {
-          "item_id": 46253,
-          "name_en": "All i Pebre (HQ)",
-          "name_zh": "椒麻鳗鱼 (HQ)",
-          "control_bonus": 115,
-          "cp_bonus": 100
-        },
+        "meal": null,
         "potion": null
       },
-      "gear_notes": "Derived strictly from era_bis_7_3 bare_stats + All i Pebre HQ with no potion (5811/5576/749)."
+      "gear_notes": "Derived strictly from era_bis_7_3 bare_stats with no meal and no potion (5811/5461/649)."
     }
   },
   "missions": [
@@ -541,7 +529,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_1",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_1"
+        "era_bis_bare": "era_bis_7_1_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/31",
@@ -760,7 +748,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/586",
@@ -970,7 +958,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1065",
@@ -1189,7 +1177,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1067",
@@ -1325,7 +1313,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/582",
@@ -1461,7 +1449,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1060",
@@ -1593,7 +1581,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1392",
@@ -1732,7 +1720,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1395",
@@ -1870,7 +1858,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1396",
@@ -2004,7 +1992,7 @@
       "stat_profiles": {
         "era_bis": "era_bis_7_3",
         "current_lv100_175tool": "current_lv100_175tool",
-        "budget_no_potion": "budget_no_potion_7_3"
+        "era_bis_bare": "era_bis_7_3_bare"
       },
       "sources": {
         "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1397",

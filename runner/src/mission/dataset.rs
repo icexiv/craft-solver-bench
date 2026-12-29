@@ -13,9 +13,12 @@ use crate::sim::{Action, ConditionModel, CrafterSpec, ObjectiveType, OrbModelOve
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
 pub enum TimingModelKind {
     #[default]
+    #[value(alias = "standard-live")]
     StandardLive,
+    #[value(alias = "ideal-gcd")]
     IdealGcd,
 }
 

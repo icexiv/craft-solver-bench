@@ -121,7 +121,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "憧憬湾",
         "patch": "7.21",
         "era_profile": "era_bis_7_1",
-        "budget_profile": "budget_no_potion_7_1",
+        "bare_profile": "era_bis_7_1_bare",
         "notes": "7.21 2-recipe sequential chain (D20 hard-threshold intermediate -> D60 HQ final) sharing 1 Material Miracle with supply=2.",
     },
     {
@@ -133,7 +133,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "法恩娜",
         "patch": "7.31",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.31 zero-retry (supply=1) 2-recipe sequential chain with hard quality threshold on both intermediate and final, sharing 1 Material Miracle.",
     },
     {
@@ -145,7 +145,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "俄匊斯",
         "patch": "7.41",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.41 2-recipe sequential chain (D35 reqQ=21000 intermediate -> D50 collectable final) with supply=2 (1 retry) sharing 1 Stellar Steady Hand.",
     },
     {
@@ -157,7 +157,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "俄匊斯",
         "patch": "7.41",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.41 zero-retry (supply=1) 2-recipe sequential chain (D50 reqQ=23000 -> D70 reqQ=33500, flag=1523) sharing 1 Stellar Steady Hand.",
     },
     # ===== B. Same-Recipe Limited Multi-Craft (3 missions) =====
@@ -170,7 +170,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "法恩娜",
         "patch": "7.31",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.31 limited-supply (supply=2) continuous-score single-recipe expert mission sharing 1 Material Miracle across up to 2 crafts.",
     },
     {
@@ -182,7 +182,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "俄匊斯",
         "patch": "7.41",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.41 limited-supply (supply=2) continuous-score single-recipe expert mission sharing 1 Stellar Steady Hand across up to 2 crafts.",
     },
     {
@@ -194,7 +194,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "奥克塞西亚",
         "patch": "7.51",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.51 non-expert fixed 2-craft mission (supply=2, cf=15) sharing 2 Stellar Steady Hand charges; directly compatible with macro solvers.",
     },
     # ===== C. Timed 3-Stage Master Missions (3 missions) =====
@@ -207,7 +207,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "奥克塞西亚",
         "patch": "7.51",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.51 3-stage Master timed mission (300s, supply=999, D60 flag=1523) sharing 2 Material Miracle charges.",
     },
     {
@@ -219,7 +219,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "奥克塞西亚",
         "patch": "7.51",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.51 3-stage Master timed mission (240s, supply=999, D45 flag=995) sharing 4 Stellar Steady Hand charges.",
     },
     {
@@ -231,7 +231,7 @@ CURATED_MISSIONS: list[dict[str, Any]] = [
         "planet_zh": "奥克塞西亚",
         "patch": "7.51",
         "era_profile": "era_bis_7_3",
-        "budget_profile": "budget_no_potion_7_3",
+        "bare_profile": "era_bis_7_3_bare",
         "notes": "7.51 3-stage Master timed mission (EXD MissionTime=420s, supply=999, D80 flag=515) sharing 4 Material Miracle charges.",
     },
 ]
@@ -356,17 +356,18 @@ def build_player_stat_profiles(single_dataset: dict[str, Any]) -> dict[str, dict
         base: dict[str, Any],
         *,
         profile_group: str,
+        include_meal: bool,
         include_potion: bool,
         splendorous_good_bonus: bool,
         gear_notes: str,
     ) -> dict[str, Any]:
         bare = dict(base["bare_stats"])
-        meal = dict(base["consumables"]["meal"])
+        meal = dict(base["consumables"]["meal"]) if (include_meal and base["consumables"].get("meal")) else None
         potion = dict(base["consumables"]["potion"]) if (include_potion and base["consumables"].get("potion")) else None
 
-        cms = int(bare["craftsmanship"]) + int(meal.get("craftsmanship_bonus", 0)) + (int(potion.get("craftsmanship_bonus", 0)) if potion else 0)
-        ctrl = int(bare["control"]) + int(meal.get("control_bonus", 0)) + (int(potion.get("control_bonus", 0)) if potion else 0)
-        cp = int(bare["cp"]) + int(meal.get("cp_bonus", 0)) + (int(potion.get("cp_bonus", 0)) if potion else 0)
+        cms = int(bare["craftsmanship"]) + (int(meal.get("craftsmanship_bonus", 0)) if meal else 0) + (int(potion.get("craftsmanship_bonus", 0)) if potion else 0)
+        ctrl = int(bare["control"]) + (int(meal.get("control_bonus", 0)) if meal else 0) + (int(potion.get("control_bonus", 0)) if potion else 0)
+        cp = int(bare["cp"]) + (int(meal.get("cp_bonus", 0)) if meal else 0) + (int(potion.get("cp_bonus", 0)) if potion else 0)
 
         return {
             "profile_group": profile_group,
@@ -391,6 +392,7 @@ def build_player_stat_profiles(single_dataset: dict[str, Any]) -> dict[str, dict
         "era_bis_7_1": make_profile(
             p71,
             profile_group="era_bis",
+            include_meal=True,
             include_potion=True,
             splendorous_good_bonus=False,
             gear_notes="7.1-7.21 era BiS + Rroneek Steak HQ + Cunning Craftsman's Tisane HQ (5425/5195/747, standard 1.5x Good).",
@@ -398,6 +400,7 @@ def build_player_stat_profiles(single_dataset: dict[str, Any]) -> dict[str, dict
         "era_bis_7_3": make_profile(
             p73,
             profile_group="era_bis",
+            include_meal=True,
             include_potion=True,
             splendorous_good_bonus=False,
             gear_notes="7.3-7.55 era BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ (5811/5576/776, standard 1.5x Good).",
@@ -405,23 +408,26 @@ def build_player_stat_profiles(single_dataset: dict[str, Any]) -> dict[str, dict
         "current_lv100_175tool": make_profile(
             p73,
             profile_group="current_lv100_175tool",
+            include_meal=True,
             include_potion=True,
             splendorous_good_bonus=True,
             gear_notes="7.55 Lv100 BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ + 1.75x Cosmic mainhand tool (5811/5576/776, splendorous_good_bonus=true).",
         ),
-        "budget_no_potion_7_1": make_profile(
+        "era_bis_7_1_bare": make_profile(
             p71,
-            profile_group="budget_no_potion",
+            profile_group="era_bis_bare",
+            include_meal=False,
             include_potion=False,
             splendorous_good_bonus=False,
-            gear_notes="Derived strictly from era_bis_7_1 bare_stats + Rroneek Steak HQ with no potion (5425/5195/720).",
+            gear_notes="Derived strictly from era_bis_7_1 bare_stats with no meal and no potion (5425/5098/628).",
         ),
-        "budget_no_potion_7_3": make_profile(
+        "era_bis_7_3_bare": make_profile(
             p73,
-            profile_group="budget_no_potion",
+            profile_group="era_bis_bare",
+            include_meal=False,
             include_potion=False,
             splendorous_good_bonus=False,
-            gear_notes="Derived strictly from era_bis_7_3 bare_stats + All i Pebre HQ with no potion (5811/5576/749).",
+            gear_notes="Derived strictly from era_bis_7_3 bare_stats with no meal and no potion (5811/5461/649).",
         ),
     }
 
@@ -772,7 +778,7 @@ def main() -> None:
                 role = "final" if iid in deliverable_item_ids else "intermediate"
 
             # Verify all 3 profile tiers satisfy RequiredCraftsmanship and RequiredControl
-            for pkey in (spec["era_profile"], "current_lv100_175tool", spec["budget_profile"]):
+            for pkey in (spec["era_profile"], "current_lv100_175tool", spec["bare_profile"]):
                 prof = profiles[pkey]
                 assert prof["craftsmanship"] >= int(xf["RequiredCraftsmanship"]), (
                     f"U{mid} rid={rid}: profile {pkey} cms {prof['craftsmanship']} < req {xf['RequiredCraftsmanship']}"
@@ -908,7 +914,7 @@ def main() -> None:
             "stat_profiles": {
                 "era_bis": spec["era_profile"],
                 "current_lv100_175tool": "current_lv100_175tool",
-                "budget_no_potion": spec["budget_profile"],
+                "era_bis_bare": spec["bare_profile"],
             },
             "sources": {
                 "xivapi_mission": f"https://v2.xivapi.com/api/sheet/WKSMissionUnit/{mid}",

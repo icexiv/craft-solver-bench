@@ -193,7 +193,7 @@ fn test_load_real_cosmic_missions_all_profiles_timings_and_orb_overrides() {
     assert_eq!(ds.missions.len(), 10);
     assert_eq!(ds.mission_count, 10);
 
-    for profile in ["era_bis", "current_lv100_175tool", "budget_no_potion"] {
+    for profile in ["era_bis", "current_lv100_175tool", "era_bis_bare"] {
         for timing_model in [TimingModelKind::StandardLive, TimingModelKind::IdealGcd] {
             let opts = MissionResolutionOptions {
                 profile: profile.to_string(),
@@ -208,6 +208,19 @@ fn test_load_real_cosmic_missions_all_profiles_timings_and_orb_overrides() {
                     panic!("failed to resolve {} under {}: {}", m.id, profile, e)
                 });
                 assert_eq!(res.splendorous_good_bonus, profile == "current_lv100_175tool");
+                if profile == "era_bis_bare" {
+                    if m.mission_id == 31 {
+                        assert_eq!(res.resolved_profile_key, "era_bis_7_1_bare");
+                        assert_eq!(res.recipes[0].crafter_spec.craftsmanship, 5425);
+                        assert_eq!(res.recipes[0].crafter_spec.control, 5098);
+                        assert_eq!(res.recipes[0].crafter_spec.max_cp, 628);
+                    } else {
+                        assert_eq!(res.resolved_profile_key, "era_bis_7_3_bare");
+                        assert_eq!(res.recipes[0].crafter_spec.craftsmanship, 5811);
+                        assert_eq!(res.recipes[0].crafter_spec.control, 5461);
+                        assert_eq!(res.recipes[0].crafter_spec.max_cp, 649);
+                    }
+                }
                 for r in &res.recipes {
                     assert_eq!(
                         r.crafter_spec.splendorous_good_bonus,
@@ -1504,6 +1517,58 @@ for line in sys.stdin:
         stderr.contains("--duty-charge-cap"),
         "expected clear conflict message mentioning --duty-charge-cap, got: {stderr}"
     );
+
+    // 3b) CLI accepts snake_case --timing-model standard_live/ideal_gcd and --mission-policy even_cap/zero_duty
+    let cli_ok_out = unique_temp_path("cli_snake_ok", "json");
+    let py_cli = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "cli-ok", "solver_name": "CLI OK",
+            "mode": "macro", "device": "cpu", "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "actions": ["BasicSynthesis"]}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    let ok_run = std::process::Command::new(bin)
+        .args([
+            "--mode",
+            "mission",
+            "--mission-dataset",
+            mission_dataset_path().to_str().unwrap(),
+            "--profile",
+            "era_bis_bare",
+            "--timing-model",
+            "standard_live",
+            "--mission-policy",
+            "even_cap",
+            "--episodes-mission",
+            "1",
+            "--only-missions",
+            "U1392",
+            "--solver-cmd",
+            &py_cmd(py_cli),
+            "--solver-id",
+            "cli-ok",
+            "--solver-label",
+            "CLI OK",
+            "--out",
+            cli_ok_out.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to execute bench-runner snake_case CLI test");
+    assert!(
+        ok_run.status.success(),
+        "CLI must accept snake_case timing-model/mission-policy; stderr: {}",
+        String::from_utf8_lossy(&ok_run.stderr)
+    );
+    let _ = fs::remove_file(&cli_ok_out);
 
     // 4) Final craft completed before episode_end RPC fails -> preserve MissionOutcome::Completed & respawn on next ep
     let py_bad_end = r##"

@@ -6,7 +6,7 @@ Verifies:
   2. Exact offline parity with dataset/cosmic_sources_snapshot.json (and optional local raphael_catalog.json / raphael-data).
   3. Closed-loop ingredient/output/deliverable topology for sequential chains and repeatable missions.
   4. Non-negative/valid supply quantities, duty action charges, and time limits.
-  5. Three gear profile tiers (era_bis, current_lv100_175tool, budget_no_potion) stat arithmetic,
+  5. Three gear profile tiers (era_bis, current_lv100_175tool, era_bis_bare) stat arithmetic,
      splendorous_good_bonus flags, and RequiredCraftsmanship/RequiredControl compliance for all recipes.
   6. conditions_flag and condition_probs normalization and bitmask coverage.
   7. Strict prohibition of any fitted quality-to-score or star-conversion curves/formulas.
@@ -47,7 +47,7 @@ CONDITION_NAME_TO_BIT = {
 
 VALID_CATEGORIES = {"sequential_chain", "limited_multi", "timed_3stage"}
 VALID_MISSION_TYPES = {"fixed_chain", "fixed_multi", "limited_multi_score", "score_timed_3stage"}
-REQUIRED_PROFILE_TIERS = ("era_bis", "current_lv100_175tool", "budget_no_potion")
+REQUIRED_PROFILE_TIERS = ("era_bis", "current_lv100_175tool", "era_bis_bare")
 
 FORBIDDEN_SCORE_FIT_KEYS = {
     "score_curve",
@@ -250,8 +250,8 @@ def main() -> int:
         "era_bis_7_1",
         "era_bis_7_3",
         "current_lv100_175tool",
-        "budget_no_potion_7_1",
-        "budget_no_potion_7_3",
+        "era_bis_7_1_bare",
+        "era_bis_7_3_bare",
     }
     check(set(profiles.keys()) == expected_profile_keys, f"Unexpected profile keys: {sorted(profiles.keys())}")
     for pname, prof in profiles.items():
@@ -264,18 +264,25 @@ def main() -> int:
         )
         bare = prof.get("bare_stats") or {}
         consumables = prof.get("consumables") or {}
-        meal = consumables.get("meal") or {}
+        meal = consumables.get("meal")
         potion = consumables.get("potion")
-        if pname.startswith("budget_no_potion_"):
-            check(potion is None, f"Profile {pname}: budget_no_potion must have potion=null")
-            era_ref_key = pname.replace("budget_no_potion_", "era_bis_")
+        if pname.endswith("_bare"):
+            check(prof.get("profile_group") == "era_bis_bare", f"Profile {pname}: profile_group must be era_bis_bare")
+            check(meal is None, f"Profile {pname}: era_bis_bare must have meal=null")
+            check(potion is None, f"Profile {pname}: era_bis_bare must have potion=null")
+            era_ref_key = pname[: -len("_bare")]
             if era_ref_key in single_profiles:
                 ref = single_profiles[era_ref_key]
                 check(bare == ref["bare_stats"], f"Profile {pname}: bare_stats diverges from recipes_2x_to_7x.json {era_ref_key}")
-                check(meal == ref["consumables"]["meal"], f"Profile {pname}: meal diverges from recipes_2x_to_7x.json {era_ref_key}")
+            for stat in ("craftsmanship", "control", "cp"):
+                check(
+                    int(prof.get(stat, -1)) == int(bare.get(stat, -2)),
+                    f"Profile {pname}: {stat}={prof.get(stat)} != bare_stats[{stat}] ({bare.get(stat)})",
+                )
+        m_dict = meal or {}
         p_dict = potion or {}
         for stat in ("craftsmanship", "control", "cp"):
-            expected_val = int(bare.get(stat, 0)) + int(meal.get(f"{stat}_bonus", 0)) + int(p_dict.get(f"{stat}_bonus", 0))
+            expected_val = int(bare.get(stat, 0)) + int(m_dict.get(f"{stat}_bonus", 0)) + int(p_dict.get(f"{stat}_bonus", 0))
             check(
                 int(prof.get(stat, -1)) == expected_val,
                 f"Profile {pname} {stat}={prof.get(stat)} != bare+meal+potion ({expected_val})",

@@ -48,7 +48,7 @@ struct Cli {
     #[arg(long)]
     mission_dataset: Option<PathBuf>,
 
-    /// Crafter stat profile group or key (e.g. era_bis, current_lv100, current_lv100_175tool, budget_no_potion)
+    /// Crafter stat profile group or key (e.g. era_bis, current_lv100, current_lv100_175tool, era_bis_bare)
     #[arg(long, default_value = "era_bis")]
     profile: String,
 

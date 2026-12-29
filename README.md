@@ -202,15 +202,18 @@ python3 dataset/validate_cosmic_missions.py
   --duty-charge-cap 1 \
   --solver-cmd "..." --solver-id my-solver --solver-label "My Solver" --out /tmp/single_cap1.json
 
-# 完整宇宙任务评测示例（支持 era_bis / current_lv100_175tool / budget_no_potion、standard_live / ideal_gcd 与 5 种统一包装策略 + NDJSON v2 native）
+# 完整宇宙任务评测示例（支持 current_lv100_175tool / era_bis / era_bis_bare、standard_live / ideal_gcd 与 5 种统一包装策略 + NDJSON v2 native）
 ./runner/target/release/bench-runner \
   --mode mission \
   --mission-dataset dataset/cosmic_missions_7x.json \
-  --profile era_bis \
+  --profile era_bis_bare \
   --timing-model standard_live \
   --mission-policy even_cap \
   --episodes-mission 50 \
   --solver-cmd "..." --solver-id my-solver --solver-label "My Solver" --out /tmp/cosmic_mission.json
+
+# 批量编排多求解器宇宙任务横评（支持 --dry-run / --list-solvers / --profiles / --timings / --policies / --only-solvers）
+python3 scripts/run_cosmic_mission_suite.py --dry-run
 ```
 
 任务协议扩展细节见 [protocol/SPEC.md](protocol/SPEC.md) 第 5 节，数据构建与校验细节见 [dataset/DATASET_REPORT.md](dataset/DATASET_REPORT.md)。
