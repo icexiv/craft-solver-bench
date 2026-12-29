@@ -1,5 +1,5 @@
 {
-  "captured_at_utc": "2026-12-29T08:08:04Z",
+  "captured_at_utc": "2026-12-29T16:10:40Z",
   "xivapi_version": "a6763f1ad063eb10",
   "xivapi_schema": "exdschema@2:rev:e773c41a90aed788cf4c1c48469fa85618ef01fb",
   "missions": {
@@ -10,6 +10,12 @@
       "time_limit_sec": 420,
       "silver_star_requirement": 560,
       "gold_star_requirement": 880,
+      "bronze_score": 0,
+      "silver_score": 560,
+      "gold_score": 880,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 3,
       "stage_score_thresholds": [
         0
@@ -42,6 +48,12 @@
       "time_limit_sec": 450,
       "silver_star_requirement": 1000,
       "gold_star_requirement": 1080,
+      "bronze_score": 0,
+      "silver_score": 1000,
+      "gold_score": 1080,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 3,
       "stage_score_thresholds": [
         0
@@ -74,6 +86,12 @@
       "time_limit_sec": 0,
       "silver_star_requirement": 980,
       "gold_star_requirement": 1080,
+      "bronze_score": 0,
+      "silver_score": 980,
+      "gold_score": 1080,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 3,
       "stage_score_thresholds": [
         0
@@ -106,6 +124,12 @@
       "time_limit_sec": 480,
       "silver_star_requirement": 1000,
       "gold_star_requirement": 1080,
+      "bronze_score": 0,
+      "silver_score": 1000,
+      "gold_score": 1080,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 3,
       "stage_score_thresholds": [
         0
@@ -138,6 +162,12 @@
       "time_limit_sec": 0,
       "silver_star_requirement": 850,
       "gold_star_requirement": 1000,
+      "bronze_score": 400,
+      "silver_score": 850,
+      "gold_score": 1000,
+      "base_completion_mode": "bronze_score_threshold",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 4,
       "stage_score_thresholds": [
         400
@@ -169,6 +199,12 @@
       "time_limit_sec": 0,
       "silver_star_requirement": 800,
       "gold_star_requirement": 1000,
+      "bronze_score": 400,
+      "silver_score": 800,
+      "gold_score": 1000,
+      "base_completion_mode": "bronze_score_threshold",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 4,
       "stage_score_thresholds": [
         400
@@ -200,6 +236,12 @@
       "time_limit_sec": 0,
       "silver_star_requirement": 1800,
       "gold_star_requirement": 2000,
+      "bronze_score": 0,
+      "silver_score": 1800,
+      "gold_score": 2000,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "todo_mode": 3,
       "stage_score_thresholds": [
         0
@@ -231,6 +273,37 @@
       "time_limit_sec": 300,
       "silver_star_requirement": 0,
       "gold_star_requirement": 0,
+      "bronze_score": 0,
+      "silver_score": 0,
+      "gold_score": 0,
+      "base_completion_mode": "timed_3stage",
+      "mastery_proficiency_coeff": 357,
+      "stages": [
+        {
+          "stage": 0,
+          "threshold": 1000,
+          "multiplier_pct": 100,
+          "recover_time_sec": 180,
+          "recover_charges": 2,
+          "recover_row_id": 6
+        },
+        {
+          "stage": 1,
+          "threshold": 2500,
+          "multiplier_pct": 150,
+          "recover_time_sec": 300,
+          "recover_charges": 2,
+          "recover_row_id": 7
+        },
+        {
+          "stage": 2,
+          "threshold": null,
+          "multiplier_pct": 200,
+          "recover_time_sec": 0,
+          "recover_charges": 0,
+          "recover_row_id": 0
+        }
+      ],
       "todo_mode": 4,
       "stage_score_thresholds": [
         1000,
@@ -264,6 +337,37 @@
       "time_limit_sec": 240,
       "silver_star_requirement": 0,
       "gold_star_requirement": 0,
+      "bronze_score": 0,
+      "silver_score": 0,
+      "gold_score": 0,
+      "base_completion_mode": "timed_3stage",
+      "mastery_proficiency_coeff": 289,
+      "stages": [
+        {
+          "stage": 0,
+          "threshold": 1000,
+          "multiplier_pct": 100,
+          "recover_time_sec": 180,
+          "recover_charges": 2,
+          "recover_row_id": 8
+        },
+        {
+          "stage": 1,
+          "threshold": 2500,
+          "multiplier_pct": 150,
+          "recover_time_sec": 360,
+          "recover_charges": 6,
+          "recover_row_id": 9
+        },
+        {
+          "stage": 2,
+          "threshold": null,
+          "multiplier_pct": 200,
+          "recover_time_sec": 0,
+          "recover_charges": 0,
+          "recover_row_id": 0
+        }
+      ],
       "todo_mode": 4,
       "stage_score_thresholds": [
         1000,
@@ -297,6 +401,37 @@
       "time_limit_sec": 420,
       "silver_star_requirement": 0,
       "gold_star_requirement": 0,
+      "bronze_score": 0,
+      "silver_score": 0,
+      "gold_score": 0,
+      "base_completion_mode": "timed_3stage",
+      "mastery_proficiency_coeff": 304,
+      "stages": [
+        {
+          "stage": 0,
+          "threshold": 2000,
+          "multiplier_pct": 100,
+          "recover_time_sec": 150,
+          "recover_charges": 1,
+          "recover_row_id": 10
+        },
+        {
+          "stage": 1,
+          "threshold": 3500,
+          "multiplier_pct": 150,
+          "recover_time_sec": 330,
+          "recover_charges": 3,
+          "recover_row_id": 11
+        },
+        {
+          "stage": 2,
+          "threshold": null,
+          "multiplier_pct": 200,
+          "recover_time_sec": 0,
+          "recover_charges": 0,
+          "recover_row_id": 0
+        }
+      ],
       "todo_mode": 4,
       "stage_score_thresholds": [
         2000,
@@ -357,7 +492,10 @@
       "can_hq": false,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "expert_reqq_intermediate",
+      "refin_thresholds": null
     },
     "36206": {
       "recipe_id": 36206,
@@ -391,7 +529,10 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "normal_hq_final",
+      "refin_thresholds": null
     },
     "37005": {
       "recipe_id": 37005,
@@ -425,7 +566,10 @@
       "can_hq": false,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "expert_reqq_intermediate",
+      "refin_thresholds": null
     },
     "37006": {
       "recipe_id": 37006,
@@ -459,7 +603,10 @@
       "can_hq": false,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "expert_reqq_final",
+      "refin_thresholds": null
     },
     "37526": {
       "recipe_id": 37526,
@@ -493,7 +640,10 @@
       "can_hq": false,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "expert_reqq_intermediate",
+      "refin_thresholds": null
     },
     "37527": {
       "recipe_id": 37527,
@@ -527,7 +677,14 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     },
     "37530": {
       "recipe_id": 37530,
@@ -561,7 +718,10 @@
       "can_hq": false,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "expert_reqq_intermediate",
+      "refin_thresholds": null
     },
     "37531": {
       "recipe_id": 37531,
@@ -595,7 +755,10 @@
       "can_hq": false,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": false
+      "always_collectable": false,
+      "eval_in_mission": true,
+      "item_eval_kind": "expert_reqq_final",
+      "refin_thresholds": null
     },
     "36999": {
       "recipe_id": 36999,
@@ -629,7 +792,14 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     },
     "37520": {
       "recipe_id": 37520,
@@ -663,7 +833,14 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     },
     "37984": {
       "recipe_id": 37984,
@@ -697,7 +874,14 @@
       "can_hq": true,
       "is_expert": false,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     },
     "38198": {
       "recipe_id": 38198,
@@ -731,7 +915,14 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     },
     "38199": {
       "recipe_id": 38199,
@@ -765,7 +956,14 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     },
     "38200": {
       "recipe_id": 38200,
@@ -799,7 +997,14 @@
       "can_hq": true,
       "is_expert": true,
       "is_specialist_required": false,
-      "always_collectable": true
+      "always_collectable": true,
+      "eval_in_mission": true,
+      "item_eval_kind": "collectable_final",
+      "refin_thresholds": [
+        50,
+        60,
+        85
+      ]
     }
   }
 }

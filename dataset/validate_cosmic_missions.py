@@ -47,6 +47,14 @@ CONDITION_NAME_TO_BIT = {
 
 VALID_CATEGORIES = {"sequential_chain", "limited_multi", "timed_3stage"}
 VALID_MISSION_TYPES = {"fixed_chain", "fixed_multi", "limited_multi_score", "score_timed_3stage"}
+VALID_BASE_COMPLETION_MODES = {"fixed_deliverables", "bronze_score_threshold", "timed_3stage"}
+VALID_ITEM_EVAL_KINDS = {
+    "expert_reqq_intermediate",
+    "expert_reqq_final",
+    "normal_hq_intermediate",
+    "normal_hq_final",
+    "collectable_final",
+}
 REQUIRED_PROFILE_TIERS = ("era_bis", "current_lv100_175tool", "era_bis_bare")
 
 FORBIDDEN_SCORE_FIT_KEYS = {
@@ -78,6 +86,12 @@ REQUIRED_MISSION_FIELDS = [
     "mission_type",
     "level_group",
     "time_limit_sec",
+    "bronze_score",
+    "silver_score",
+    "gold_score",
+    "base_completion_mode",
+    "mastery_proficiency_coeff",
+    "stages",
     "duty_action",
     "supply_items",
     "recipes",
@@ -121,6 +135,9 @@ REQUIRED_RECIPE_FIELDS = [
     "is_cosmic",
     "always_collectable",
     "can_hq",
+    "eval_in_mission",
+    "item_eval_kind",
+    "refin_thresholds",
     "conditions_flag",
     "effective_conditions_flag",
     "condition_transition_model",
@@ -208,7 +225,7 @@ def main() -> int:
     seed_proto = dataset.get("seed_protocol", {})
 
     # 1. Top-level checks
-    check(dataset.get("schema_version") == "1.0.0", f"unexpected schema_version: {dataset.get('schema_version')}")
+    check(dataset.get("schema_version") == "2.0.0", f"unexpected schema_version: {dataset.get('schema_version')}")
     check(dataset.get("mission_count") == len(missions), "mission_count mismatch")
     check(len(missions) == 10, f"Expected 10 curated cosmic missions, got {len(missions)}")
     total_embedded_recipes = sum(len(m.get("recipes", [])) for m in missions)
@@ -309,11 +326,53 @@ def main() -> int:
         check(m["mission_type"] in VALID_MISSION_TYPES, f"{mlabel}: invalid mission_type {m['mission_type']}")
         cat_counts[m["category"]] += 1
 
-        # Time limit, supply items, duty action
+        # Time limit, supply items, duty action, EXD scoring & stage recovery
         tlim = m["time_limit_sec"]
         check(isinstance(tlim, int) and tlim >= 0, f"{mlabel}: invalid time_limit_sec {tlim}")
+        bcm = m.get("base_completion_mode")
+        check(bcm in VALID_BASE_COMPLETION_MODES, f"{mlabel}: invalid base_completion_mode {bcm}")
         if m["mission_type"] == "score_timed_3stage":
             check(tlim > 0, f"{mlabel}: score_timed_3stage must have time_limit_sec > 0")
+            check(bcm == "timed_3stage", f"{mlabel}: score_timed_3stage must have base_completion_mode='timed_3stage'")
+            coeff = m.get("mastery_proficiency_coeff")
+            check(isinstance(coeff, int) and coeff > 0, f"{mlabel}: mastery_proficiency_coeff must be positive int")
+            stages = m.get("stages", [])
+            check(isinstance(stages, list) and len(stages) == 3, f"{mlabel}: timed_3stage must have 3 stages")
+            if isinstance(stages, list) and len(stages) == 3:
+                check([s.get("stage") for s in stages] == [0, 1, 2], f"{mlabel}: stage indices must be [0, 1, 2]")
+                check([s.get("multiplier_pct") for s in stages] == [100, 150, 200], f"{mlabel}: multipliers must be [100, 150, 200]")
+                check(
+                    isinstance(stages[0].get("threshold"), int) and stages[0]["threshold"] > 0,
+                    f"{mlabel}: stage 0 threshold must be positive int",
+                )
+                check(
+                    isinstance(stages[1].get("threshold"), int) and stages[1]["threshold"] > stages[0]["threshold"],
+                    f"{mlabel}: stage 1 threshold must exceed stage 0",
+                )
+                check(stages[2].get("threshold") is None, f"{mlabel}: stage 2 threshold must be null")
+                for si in (0, 1):
+                    check(
+                        isinstance(stages[si].get("recover_time_sec"), int) and stages[si]["recover_time_sec"] > 0,
+                        f"{mlabel}: stage {si} recover_time_sec must be > 0",
+                    )
+                    check(
+                        isinstance(stages[si].get("recover_charges"), int) and stages[si]["recover_charges"] > 0,
+                        f"{mlabel}: stage {si} recover_charges must be > 0",
+                    )
+                check(stages[2].get("recover_time_sec") == 0, f"{mlabel}: stage 2 recover_time_sec must be 0")
+                check(stages[2].get("recover_charges") == 0, f"{mlabel}: stage 2 recover_charges must be 0")
+        else:
+            expected_bcm = "bronze_score_threshold" if m["mission_type"] == "limited_multi_score" else "fixed_deliverables"
+            check(bcm == expected_bcm, f"{mlabel}: base_completion_mode={bcm} != {expected_bcm}")
+            bs, ss, gs = m.get("bronze_score"), m.get("silver_score"), m.get("gold_score")
+            check(
+                isinstance(bs, int) and isinstance(ss, int) and isinstance(gs, int),
+                f"{mlabel}: bronze/silver/gold scores must be ints",
+            )
+            if isinstance(bs, int) and isinstance(ss, int) and isinstance(gs, int):
+                check(0 <= bs <= ss <= gs and gs > 0, f"{mlabel}: invalid rank score ordering ({bs}, {ss}, {gs})")
+            check(m.get("mastery_proficiency_coeff") is None, f"{mlabel}: standard mission mastery_proficiency_coeff must be null")
+            check(m.get("stages") == [], f"{mlabel}: standard mission stages must be empty list")
 
         da = m["duty_action"]
         check(da.get("action") in ("stellar_steady_hand", "material_miracle"), f"{mlabel}: invalid duty_action.action")
@@ -343,6 +402,12 @@ def main() -> int:
             check(exd_meta["silver_star_requirement"] == msnap["silver_star_requirement"], f"{mlabel}: silver req mismatch")
             check(exd_meta["gold_star_requirement"] == msnap["gold_star_requirement"], f"{mlabel}: gold req mismatch")
             check(exd_meta["stage_score_thresholds"] == msnap["stage_score_thresholds"], f"{mlabel}: stage scores mismatch")
+            check(m["bronze_score"] == msnap["bronze_score"], f"{mlabel}: bronze_score mismatch vs snapshot")
+            check(m["silver_score"] == msnap["silver_score"], f"{mlabel}: silver_score mismatch vs snapshot")
+            check(m["gold_score"] == msnap["gold_score"], f"{mlabel}: gold_score mismatch vs snapshot")
+            check(m["base_completion_mode"] == msnap["base_completion_mode"], f"{mlabel}: base_completion_mode mismatch vs snapshot")
+            check(m["mastery_proficiency_coeff"] == msnap["mastery_proficiency_coeff"], f"{mlabel}: mastery_proficiency_coeff mismatch vs snapshot")
+            check(m["stages"] == msnap["stages"], f"{mlabel}: stages mismatch vs snapshot")
             check([r["recipe_id"] for r in m["recipes"]] == msnap["recipe_ids"], f"{mlabel}: recipe_ids mismatch vs snapshot")
             snap_sup = {(s["item_id"], s["initial_qty"]) for s in msnap["supply_items"]}
             cur_sup = {(s["item_id"], s["initial_qty"]) for s in m["supply_items"]}
@@ -374,6 +439,32 @@ def main() -> int:
             check(0 <= r["min_quality"] <= r["target_quality"] <= r["max_quality"], f"{rlabel}: invalid quality bounds")
             if r["required_quality"] > 0:
                 check(r["min_quality"] == r["required_quality"], f"{rlabel}: min_quality != required_quality")
+
+            # Official CN 7.55 per-recipe evaluation metadata check
+            check(r.get("eval_in_mission") is True, f"{rlabel}: eval_in_mission must be True for curated missions")
+            ekind = r.get("item_eval_kind")
+            check(ekind in VALID_ITEM_EVAL_KINDS, f"{rlabel}: invalid item_eval_kind {ekind}")
+            refin = r.get("refin_thresholds")
+            if ekind == "collectable_final":
+                check(r["always_collectable"] is True, f"{rlabel}: collectable_final requires always_collectable=True")
+                check(
+                    isinstance(refin, list)
+                    and len(refin) == 3
+                    and all(isinstance(x, int) for x in refin)
+                    and 0 < refin[0] < refin[1] < refin[2] < 100,
+                    f"{rlabel}: invalid refin_thresholds {refin}",
+                )
+                if isinstance(refin, list) and len(refin) == 3 and isinstance(refin[2], int) and refin[2] < 100:
+                    check(
+                        300 % (100 - refin[2]) == 0,
+                        f"{rlabel}: (100 - refin[2])={100 - refin[2]} must divide 300 evenly",
+                    )
+            else:
+                check(refin is None, f"{rlabel}: non-collectable recipe must have refin_thresholds=null")
+                if ekind in ("expert_reqq_intermediate", "expert_reqq_final"):
+                    check(r["required_quality"] > 0, f"{rlabel}: {ekind} requires required_quality > 0")
+                elif ekind in ("normal_hq_intermediate", "normal_hq_final"):
+                    check(r["can_hq"] is True and not r["always_collectable"], f"{rlabel}: {ekind} requires can_hq && !always_collectable")
 
             # Condition probs & flag check
             probs = r["condition_probs"]
@@ -419,6 +510,9 @@ def main() -> int:
                 check(r["is_expert"] == rsnap["is_expert"], f"{rlabel}: is_expert mismatch vs snapshot")
                 check(r["always_collectable"] == rsnap["always_collectable"], f"{rlabel}: always_collectable mismatch vs snapshot")
                 check(r["can_hq"] == rsnap["can_hq"], f"{rlabel}: can_hq mismatch vs snapshot")
+                check(r["eval_in_mission"] == rsnap["eval_in_mission"], f"{rlabel}: eval_in_mission mismatch vs snapshot")
+                check(r["item_eval_kind"] == rsnap["item_eval_kind"], f"{rlabel}: item_eval_kind mismatch vs snapshot")
+                check(r["refin_thresholds"] == rsnap["refin_thresholds"], f"{rlabel}: refin_thresholds mismatch vs snapshot")
                 cur_ings = [(g["item_id"], g["amount"]) for g in r["ingredients"]]
                 snap_ings = [(g["item_id"], g["amount"]) for g in rsnap["ingredients"]]
                 check(cur_ings == snap_ings, f"{rlabel}: ingredients mismatch vs snapshot")

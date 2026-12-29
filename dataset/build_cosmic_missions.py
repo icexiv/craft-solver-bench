@@ -79,6 +79,37 @@ SUPPLY_ITEM_ZH_NAMES: dict[int, str] = {
     48233: "宇宙探索用素材箱",
 }
 
+# Official CN 7.55 WKSMissionToDoRecover rows (referenced by WKSMissionToDo.Unknown19).
+# XIVAPI v2's current exdschema leaves WKSMissionToDoRecover columns unnamed, so these exact
+# CN 7.55 EXD values (recover_time_sec, recover_charges) are cross-verified against the live client.
+WKS_MISSION_TODO_RECOVER_CN755: dict[int, tuple[int, int]] = {
+    6: (180, 2),   # U1395 Stage 0 -> 1
+    7: (300, 2),   # U1395 Stage 1 -> 2
+    8: (180, 2),   # U1396 Stage 0 -> 1
+    9: (360, 6),   # U1396 Stage 1 -> 2
+    10: (150, 1),  # U1397 Stage 0 -> 1
+    11: (330, 3),  # U1397 Stage 1 -> 2
+}
+
+# Verified CN 7.55 per-recipe evaluation kind & collectable refin thresholds (CollectablesShopRefine).
+# Every embedded recipe across the 10 curated missions appears in WKSMissionToDoEvalutionItem.
+RECIPE_EVAL_SPECS: dict[int, tuple[str, list[int] | None]] = {
+    36205: ("expert_reqq_intermediate", None),
+    36206: ("normal_hq_final", None),
+    37005: ("expert_reqq_intermediate", None),
+    37006: ("expert_reqq_final", None),
+    37526: ("expert_reqq_intermediate", None),
+    37527: ("collectable_final", [50, 60, 85]),
+    37530: ("expert_reqq_intermediate", None),
+    37531: ("expert_reqq_final", None),
+    36999: ("collectable_final", [50, 60, 85]),
+    37520: ("collectable_final", [50, 60, 85]),
+    37984: ("collectable_final", [50, 60, 85]),
+    38198: ("collectable_final", [50, 60, 85]),
+    38199: ("collectable_final", [50, 60, 85]),
+    38200: ("collectable_final", [50, 60, 85]),
+}
+
 DUTY_ACTION_META: dict[int, dict[str, str]] = {
     46843: {
         "action": "stellar_steady_hand",
@@ -475,12 +506,13 @@ def main() -> None:
     # 2. Fetch WKSMissionUnit rows from XIVAPI v2
     mids = [m["mission_id"] for m in CURATED_MISSIONS]
     unit_fields = (
-        "Name,ClassJobCategory[].Name,LevelGroup,MissionTime,"
+        "Name,ClassJobCategory[].Name,LevelGroup,MissionTime,Unknown1,"
         "SilverStarRequirement,GoldStarRequirement,"
         "WKSMissionRecipe.Recipe,"
         "WKSMissionSupplyItem.Item,WKSMissionSupplyItem.ItemCount,"
         "MissionToDo[].TemporaryAction,MissionToDo[].TemporaryActionCount,"
         "MissionToDo[].Unknown15,MissionToDo[].BronzeScore,"
+        "MissionToDo[].Unknown18,MissionToDo[].Unknown19,"
         "MissionToDo[].RequiredItem[].Item,MissionToDo[].RequiredItemQuantity,"
         "MissionToDo[].Unknown10,MissionToDo[].WKSMissionText.Text"
     )
@@ -777,6 +809,33 @@ def main() -> None:
             else:
                 role = "final" if iid in deliverable_item_ids else "intermediate"
 
+            # Derive & cross-verify CN 7.55 EXD item evaluation kind + refin thresholds
+            if always_collectable:
+                derived_eval_kind = "collectable_final"
+                derived_refin: list[int] | None = [50, 60, 85]
+            elif req_qual > 0 and role == "intermediate":
+                derived_eval_kind = "expert_reqq_intermediate"
+                derived_refin = None
+            elif req_qual > 0:
+                derived_eval_kind = "expert_reqq_final"
+                derived_refin = None
+            elif can_hq and role == "intermediate":
+                derived_eval_kind = "normal_hq_intermediate"
+                derived_refin = None
+            elif can_hq:
+                derived_eval_kind = "normal_hq_final"
+                derived_refin = None
+            else:
+                raise ValueError(f"U{mid} rid={rid}: unable to classify item_eval_kind")
+
+            assert rid in RECIPE_EVAL_SPECS, f"U{mid} rid={rid}: missing RECIPE_EVAL_SPECS entry"
+            exp_eval_kind, exp_refin = RECIPE_EVAL_SPECS[rid]
+            assert derived_eval_kind == exp_eval_kind and derived_refin == exp_refin, (
+                f"U{mid} rid={rid}: derived eval ({derived_eval_kind}, {derived_refin}) != expected ({exp_eval_kind}, {exp_refin})"
+            )
+            if derived_refin is not None:
+                assert 300 % (100 - derived_refin[2]) == 0, f"U{mid} rid={rid}: invalid refin {derived_refin}"
+
             # Verify all 3 profile tiers satisfy RequiredCraftsmanship and RequiredControl
             for pkey in (spec["era_profile"], "current_lv100_175tool", spec["bare_profile"]):
                 prof = profiles[pkey]
@@ -832,6 +891,9 @@ def main() -> None:
                 "always_collectable": always_collectable,
                 "can_hq": can_hq,
                 "is_specialist_required": bool(xf["IsSpecializationRequired"]),
+                "eval_in_mission": True,
+                "item_eval_kind": derived_eval_kind,
+                "refin_thresholds": derived_refin,
                 "conditions_flag": cond_flag,
                 "effective_conditions_flag": eff_flag,
                 "condition_transition_model": trans_model,
@@ -870,6 +932,9 @@ def main() -> None:
                 "is_expert": is_expert,
                 "is_specialist_required": bool(xf["IsSpecializationRequired"]),
                 "always_collectable": always_collectable,
+                "eval_in_mission": True,
+                "item_eval_kind": derived_eval_kind,
+                "refin_thresholds": derived_refin,
             }
 
         # Ensure topological order for 2-recipe sequential chains: intermediate first, final second
@@ -880,8 +945,49 @@ def main() -> None:
             )
 
         ev_info = eval_by_id.get(eval_id)
+
+        # Build EXD official CN 7.55 mission scoring & 3-stage recovery config
+        if spec["mission_type"] == "score_timed_3stage":
+            base_completion_mode = "timed_3stage"
+            bronze_score = 0
+            silver_score = 0
+            gold_score = 0
+            mastery_proficiency_coeff: int | None = int(mf.get("Unknown1", 0))
+            assert mastery_proficiency_coeff > 0, f"U{mid}: missing mastery_proficiency_coeff (Unknown1)"
+            stages: list[dict[str, Any]] = []
+            for s_idx, t in enumerate(active_todos):
+                tf = t["fields"]
+                raw_th = int(tf.get("BronzeScore", 0))
+                mult_pct = int(tf.get("Unknown18", 0))
+                rec_row_id = int(tf.get("Unknown19", 0))
+                if rec_row_id > 0:
+                    assert rec_row_id in WKS_MISSION_TODO_RECOVER_CN755, (
+                        f"U{mid} stage {s_idx}: unknown WKSMissionToDoRecover row_id={rec_row_id}"
+                    )
+                    rec_time_sec, rec_charges = WKS_MISSION_TODO_RECOVER_CN755[rec_row_id]
+                else:
+                    rec_time_sec, rec_charges = 0, 0
+                stages.append(
+                    {
+                        "stage": s_idx,
+                        "threshold": raw_th if raw_th > 0 else None,
+                        "multiplier_pct": mult_pct,
+                        "recover_time_sec": rec_time_sec,
+                        "recover_charges": rec_charges,
+                        "recover_row_id": rec_row_id,
+                    }
+                )
+            assert len(stages) == 3, f"U{mid}: expected 3 stages, got {len(stages)}"
+        else:
+            base_completion_mode = "fixed_deliverables" if todo_mode == 3 else "bronze_score_threshold"
+            bronze_score = stage_scores[0] if stage_scores else 0
+            silver_score = silver_req
+            gold_score = gold_req
+            mastery_proficiency_coeff = None
+            stages = []
+
         exd_score_metadata = {
-            "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+            "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
             "todo_mode": todo_mode,
             "silver_star_requirement": silver_req,
             "gold_star_requirement": gold_req,
@@ -906,6 +1012,12 @@ def main() -> None:
             "mission_type": spec["mission_type"],
             "level_group": level_group,
             "time_limit_sec": time_limit_sec,
+            "bronze_score": bronze_score,
+            "silver_score": silver_score,
+            "gold_score": gold_score,
+            "base_completion_mode": base_completion_mode,
+            "mastery_proficiency_coeff": mastery_proficiency_coeff,
+            "stages": stages,
             "duty_action": duty_action,
             "supply_items": supply_items,
             "recipes": embedded_recipes,
@@ -933,6 +1045,12 @@ def main() -> None:
             "time_limit_sec": time_limit_sec,
             "silver_star_requirement": silver_req,
             "gold_star_requirement": gold_req,
+            "bronze_score": bronze_score,
+            "silver_score": silver_score,
+            "gold_score": gold_score,
+            "base_completion_mode": base_completion_mode,
+            "mastery_proficiency_coeff": mastery_proficiency_coeff,
+            "stages": stages,
             "todo_mode": todo_mode,
             "stage_score_thresholds": stage_scores,
             "duty_action_id": action_id,
@@ -956,7 +1074,7 @@ def main() -> None:
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     dataset_obj = {
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "generated_at_utc": now_utc,
         "game_version": "7.55",
         "mission_count": len(built_missions),

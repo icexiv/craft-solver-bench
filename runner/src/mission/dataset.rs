@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::dataset::{DatasetGradeThresholds, PlayerStatProfile, SeedProtocol};
+use crate::mission::scoring::{BaseCompletionMode, ItemEvalKind};
 use crate::protocol::{
     MissionTimingParams, ProtocolCase, ProtocolCrafter, ProtocolDeliverable, ProtocolIngredient,
     ProtocolMissionRecipeEntry, ProtocolMissionSpec, ProtocolRecipe, ProtocolSupplyItem,
@@ -200,6 +201,20 @@ pub struct IngredientSpec {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct MissionStageSpec {
+    pub stage: u8,
+    #[serde(default)]
+    pub threshold: Option<u32>,
+    pub multiplier_pct: u32,
+    #[serde(default)]
+    pub recover_time_sec: u32,
+    #[serde(default)]
+    pub recover_charges: u8,
+    #[serde(default)]
+    pub recover_row_id: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct MissionRecipeEntry {
     pub role: RecipeRole,
     pub id: String,
@@ -257,6 +272,16 @@ pub struct MissionRecipeEntry {
     pub can_hq: bool,
     #[serde(default)]
     pub is_specialist_required: bool,
+    #[serde(default = "default_true")]
+    pub eval_in_mission: bool,
+    #[serde(default)]
+    pub item_eval_kind: Option<ItemEvalKind>,
+    #[serde(default)]
+    pub refin_thresholds: Option<[u16; 3]>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_expansion() -> String {
@@ -281,6 +306,18 @@ pub struct MissionEntry {
     #[serde(default)]
     pub level_group: u8,
     pub time_limit_sec: u32,
+    #[serde(default)]
+    pub bronze_score: u32,
+    #[serde(default)]
+    pub silver_score: u32,
+    #[serde(default)]
+    pub gold_score: u32,
+    #[serde(default)]
+    pub base_completion_mode: Option<BaseCompletionMode>,
+    #[serde(default)]
+    pub mastery_proficiency_coeff: Option<u32>,
+    #[serde(default)]
+    pub stages: Vec<MissionStageSpec>,
     pub duty_action: MissionDutyActionSpec,
     pub supply_items: Vec<SupplyItemSpec>,
     pub recipes: Vec<MissionRecipeEntry>,
@@ -319,6 +356,9 @@ pub struct ResolvedMissionRecipe {
     pub item_id: u32,
     pub amount_result: u32,
     pub ingredients: Vec<IngredientSpec>,
+    pub eval_in_mission: bool,
+    pub item_eval_kind: ItemEvalKind,
+    pub refin_thresholds: Option<[u16; 3]>,
     pub recipe_spec: RecipeSpec,
     pub crafter_spec: CrafterSpec,
     pub protocol_case: ProtocolCase,
@@ -327,6 +367,7 @@ pub struct ResolvedMissionRecipe {
 #[derive(Debug, Clone)]
 pub struct ResolvedMission {
     pub entry: MissionEntry,
+    pub base_completion_mode: BaseCompletionMode,
     pub resolved_profile_key: String,
     pub splendorous_good_bonus: bool,
     pub timing_spec: TimingModelSpec,
@@ -370,6 +411,24 @@ impl MissionDatasetFile {
                     "fixed_chain mission '{}' must contain both Intermediate and Final recipes",
                     m.id
                 ));
+            }
+        }
+        let base_completion_mode = m.base_completion_mode.unwrap_or(match m.mission_type {
+            MissionType::FixedChain | MissionType::FixedMulti => {
+                BaseCompletionMode::FixedDeliverables
+            }
+            MissionType::LimitedMultiScore => BaseCompletionMode::BronzeScoreThreshold,
+            MissionType::ScoreTimed3Stage => BaseCompletionMode::Timed3Stage,
+        });
+        if m.mission_type == MissionType::ScoreTimed3Stage && !m.stages.is_empty() {
+            for st in &m.stages {
+                if st.multiplier_pct == 0 {
+                    return Err(anyhow!(
+                        "timed_3stage mission '{}' stage {} has multiplier_pct == 0",
+                        m.id,
+                        st.stage
+                    ));
+                }
             }
         }
 
@@ -514,11 +573,48 @@ impl MissionDatasetFile {
                 case: protocol_case.clone(),
             });
 
+            let item_eval_kind = r.item_eval_kind.unwrap_or_else(|| {
+                if is_collectable {
+                    ItemEvalKind::CollectableFinal
+                } else if r.required_quality > 0 && r.role == RecipeRole::Intermediate {
+                    ItemEvalKind::ExpertReqQIntermediate
+                } else if r.required_quality > 0 {
+                    ItemEvalKind::ExpertReqQFinal
+                } else if r.role == RecipeRole::Intermediate {
+                    ItemEvalKind::NormalHqIntermediate
+                } else {
+                    ItemEvalKind::NormalHqFinal
+                }
+            });
+            let refin_thresholds = r.refin_thresholds.or_else(|| {
+                if item_eval_kind == ItemEvalKind::CollectableFinal {
+                    Some([50, 60, 85])
+                } else {
+                    None
+                }
+            });
+            if let Some(refin) = refin_thresholds {
+                if refin[0] == 0
+                    || !(refin[0] < refin[1] && refin[1] < refin[2] && refin[2] < 100)
+                    || (300 % (100 - u32::from(refin[2])) != 0)
+                {
+                    return Err(anyhow!(
+                        "mission '{}' recipe {} has invalid refin_thresholds {:?}",
+                        m.id,
+                        r.recipe_id,
+                        refin
+                    ));
+                }
+            }
+
             resolved_recipes.push(ResolvedMissionRecipe {
                 role: r.role,
                 item_id: r.item_id,
                 amount_result: r.amount_result,
                 ingredients: r.ingredients.clone(),
+                eval_in_mission: r.eval_in_mission,
+                item_eval_kind,
+                refin_thresholds,
                 recipe_spec,
                 crafter_spec,
                 protocol_case,
@@ -563,6 +659,7 @@ impl MissionDatasetFile {
 
         Ok(ResolvedMission {
             entry: m.clone(),
+            base_completion_mode,
             resolved_profile_key: profile_key,
             splendorous_good_bonus: prof.splendorous_good_bonus,
             timing_spec,

@@ -190,7 +190,7 @@ python3 viz/generate_all.py
 
 ### 5. Cosmic Mission Track（宇宙探索完整任务赛道）
 
-除 57 题单炉基准外，`bench-runner` 支持单炉充能上限对照（`--duty-charge-cap <u8>`）以及完整的 `WKSMissionUnit` 宇宙任务级评测（`dataset/cosmic_missions_7x.json`，10 个刻木匠代表任务、14 道内嵌配方，覆盖串行依赖链阻断、有限多炉共享充能与 240s/300s/420s 限时冲分）。
+除 57 题单炉基准外，`bench-runner` 支持单炉充能上限对照（`--duty-charge-cap <u8>`）以及完整的 `WKSMissionUnit` 宇宙任务级评测（`dataset/cosmic_missions_7x.json`，10 个刻木匠代表任务、14 道内嵌配方，完整还原国服 7.55 EXD 计分、达金星提前停时、备箱自动补分与 3 阶段超难过段延时/回充/倍率机制，同时落盘逐炉原始轨迹与原生诊断指标）。
 
 ```bash
 # 离线校验宇宙任务数据集

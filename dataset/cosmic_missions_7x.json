@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0.0",
-  "generated_at_utc": "2026-12-29T08:56:17Z",
+  "schema_version": "2.0.0",
+  "generated_at_utc": "2026-12-29T16:10:40Z",
   "game_version": "7.55",
   "mission_count": 10,
   "recipe_count": 14,
@@ -348,6 +348,12 @@
       "mission_type": "fixed_chain",
       "level_group": 6,
       "time_limit_sec": 420,
+      "bronze_score": 0,
+      "silver_score": 560,
+      "gold_score": 880,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "material_miracle",
         "protocol_action": "MaterialMiracle",
@@ -425,6 +431,9 @@
           "always_collectable": false,
           "can_hq": false,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "expert_reqq_intermediate",
+          "refin_thresholds": null,
           "conditions_flag": 995,
           "effective_conditions_flag": 995,
           "condition_transition_model": "expert_markov",
@@ -491,6 +500,9 @@
           "always_collectable": false,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "normal_hq_final",
+          "refin_thresholds": null,
           "conditions_flag": 995,
           "effective_conditions_flag": 995,
           "condition_transition_model": "expert_markov",
@@ -516,7 +528,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 3,
         "silver_star_requirement": 560,
         "gold_star_requirement": 880,
@@ -558,6 +570,12 @@
       "mission_type": "fixed_chain",
       "level_group": 6,
       "time_limit_sec": 450,
+      "bronze_score": 0,
+      "silver_score": 1000,
+      "gold_score": 1080,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "material_miracle",
         "protocol_action": "MaterialMiracle",
@@ -635,6 +653,9 @@
           "always_collectable": false,
           "can_hq": false,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "expert_reqq_intermediate",
+          "refin_thresholds": null,
           "conditions_flag": 1011,
           "effective_conditions_flag": 1011,
           "condition_transition_model": "expert_markov",
@@ -709,6 +730,9 @@
           "always_collectable": false,
           "can_hq": false,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "expert_reqq_final",
+          "refin_thresholds": null,
           "conditions_flag": 1011,
           "effective_conditions_flag": 1011,
           "condition_transition_model": "expert_markov",
@@ -735,7 +759,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 3,
         "silver_star_requirement": 1000,
         "gold_star_requirement": 1080,
@@ -777,6 +801,12 @@
       "mission_type": "fixed_chain",
       "level_group": 6,
       "time_limit_sec": 0,
+      "bronze_score": 0,
+      "silver_score": 980,
+      "gold_score": 1080,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "stellar_steady_hand",
         "protocol_action": "StellarSteadyHand",
@@ -854,6 +884,9 @@
           "always_collectable": false,
           "can_hq": false,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "expert_reqq_intermediate",
+          "refin_thresholds": null,
           "conditions_flag": 1459,
           "effective_conditions_flag": 1459,
           "condition_transition_model": "expert_markov",
@@ -920,6 +953,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 1459,
           "effective_conditions_flag": 1459,
           "condition_transition_model": "expert_markov",
@@ -945,7 +985,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 3,
         "silver_star_requirement": 980,
         "gold_star_requirement": 1080,
@@ -987,6 +1027,12 @@
       "mission_type": "fixed_chain",
       "level_group": 6,
       "time_limit_sec": 480,
+      "bronze_score": 0,
+      "silver_score": 1000,
+      "gold_score": 1080,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "stellar_steady_hand",
         "protocol_action": "StellarSteadyHand",
@@ -1064,6 +1110,9 @@
           "always_collectable": false,
           "can_hq": false,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "expert_reqq_intermediate",
+          "refin_thresholds": null,
           "conditions_flag": 1523,
           "effective_conditions_flag": 1523,
           "condition_transition_model": "expert_markov",
@@ -1138,6 +1187,9 @@
           "always_collectable": false,
           "can_hq": false,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "expert_reqq_final",
+          "refin_thresholds": null,
           "conditions_flag": 1523,
           "effective_conditions_flag": 1523,
           "condition_transition_model": "expert_markov",
@@ -1164,7 +1216,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 3,
         "silver_star_requirement": 1000,
         "gold_star_requirement": 1080,
@@ -1206,6 +1258,12 @@
       "mission_type": "limited_multi_score",
       "level_group": 5,
       "time_limit_sec": 0,
+      "bronze_score": 400,
+      "silver_score": 850,
+      "gold_score": 1000,
+      "base_completion_mode": "bronze_score_threshold",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "material_miracle",
         "protocol_action": "MaterialMiracle",
@@ -1276,6 +1334,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 627,
           "effective_conditions_flag": 627,
           "condition_transition_model": "expert_markov",
@@ -1300,7 +1365,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 4,
         "silver_star_requirement": 850,
         "gold_star_requirement": 1000,
@@ -1341,6 +1406,12 @@
       "mission_type": "limited_multi_score",
       "level_group": 5,
       "time_limit_sec": 0,
+      "bronze_score": 400,
+      "silver_score": 800,
+      "gold_score": 1000,
+      "base_completion_mode": "bronze_score_threshold",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "stellar_steady_hand",
         "protocol_action": "StellarSteadyHand",
@@ -1411,6 +1482,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 499,
           "effective_conditions_flag": 499,
           "condition_transition_model": "expert_markov",
@@ -1436,7 +1514,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 4,
         "silver_star_requirement": 800,
         "gold_star_requirement": 1000,
@@ -1477,6 +1555,12 @@
       "mission_type": "fixed_multi",
       "level_group": 6,
       "time_limit_sec": 0,
+      "bronze_score": 0,
+      "silver_score": 1800,
+      "gold_score": 2000,
+      "base_completion_mode": "fixed_deliverables",
+      "mastery_proficiency_coeff": null,
+      "stages": [],
       "duty_action": {
         "action": "stellar_steady_hand",
         "protocol_action": "StellarSteadyHand",
@@ -1547,6 +1631,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 15,
           "effective_conditions_flag": 15,
           "condition_transition_model": "standard_markov",
@@ -1568,7 +1659,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 3,
         "silver_star_requirement": 1800,
         "gold_star_requirement": 2000,
@@ -1609,6 +1700,37 @@
       "mission_type": "score_timed_3stage",
       "level_group": 6,
       "time_limit_sec": 300,
+      "bronze_score": 0,
+      "silver_score": 0,
+      "gold_score": 0,
+      "base_completion_mode": "timed_3stage",
+      "mastery_proficiency_coeff": 357,
+      "stages": [
+        {
+          "stage": 0,
+          "threshold": 1000,
+          "multiplier_pct": 100,
+          "recover_time_sec": 180,
+          "recover_charges": 2,
+          "recover_row_id": 6
+        },
+        {
+          "stage": 1,
+          "threshold": 2500,
+          "multiplier_pct": 150,
+          "recover_time_sec": 300,
+          "recover_charges": 2,
+          "recover_row_id": 7
+        },
+        {
+          "stage": 2,
+          "threshold": null,
+          "multiplier_pct": 200,
+          "recover_time_sec": 0,
+          "recover_charges": 0,
+          "recover_row_id": 0
+        }
+      ],
       "duty_action": {
         "action": "material_miracle",
         "protocol_action": "MaterialMiracle",
@@ -1679,6 +1801,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 1523,
           "effective_conditions_flag": 1523,
           "condition_transition_model": "expert_markov",
@@ -1705,7 +1834,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 4,
         "silver_star_requirement": 0,
         "gold_star_requirement": 0,
@@ -1748,6 +1877,37 @@
       "mission_type": "score_timed_3stage",
       "level_group": 6,
       "time_limit_sec": 240,
+      "bronze_score": 0,
+      "silver_score": 0,
+      "gold_score": 0,
+      "base_completion_mode": "timed_3stage",
+      "mastery_proficiency_coeff": 289,
+      "stages": [
+        {
+          "stage": 0,
+          "threshold": 1000,
+          "multiplier_pct": 100,
+          "recover_time_sec": 180,
+          "recover_charges": 2,
+          "recover_row_id": 8
+        },
+        {
+          "stage": 1,
+          "threshold": 2500,
+          "multiplier_pct": 150,
+          "recover_time_sec": 360,
+          "recover_charges": 6,
+          "recover_row_id": 9
+        },
+        {
+          "stage": 2,
+          "threshold": null,
+          "multiplier_pct": 200,
+          "recover_time_sec": 0,
+          "recover_charges": 0,
+          "recover_row_id": 0
+        }
+      ],
       "duty_action": {
         "action": "stellar_steady_hand",
         "protocol_action": "StellarSteadyHand",
@@ -1818,6 +1978,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 995,
           "effective_conditions_flag": 995,
           "condition_transition_model": "expert_markov",
@@ -1843,7 +2010,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 4,
         "silver_star_requirement": 0,
         "gold_star_requirement": 0,
@@ -1886,6 +2053,37 @@
       "mission_type": "score_timed_3stage",
       "level_group": 6,
       "time_limit_sec": 420,
+      "bronze_score": 0,
+      "silver_score": 0,
+      "gold_score": 0,
+      "base_completion_mode": "timed_3stage",
+      "mastery_proficiency_coeff": 304,
+      "stages": [
+        {
+          "stage": 0,
+          "threshold": 2000,
+          "multiplier_pct": 100,
+          "recover_time_sec": 150,
+          "recover_charges": 1,
+          "recover_row_id": 10
+        },
+        {
+          "stage": 1,
+          "threshold": 3500,
+          "multiplier_pct": 150,
+          "recover_time_sec": 330,
+          "recover_charges": 3,
+          "recover_row_id": 11
+        },
+        {
+          "stage": 2,
+          "threshold": null,
+          "multiplier_pct": 200,
+          "recover_time_sec": 0,
+          "recover_charges": 0,
+          "recover_row_id": 0
+        }
+      ],
       "duty_action": {
         "action": "material_miracle",
         "protocol_action": "MaterialMiracle",
@@ -1956,6 +2154,13 @@
           "always_collectable": true,
           "can_hq": true,
           "is_specialist_required": false,
+          "eval_in_mission": true,
+          "item_eval_kind": "collectable_final",
+          "refin_thresholds": [
+            50,
+            60,
+            85
+          ],
           "conditions_flag": 515,
           "effective_conditions_flag": 515,
           "condition_transition_model": "expert_markov",
@@ -1977,7 +2182,7 @@
         }
       ],
       "exd_score_metadata": {
-        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "note": "Exact official CN 7.55 EXD mission scoring, rank thresholds, and 3-stage recovery parameters (no speculative score-fit curves).",
         "todo_mode": 4,
         "silver_star_requirement": 0,
         "gold_star_requirement": 0,

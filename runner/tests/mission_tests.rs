@@ -1,11 +1,12 @@
 use bench_runner::dataset::{CaseResolutionOptions, DatasetFile};
 use bench_runner::evaluator::{RunConfig, run_benchmark};
 use bench_runner::mission::{
-    EffectiveMissionPolicy, MISSION_ENV_SEED_DOMAIN, MISSION_SOLVER_SEED_DOMAIN,
-    MissionDatasetFile, MissionDutyActionKind, MissionOutcome, MissionPolicy,
-    MissionResolutionOptions, MissionRunConfig, MissionType, RecipeRole, TimingModelKind,
-    allocate_craft_charges, derive_mission_attempt_seeds, derive_mission_episode_seed,
-    run_mission_benchmark,
+    EffectiveMissionPolicy, ItemEvalKind, MISSION_ENV_SEED_DOMAIN, MISSION_HQ_ROLL_SEED_DOMAIN,
+    MISSION_SOLVER_SEED_DOMAIN, MissionDatasetFile, MissionDutyActionKind, MissionOutcome,
+    MissionPolicy, MissionRank, MissionResolutionOptions, MissionRunConfig, MissionType,
+    RecipeRole, ScoringRule, TimingModelKind, allocate_craft_charges, compute_collectability_tiers,
+    derive_mission_attempt_seeds, derive_mission_episode_seed, derive_mission_hq_roll_seed,
+    run_mission_benchmark, score_item,
 };
 use bench_runner::protocol::SolverCapabilities;
 use bench_runner::rng::{DEFAULT_ENV_SALT, EpisodeRng};
@@ -385,9 +386,9 @@ for line in sys.stdin:
     assert_eq!(u1067.supply_consumed_mean, 1.0);
     for ep in &u1067.episodes {
         assert_eq!(ep.outcome, MissionOutcome::BlockedAtIntermediate);
-        assert_eq!(ep.craft_attempts.len(), 1);
-        assert_eq!(ep.craft_attempts[0].recipe_id, 37530);
-        assert_eq!(ep.craft_attempts[0].outcome, "failed_min_quality");
+        assert_eq!(ep.crafts.len(), 1);
+        assert_eq!(ep.crafts[0].recipe_id, 37530);
+        assert_eq!(ep.crafts[0].outcome, "failed_min_quality");
     }
 
     // U1065 (supply=2 allows 1 retry): intermediate fails on attempt 0 -> retries 37526 on attempt 1 -> spends 1st charge on attempt 0, gets 0 on attempt 1!
@@ -398,13 +399,13 @@ for line in sys.stdin:
     assert_eq!(u1065.duty_charges_spent_mean, 1.0);
     for ep in &u1065.episodes {
         assert_eq!(ep.outcome, MissionOutcome::BlockedAtIntermediate);
-        assert_eq!(ep.craft_attempts.len(), 2);
-        assert_eq!(ep.craft_attempts[0].recipe_id, 37526);
-        assert_eq!(ep.craft_attempts[0].duty_charges_allocated, 1);
-        assert_eq!(ep.craft_attempts[0].duty_charges_spent, 1);
-        assert_eq!(ep.craft_attempts[1].recipe_id, 37526);
-        assert_eq!(ep.craft_attempts[1].duty_charges_allocated, 0);
-        assert_eq!(ep.craft_attempts[1].duty_charges_spent, 0);
+        assert_eq!(ep.crafts.len(), 2);
+        assert_eq!(ep.crafts[0].recipe_id, 37526);
+        assert_eq!(ep.crafts[0].duty_charges_allocated, 1);
+        assert_eq!(ep.crafts[0].duty_charges_spent, 1);
+        assert_eq!(ep.crafts[1].recipe_id, 37526);
+        assert_eq!(ep.crafts[1].duty_charges_allocated, 0);
+        assert_eq!(ep.crafts[1].duty_charges_spent, 0);
     }
 }
 
@@ -503,16 +504,16 @@ for line in sys.stdin:
     assert!((m.per_recipe_stats[1].max_quality_rate - 1.0).abs() < 1e-9);
     for ep in &m.episodes {
         assert_eq!(ep.outcome, MissionOutcome::Completed);
-        assert_eq!(ep.craft_attempts.len(), 3);
-        assert_eq!(ep.craft_attempts[0].role, RecipeRole::Intermediate);
-        assert!(!ep.craft_attempts[0].in_game_completed);
-        assert_eq!(ep.craft_attempts[0].duty_charges_allocated, 0); // CapSecond withholds from intermediate
-        assert_eq!(ep.craft_attempts[1].role, RecipeRole::Intermediate);
-        assert!(ep.craft_attempts[1].in_game_completed);
-        assert_eq!(ep.craft_attempts[1].duty_charges_allocated, 0);
-        assert_eq!(ep.craft_attempts[2].role, RecipeRole::Final);
-        assert!(ep.craft_attempts[2].in_game_completed);
-        assert_eq!(ep.craft_attempts[2].duty_charges_allocated, 1); // CapSecond releases to final!
+        assert_eq!(ep.crafts.len(), 3);
+        assert_eq!(ep.crafts[0].role, RecipeRole::Intermediate);
+        assert!(!ep.crafts[0].in_game_completed);
+        assert_eq!(ep.crafts[0].duty_charges_allocated, 0); // CapSecond withholds from intermediate
+        assert_eq!(ep.crafts[1].role, RecipeRole::Intermediate);
+        assert!(ep.crafts[1].in_game_completed);
+        assert_eq!(ep.crafts[1].duty_charges_allocated, 0);
+        assert_eq!(ep.crafts[2].role, RecipeRole::Final);
+        assert!(ep.crafts[2].in_game_completed);
+        assert_eq!(ep.crafts[2].duty_charges_allocated, 1); // CapSecond releases to final!
     }
 }
 
@@ -569,10 +570,10 @@ for line in sys.stdin:
     assert!(ep_live.timeout_aborted_crafts >= 1);
     assert!(ep_live.mission_elapsed_sec >= 240.0);
     // The last craft was timeout-aborted: must NOT be counted as completed, and its spent charge is NOT refunded
-    let last_attempt = ep_live.craft_attempts.last().unwrap();
+    let last_attempt = ep_live.crafts.last().unwrap();
     assert!(last_attempt.timeout_aborted);
     assert!(!last_attempt.in_game_completed);
-    let sum_spent: u8 = ep_live.craft_attempts.iter().map(|a| a.duty_charges_spent).sum();
+    let sum_spent: u8 = ep_live.crafts.iter().map(|a| a.duty_charges_spent).sum();
     assert_eq!(sum_spent, ep_live.duty_charges_spent);
     assert_eq!(ep_live.duty_charges_spent + ep_live.duty_charges_wasted, 4);
     assert_eq!(last_attempt.duty_charges_spent, 1, "charge spent inside timeout-aborted craft must remain deducted");
@@ -617,6 +618,7 @@ fn test_realtime_adjusted_shadow_clock_overrun() {
         .clone();
     m["id"] = json!("synth_realtime_shadow");
     m["time_limit_sec"] = json!(1);
+    m["stages"] = json!([]);
     m["recipes"][0]["max_progress"] = json!(100);
     m["recipes"][0]["difficulty"] = json!(100);
     m["recipes"][0]["max_quality"] = json!(100);
@@ -740,20 +742,20 @@ for line in sys.stdin:
     let m_pass = &rep_pass.per_mission[0];
     assert_eq!(m_pass.macro_cache_misses, 2);
     assert_eq!(m_pass.macro_cache_hits, 4);
-    assert_eq!(m_pass.episodes[0].craft_attempts[0].duty_charges_allocated, 2);
-    assert_eq!(m_pass.episodes[0].craft_attempts[1].duty_charges_allocated, 1);
+    assert_eq!(m_pass.episodes[0].crafts[0].duty_charges_allocated, 2);
+    assert_eq!(m_pass.episodes[0].crafts[1].duty_charges_allocated, 1);
 
     // 3) cap_first
     cfg.mission_policy = MissionPolicy::CapFirst;
     let rep_first = run_mission_benchmark(&cfg).expect("macro cap_first failed");
-    assert_eq!(rep_first.per_mission[0].episodes[0].craft_attempts[0].duty_charges_allocated, 2);
-    assert_eq!(rep_first.per_mission[0].episodes[0].craft_attempts[1].duty_charges_allocated, 0);
+    assert_eq!(rep_first.per_mission[0].episodes[0].crafts[0].duty_charges_allocated, 2);
+    assert_eq!(rep_first.per_mission[0].episodes[0].crafts[1].duty_charges_allocated, 0);
 
     // 4) cap_second
     cfg.mission_policy = MissionPolicy::CapSecond;
     let rep_second = run_mission_benchmark(&cfg).expect("macro cap_second failed");
-    assert_eq!(rep_second.per_mission[0].episodes[0].craft_attempts[0].duty_charges_allocated, 0);
-    assert_eq!(rep_second.per_mission[0].episodes[0].craft_attempts[1].duty_charges_allocated, 2);
+    assert_eq!(rep_second.per_mission[0].episodes[0].crafts[0].duty_charges_allocated, 0);
+    assert_eq!(rep_second.per_mission[0].episodes[0].crafts[1].duty_charges_allocated, 2);
 
     // 5) zero_duty
     cfg.mission_policy = MissionPolicy::ZeroDuty;
@@ -1200,7 +1202,7 @@ for line in sys.stdin:
     assert_eq!(ep_abort.attempted_crafts, 1);
     assert_eq!(ep_abort.completed_crafts, 0);
     assert_eq!(ep_abort.timeout_aborted_crafts, 1);
-    assert_eq!(ep_abort.craft_attempts[0].steps_executed, 15);
+    assert_eq!(ep_abort.crafts[0].steps, 15);
     assert!((ep_abort.mission_elapsed_sec - 48.0).abs() < 1e-12);
 }
 
@@ -1433,11 +1435,11 @@ for line in sys.stdin:
     cfg.mission_policy = MissionPolicy::EvenCap;
     let rep = run_mission_benchmark(&cfg).expect("M4 fixed_multi test failed");
     let ep = &rep.per_mission[0].episodes[0];
-    assert_eq!(ep.craft_attempts.len(), 2);
-    assert_eq!(ep.craft_attempts[0].duty_charges_allocated, 1);
-    assert_eq!(ep.craft_attempts[0].duty_charges_spent, 0);
+    assert_eq!(ep.crafts.len(), 2);
+    assert_eq!(ep.crafts[0].duty_charges_allocated, 1);
+    assert_eq!(ep.crafts[0].duty_charges_spent, 0);
     assert_eq!(
-        ep.craft_attempts[1].duty_charges_allocated, 2,
+        ep.crafts[1].duty_charges_allocated, 2,
         "FixedMulti even_cap must constrain remaining_crafts_est by supply_crafts_left=1 and release all 2 charges"
     );
     assert_eq!(rep.per_mission[0].per_recipe_stats.len(), 1);
@@ -1617,5 +1619,769 @@ for line in sys.stdin:
         assert_eq!(ep_e.outcome, MissionOutcome::Completed);
         assert!(ep_e.mission_completed);
         assert_eq!(ep_e.deliverables_completed, 2);
+    }
+}
+
+#[test]
+fn test_scoring_cn755_exact_collectability_tiers_hq_and_reqq() {
+    let rule = ScoringRule::OfficialCn755V1;
+    let refin_50_60_85 = Some([50, 60, 85]);
+
+    // Unsigned integer truncation: (24700 * [50,60,85]) / 1000 = [1235, 1482, 2099]
+    assert_eq!(compute_collectability_tiers(24700, [50, 60, 85]), [1235, 1482, 2099]);
+
+    // Exact CN 7.55 disassembly verification vectors
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 20990, 24700, 0, refin_50_60_85, false), 700);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 21875, 24700, 0, refin_50_60_85, false), 760);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 22871, 24700, 0, refin_50_60_85, false), 840);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 24700, 24700, 0, refin_50_60_85, false), 1000);
+
+    // Tier boundaries: < low -> 0, [low, mid) -> 100, [mid, high) -> 300
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 12349, 24700, 0, refin_50_60_85, false), 0);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 12350, 24700, 0, refin_50_60_85, false), 100);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 14819, 24700, 0, refin_50_60_85, false), 100);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 14820, 24700, 0, refin_50_60_85, false), 300);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 20989, 24700, 0, refin_50_60_85, false), 300);
+
+    // Alternative refin triples: [40, 55, 70] (+10 per 1%) and [60, 70, 90] (+30 per 1%)
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 7000, 10000, 0, Some([40, 55, 70]), false), 700);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 7100, 10000, 0, Some([40, 55, 70]), false), 710);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 8500, 10000, 0, Some([40, 55, 70]), false), 850);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 10000, 10000, 0, Some([40, 55, 70]), false), 1000);
+
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 9000, 10000, 0, Some([60, 70, 90]), false), 700);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 9100, 10000, 0, Some([60, 70, 90]), false), 730);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 9500, 10000, 0, Some([60, 70, 90]), false), 850);
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, true, 10000, 10000, 0, Some([60, 70, 90]), false), 1000);
+
+    // Normal HQ & Hard-threshold items
+    assert_eq!(score_item(rule, ItemEvalKind::NormalHqFinal, true, 10000, 24000, 0, None, false), 200);
+    assert_eq!(score_item(rule, ItemEvalKind::NormalHqFinal, true, 24000, 24000, 0, None, true), 800);
+    assert_eq!(score_item(rule, ItemEvalKind::NormalHqIntermediate, true, 0, 10000, 0, None, false), 80);
+    assert_eq!(score_item(rule, ItemEvalKind::NormalHqIntermediate, true, 10000, 10000, 0, None, true), 250);
+    assert_eq!(score_item(rule, ItemEvalKind::ExpertReqQIntermediate, true, 21000, 21000, 21000, None, false), 80);
+    assert_eq!(score_item(rule, ItemEvalKind::ExpertReqQIntermediate, true, 20999, 21000, 21000, None, false), 0);
+    assert_eq!(score_item(rule, ItemEvalKind::ExpertReqQFinal, true, 33500, 33500, 33500, None, false), 1000);
+    assert_eq!(score_item(rule, ItemEvalKind::ExpertReqQFinal, true, 33499, 33500, 33500, None, false), 0);
+
+    // Incomplete craft always scores 0 regardless of quality
+    assert_eq!(score_item(rule, ItemEvalKind::CollectableFinal, false, 24700, 24700, 0, refin_50_60_85, false), 0);
+    assert_eq!(score_item(rule, ItemEvalKind::NormalHqFinal, false, 24000, 24000, 0, None, true), 0);
+    assert_eq!(score_item(rule, ItemEvalKind::ExpertReqQFinal, false, 33500, 33500, 33500, None, false), 0);
+
+    // Isolated HQ roll seed domain check
+    let hq_s0 = derive_mission_hq_roll_seed(DEFAULT_ENV_SALT, 12345, "u31", 0, 0);
+    let (env_s0, sol_s0) = derive_mission_attempt_seeds(DEFAULT_ENV_SALT, 12345, "u31", 0, 0);
+    assert_eq!(MISSION_HQ_ROLL_SEED_DOMAIN, b"mission-hq-roll-v2:");
+    assert_ne!(hq_s0, env_s0);
+    assert_ne!(hq_s0, sol_s0);
+}
+
+#[test]
+fn test_u1060_early_gold_stop_vs_spare_recovery_gold() {
+    // Synthetic U1060 (bronze=400, silver=800, gold=1000, supply=2, refin=[50,60,85]):
+    // Under era_bis_7_3 on r728 (control=5576, qDiv=180, qMod=100), base_quality = 344:
+    //   - 2 BasicTouch = 344 + 378 = 722
+    //   - 1 BasicTouch + 1 StandardTouch = 344 + 473 = 817
+    //   - 3 BasicTouch = 344 + 378 + 412 = 1134
+    //   - 4 BasicTouch = 1581 (capped at 1330)
+    // With max_quality = 1330 (refin [50,60,85] -> tiers [66, 79, 113]):
+    //   - 2 BasicTouch (722, c=72) -> 100 pts
+    //   - BasicTouch + StandardTouch (817, c=81) -> 300 pts
+    //   - 3 BasicTouch (1134, c=113, pct_int=85) -> 700 pts
+    //   - 4 BasicTouch (1330, 100%) -> 1000 pts
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut u1060 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1060)
+        .unwrap()
+        .clone();
+    u1060["id"] = json!("synth_u1060_scoring");
+    u1060["recipes"][0]["max_progress"] = json!(100);
+    u1060["recipes"][0]["difficulty"] = json!(100);
+    u1060["recipes"][0]["max_quality"] = json!(1330);
+    u1060["recipes"][0]["target_quality"] = json!(1330);
+    ds["missions"] = json!([u1060]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("u1060_scoring", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    // Case A: Craft 0 gets 100% (4 BasicTouch -> 1190 -> 1000 pts) -> early Gold stop after 1 craft!
+    let py_early = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "u1060-early", "solver_name": "U1060 Early",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        act = "BasicTouch" if msg["state"]["quality"] < 1330 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut cfg = base_mission_cfg(py_cmd(py_early), "u1060-early");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 2;
+    cfg.mission_policy = MissionPolicy::ZeroDuty;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let rep_a = run_mission_benchmark(&cfg).expect("U1060 early gold failed");
+    let ma = &rep_a.per_mission[0];
+    assert_eq!(ma.gold_rate, 1.0);
+    assert_eq!(ma.first_round_gold_rate, 1.0);
+    assert_eq!(ma.spare_recovery_gold_rate, 0.0);
+    assert_eq!(ma.attempted_crafts_mean, 1.0, "1000-pt first craft must stop immediately with Gold");
+    assert_eq!(ma.supply_consumed_mean, 1.0);
+    assert_eq!(ma.mean_mission_score, 1000.0);
+    assert_eq!(ma.episodes[0].rank, Some(MissionRank::Gold));
+    assert_eq!(ma.episodes[0].crafts.len(), 1);
+    assert_eq!(ma.episodes[0].crafts[0].base_item_score, 1000);
+    assert_eq!(ma.episodes[0].crafts[0].awarded_score, 1000);
+
+    // Case B: Craft 0 gets 700 pts (3 BasicTouch = 1018/1190 -> c=101, 85% -> 700 pts),
+    // triggers Craft 1 which gets 300 pts (BasicTouch + StandardTouch = 733/1190 -> c=73 -> 300 pts) -> 1000 pts Gold via spare recovery!
+    let py_spare = r##"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "u1060-spare", "solver_name": "U1060 Spare",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "StandardTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        ep = msg["episode_id"]
+        st = msg["state"]
+        if ep.endswith("#c0"):
+            act = "BasicTouch" if st["step"] <= 3 else "BasicSynthesis"
+        else:
+            if st["step"] == 1:
+                act = "BasicTouch"
+            elif st["step"] == 2:
+                act = "StandardTouch"
+            else:
+                act = "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+    cfg.solver_cmd = py_cmd(py_spare);
+    cfg.solver_id = "u1060-spare".to_string();
+    let rep_b = run_mission_benchmark(&cfg).expect("U1060 spare recovery failed");
+    let mb = &rep_b.per_mission[0];
+    assert_eq!(mb.gold_rate, 1.0);
+    assert_eq!(mb.first_round_gold_rate, 0.0);
+    assert_eq!(mb.spare_recovery_gold_rate, 1.0);
+    assert_eq!(mb.attempted_crafts_mean, 2.0);
+    assert_eq!(mb.supply_consumed_mean, 2.0);
+    assert_eq!(mb.mean_mission_score, 1000.0);
+    assert_eq!(mb.episodes[0].rank, Some(MissionRank::Gold));
+    assert_eq!(mb.episodes[0].crafts[0].base_item_score, 700);
+    assert_eq!(mb.episodes[0].crafts[1].base_item_score, 300);
+
+    // Case C: Craft 0 gets 700 pts + Craft 1 gets 100 pts (2 BasicTouch = 648/1190 -> c=64 -> 100 pts) -> 800 pts Silver!
+    let py_silver = r##"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "u1060-silver", "solver_name": "U1060 Silver",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        ep = msg["episode_id"]
+        st = msg["state"]
+        limit = 3 if ep.endswith("#c0") else 2
+        act = "BasicTouch" if st["step"] <= limit else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+    cfg.solver_cmd = py_cmd(py_silver);
+    cfg.solver_id = "u1060-silver".to_string();
+    let rep_c = run_mission_benchmark(&cfg).expect("U1060 silver failed");
+    let _ = fs::remove_file(&tmp_ds);
+    let mc = &rep_c.per_mission[0];
+    assert_eq!(mc.gold_rate, 0.0);
+    assert_eq!(mc.silver_or_better_rate, 1.0);
+    assert_eq!(mc.bronze_or_better_rate, 1.0);
+    assert_eq!(mc.mission_fail_rate, 0.0);
+    assert_eq!(mc.mean_mission_score, 800.0);
+    assert_eq!(mc.episodes[0].rank, Some(MissionRank::Silver));
+}
+
+#[test]
+fn test_u1065_and_u31_spare_recovery_round2_gold() {
+    // Build synthetic U1065 (collectable final, supply=2, gold=1080) and U31 (normal_hq_final, supply=2, gold=880):
+    // - U1065: Round 1 Inter (+80) + Final 700 pts (total 780 < 1080) -> automatically runs Round 2 Inter (+80) + Final 300 pts -> total 1160 Gold!
+    // - U31: Round 1 Inter (+80) + Final 0 quality (1% HQ -> NQ +200 -> 280 < 880) -> automatically runs Round 2 Inter (+80) + Final 100% quality (HQ +800) -> total 1160 Gold!
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut u1065 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1065)
+        .unwrap()
+        .clone();
+    u1065["id"] = json!("synth_u1065_spare_gold");
+    u1065["recipes"][0]["max_progress"] = json!(100);
+    u1065["recipes"][0]["difficulty"] = json!(100);
+    u1065["recipes"][0]["max_quality"] = json!(100);
+    u1065["recipes"][0]["required_quality"] = json!(100);
+    u1065["recipes"][0]["min_quality"] = json!(100);
+    u1065["recipes"][0]["target_quality"] = json!(100);
+    u1065["recipes"][1]["max_progress"] = json!(100);
+    u1065["recipes"][1]["difficulty"] = json!(100);
+    u1065["recipes"][1]["max_quality"] = json!(1330);
+    u1065["recipes"][1]["target_quality"] = json!(1330);
+
+    let mut u31 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 31)
+        .unwrap()
+        .clone();
+    u31["id"] = json!("synth_u31_spare_gold");
+    u31["recipes"][0]["max_progress"] = json!(100);
+    u31["recipes"][0]["difficulty"] = json!(100);
+    u31["recipes"][0]["max_quality"] = json!(100);
+    u31["recipes"][0]["required_quality"] = json!(100);
+    u31["recipes"][0]["min_quality"] = json!(100);
+    u31["recipes"][0]["target_quality"] = json!(100);
+    u31["recipes"][1]["max_progress"] = json!(100);
+    u31["recipes"][1]["difficulty"] = json!(100);
+    u31["recipes"][1]["max_quality"] = json!(100);
+    u31["recipes"][1]["target_quality"] = json!(100);
+
+    ds["missions"] = json!([u1065, u31]);
+    ds["mission_count"] = json!(2);
+    let tmp_ds = unique_temp_path("chain_spare_gold", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py = r##"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "chain-spare", "solver_name": "Chain Spare",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "StandardTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        ep = msg["episode_id"]
+        st = msg["state"]
+        if "u1065" in ep:
+            if ep.endswith("#c0") or ep.endswith("#c2"):
+                act = "BasicTouch" if st["quality"] < 100 else "BasicSynthesis"
+            elif ep.endswith("#c1"):
+                act = "BasicTouch" if st["step"] <= 3 else "BasicSynthesis"  # 1018/1190 -> 700 pts
+            else:
+                if st["step"] == 1:
+                    act = "BasicTouch"
+                elif st["step"] == 2:
+                    act = "StandardTouch"  # 733/1190 -> 300 pts
+                else:
+                    act = "BasicSynthesis"
+        else:
+            # U31: #c0 inter 100%, #c1 final 0 quality (1% HQ -> NQ +200), #c2 inter 100%, #c3 final 100% (HQ +800)
+            if ep.endswith("#c1"):
+                act = "BasicSynthesis"
+            else:
+                act = "BasicTouch" if st["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+
+    let mut cfg = base_mission_cfg(py_cmd(py), "chain-spare");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 1;
+    cfg.mission_policy = MissionPolicy::ZeroDuty;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let rep = run_mission_benchmark(&cfg).expect("chain spare gold failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    // U1065 verification: 80 + 700 + 80 + 300 = 1160 >= 1080 -> Gold via Round 2!
+    let m1065 = &rep.per_mission[0];
+    assert_eq!(m1065.gold_rate, 1.0);
+    assert_eq!(m1065.first_round_gold_rate, 0.0);
+    assert_eq!(m1065.spare_recovery_gold_rate, 1.0);
+    assert_eq!(m1065.mean_mission_score, 1160.0);
+    let ep1065 = &m1065.episodes[0];
+    assert_eq!(ep1065.rank, Some(MissionRank::Gold));
+    assert_eq!(ep1065.crafts.len(), 4);
+    assert_eq!(ep1065.crafts[0].base_item_score, 80);
+    assert_eq!(ep1065.crafts[1].base_item_score, 700);
+    assert_eq!(ep1065.crafts[2].base_item_score, 80);
+    assert_eq!(ep1065.crafts[3].base_item_score, 300);
+
+    // U31 verification: 80 + 200 (NQ) + 80 + 800 (HQ) = 1160 >= 880 -> Gold via Round 2!
+    let m31 = &rep.per_mission[1];
+    let ep31 = &m31.episodes[0];
+    assert_eq!(ep31.rank, Some(MissionRank::Gold));
+    assert_eq!(ep31.crafts.len(), 4);
+    assert!((ep31.crafts[1].hq_prob - 0.01).abs() < 1e-9);
+    assert!(!ep31.crafts[1].hq_rolled);
+    assert_eq!(ep31.crafts[1].base_item_score, 200);
+    assert!((ep31.crafts[3].hq_prob - 1.0).abs() < 1e-9);
+    assert!(ep31.crafts[3].hq_rolled);
+    assert_eq!(ep31.crafts[3].base_item_score, 800);
+    assert_eq!(ep31.mission_score, 1160);
+    assert!(ep31.spare_recovery_gold);
+}
+
+#[test]
+fn test_u1396_three_stage_recovery_unclamped_charges_and_multiplier() {
+    // U1396 (initial 240s, 4 SSH):
+    //   Stage 0: th=1000, 100%, +180s, +2 SSH
+    //   Stage 1: th=2500, 150%, +360s, +6 SSH
+    //   Stage 2: th=None, 200%, +0s,   +0 SSH
+    // Scaled-down progress/quality (100/100) so:
+    // - Craft 0 (Stage 0, 100%): finishes 100% without spending SSH -> awarded 1000 -> advances to Stage 1 (+180s=420s, pool 4+2=6 > 4!)
+    // - Craft 1 (Stage 1, 150%): finishes 100% without spending SSH -> awarded 1500 (score 2500) -> advances to Stage 2 (+360s=780s, pool 6+6=12 > 4!)
+    // - Craft 2 (Stage 2, 200%): spends 6 SSH IN ONE CRAFT (proving charges > 4 are 100% legal after refund!) and finishes 100% -> awarded 2000 (score 4500)!
+    // Also verify native MissionContext receives live mission_score, current_stage, current_multiplier_pct, next_stage_threshold, and unclamped remaining_duty_charges!
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["id"] = json!("synth_u1396_3stage");
+    // Limit supply to 4 so episode finishes cleanly after 4 crafts (still verifying full 240->420->780s & 4->6->12 SSH unlocks)
+    u1396["supply_items"][0]["initial_qty"] = json!(4);
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+    ds["missions"] = json!([u1396]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("u1396_3stage", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let ctx_log = unique_temp_path("u1396_ctx", "json");
+    let py = format!(
+        r##"
+import json, sys
+seen = []
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({{
+            "ok": True, "solver_id": "u1396-v2", "solver_name": "U1396 V2",
+            "mode": "step", "device": "cpu",
+            "supported_actions": ["StellarSteadyHand", "BasicTouch", "BasicSynthesis"],
+            "version": "2.0",
+            "capabilities": {{"mission_context": True, "time_budget_aware": True}}
+        }}), flush=True)
+    elif op == "mission_start":
+        print(json.dumps({{"req_id": msg["req_id"], "ok": True, "supported": True}}), flush=True)
+    elif op == "episode_start":
+        ctx = msg["mission_context"]
+        seen.append({{
+            "craft_idx": ctx["craft_attempt_idx"],
+            "remaining_duty_charges": ctx["remaining_duty_charges"],
+            "total_duty_charges": ctx["total_duty_charges"],
+            "time_limit_sec": ctx["time_limit_sec"],
+            "mission_score": ctx["mission_score"],
+            "current_stage": ctx["current_stage"],
+            "current_multiplier_pct": ctx["current_multiplier_pct"],
+            "next_stage_threshold": ctx.get("next_stage_threshold"),
+            "allocated_in_case": msg["case"]["recipe"]["stellar_steady_hand_charges"],
+        }})
+        with open({log:?}, "w") as f:
+            json.dump(seen, f)
+        print(json.dumps({{"req_id": msg["req_id"], "ok": True, "supported": True}}), flush=True)
+    elif op == "step":
+        ep = msg["episode_id"]
+        st = msg["state"]
+        # On craft #c2 (after Stage 2 unlocked 12 SSH), cast StellarSteadyHand 6 times in one craft!
+        if ep.endswith("#c2") and st["step"] <= 6:
+            act = "StellarSteadyHand"
+        elif st["quality"] < 100:
+            act = "BasicTouch"
+        else:
+            act = "BasicSynthesis"
+        print(json.dumps({{"req_id": msg["req_id"], "ok": True, "action": act}}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({{"req_id": msg["req_id"], "ok": True}}), flush=True)
+    elif op == "mission_end":
+        print(json.dumps({{"req_id": msg["req_id"], "ok": True}}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({{"ok": True}}), flush=True)
+        break
+"##,
+        log = ctx_log.to_string_lossy()
+    );
+
+    let mut cfg = base_mission_cfg(py_cmd(&py), "u1396-v2");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 1;
+    cfg.mission_policy = MissionPolicy::Auto;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+    let rep = run_mission_benchmark(&cfg).expect("U1396 3-stage test failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    let m = &rep.per_mission[0];
+    assert_eq!(m.illegal_count, 0);
+    assert_eq!(m.stage1_clear_rate, 1.0);
+    assert_eq!(m.stage2_clear_rate, 1.0);
+    assert_eq!(m.mean_total_time_unlocked_sec, 780.0);
+    assert_eq!(m.mean_total_charges_unlocked, 12.0);
+    // 1000 (1.0x) + 1500 (1.5x) + 2000 (2.0x) + 2000 (2.0x) = 6500
+    assert_eq!(m.mean_mission_score, 6500.0);
+    let ep = &m.episodes[0];
+    assert_eq!(ep.rank, None);
+    assert_eq!(ep.stage_reached, 2);
+    assert_eq!(ep.duty_charges_spent, 6);
+    assert_eq!(ep.duty_charges_wasted, 6);
+    assert_eq!(ep.crafts[0].stage_advanced_to, Some(1));
+    assert_eq!(ep.crafts[0].time_refunded_sec, 180);
+    assert_eq!(ep.crafts[0].charges_refunded, 2);
+    assert_eq!(ep.crafts[1].multiplier_pct, 150);
+    assert_eq!(ep.crafts[1].awarded_score, 1500);
+    assert_eq!(ep.crafts[1].stage_advanced_to, Some(2));
+    assert_eq!(ep.crafts[1].time_refunded_sec, 360);
+    assert_eq!(ep.crafts[1].charges_refunded, 6);
+    assert_eq!(ep.crafts[2].multiplier_pct, 200);
+    assert_eq!(ep.crafts[2].awarded_score, 2000);
+    assert_eq!(ep.crafts[2].duty_charges_allocated, 12);
+    assert_eq!(ep.crafts[2].duty_charges_spent, 6);
+
+    let seen: Value = serde_json::from_str(&fs::read_to_string(&ctx_log).unwrap()).unwrap();
+    let _ = fs::remove_file(&ctx_log);
+    assert_eq!(seen[0]["remaining_duty_charges"], 4);
+    assert_eq!(seen[0]["time_limit_sec"], 240);
+    assert_eq!(seen[0]["current_stage"], 0);
+    assert_eq!(seen[0]["current_multiplier_pct"], 100);
+    assert_eq!(seen[0]["next_stage_threshold"], 1000);
+    assert_eq!(seen[1]["remaining_duty_charges"], 6);
+    assert_eq!(seen[1]["time_limit_sec"], 420);
+    assert_eq!(seen[1]["current_stage"], 1);
+    assert_eq!(seen[1]["current_multiplier_pct"], 150);
+    assert_eq!(seen[1]["next_stage_threshold"], 2500);
+    assert_eq!(seen[2]["remaining_duty_charges"], 12);
+    assert_eq!(seen[2]["allocated_in_case"], 12);
+    assert_eq!(seen[2]["time_limit_sec"], 780);
+    assert_eq!(seen[2]["current_stage"], 2);
+    assert_eq!(seen[2]["current_multiplier_pct"], 200);
+    assert!(seen[2]["next_stage_threshold"].is_null());
+}
+
+#[test]
+fn test_u1396_shadow_clock_blocks_stage_recovery_for_slow_solver() {
+    // Slow solver sleeps 0.60s per step on a 1s initial-time 3-stage mission:
+    // - Primary clock finishes Craft 0 at 0.15s <= 1.0s, unlocks Stage 1 (+10s, 1.5x) & Stage 2 (+20s, 2.0x),
+    //   finishing all 3 supplied crafts for 4500 primary points.
+    // - Shadow clock has Craft 0 finishing at > 1.0s (2 * 0.60s overrun), so Stage 1 is NEVER unlocked on shadow clock ->
+    //   realtime_adjusted_mission_score == 0 and realtime_adjusted_completed_crafts == 0!
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    ds["timing_models"]["standard_live"] = json!({
+        "buff_sec": 0.05,
+        "action_sec": 0.05,
+        "craft_overhead_sec": 0.05
+    });
+    let mut u1396 = ds["missions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["mission_id"] == 1396)
+        .unwrap()
+        .clone();
+    u1396["id"] = json!("synth_u1396_shadow_stage_gate");
+    u1396["time_limit_sec"] = json!(1);
+    u1396["supply_items"][0]["initial_qty"] = json!(3);
+    u1396["stages"][0]["recover_time_sec"] = json!(10);
+    u1396["stages"][1]["recover_time_sec"] = json!(20);
+    u1396["recipes"][0]["max_progress"] = json!(100);
+    u1396["recipes"][0]["difficulty"] = json!(100);
+    u1396["recipes"][0]["max_quality"] = json!(100);
+    u1396["recipes"][0]["target_quality"] = json!(100);
+    ds["missions"] = json!([u1396]);
+    ds["mission_count"] = json!(1);
+    let tmp_ds = unique_temp_path("u1396_shadow_stage", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py = r#"
+import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "slow-stage", "solver_name": "Slow Stage",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        time.sleep(0.55)
+        act = "BasicTouch" if msg["state"]["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut cfg = base_mission_cfg(py_cmd(py), "slow-stage");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 1;
+    cfg.budget_ms = 800;
+    cfg.step_timeout_grace_ms = 1000;
+    cfg.mission_policy = MissionPolicy::ZeroDuty;
+    cfg.condition_model_override = Some("deterministic_normal".to_string());
+
+    let rep = run_mission_benchmark(&cfg).expect("U1396 shadow stage test failed");
+    let _ = fs::remove_file(&tmp_ds);
+
+    let m = &rep.per_mission[0];
+    assert_eq!(m.mean_mission_score, 4500.0);
+    assert_eq!(m.stage1_clear_rate, 1.0);
+    assert_eq!(m.stage2_clear_rate, 1.0);
+    assert_eq!(
+        m.realtime_adjusted_mission_score_mean, 0.0,
+        "shadow clock missed initial 1.0s deadline on Craft 0 so it must NOT unlock Stage 1/2 time or score"
+    );
+    assert_eq!(m.realtime_adjusted_completed_crafts_mean, 0.0);
+}
+
+#[test]
+fn test_illegal_action_diagnostics_wrong_duty_type_and_overdraft() {
+    // 1) Wrong duty action type: emitting MaterialMiracle on U1067 (StellarSteadyHand mission)
+    let py_wrong = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "bad-duty", "solver_name": "Bad Duty",
+            "mode": "step", "device": "cpu", "supported_actions": ["MaterialMiracle"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "MaterialMiracle"}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    let mut cfg = base_mission_cfg(py_cmd(py_wrong), "bad-duty");
+    cfg.only_missions = Some(vec!["U1067".to_string()]);
+    cfg.episodes_mission = 1;
+    cfg.mission_policy = MissionPolicy::Passthrough;
+    let rep_w = run_mission_benchmark(&cfg).expect("wrong duty test failed");
+    let mw = &rep_w.per_mission[0];
+    assert_eq!(mw.illegal_count, 1);
+    assert_eq!(mw.illegal_events.len(), 1);
+    assert_eq!(mw.illegal_events[0].attempted_action, "MaterialMiracle");
+    assert_eq!(mw.illegal_events[0].reason, "wrong_duty_action_type");
+
+    // 2) Overdraft: U1067 has 1 SSH charge; emitting StellarSteadyHand twice triggers duty_charges_exhausted on step 2
+    let py_overdraft = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "overdraft", "solver_name": "Overdraft",
+            "mode": "step", "device": "cpu", "supported_actions": ["StellarSteadyHand"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "StellarSteadyHand"}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    cfg.solver_cmd = py_cmd(py_overdraft);
+    cfg.solver_id = "overdraft".to_string();
+    let rep_o = run_mission_benchmark(&cfg).expect("overdraft test failed");
+    let mo = &rep_o.per_mission[0];
+    assert_eq!(mo.illegal_count, 1);
+    assert_eq!(mo.illegal_events.len(), 1);
+    assert_eq!(mo.illegal_events[0].step, 2);
+    assert_eq!(mo.illegal_events[0].attempted_action, "StellarSteadyHand");
+    assert_eq!(mo.illegal_events[0].reason, "duty_charges_exhausted");
+
+    // 3) Macro mode skipping excess duty actions records macro_skipped_duty_actions_mean
+    let py_macro_skip = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "macro-skip", "solver_name": "Macro Skip",
+            "mode": "macro", "device": "cpu", "supported_actions": ["StellarSteadyHand", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "solve_macro":
+        # Emit 3 StellarSteadyHand when only 1 is allocated -> 2 skipped duty actions per craft!
+        acts = ["StellarSteadyHand", "StellarSteadyHand", "StellarSteadyHand", "BasicSynthesis"]
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True, "actions": acts}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+    let mut cfg_m = base_mission_cfg(py_cmd(py_macro_skip), "macro-skip");
+    cfg_m.only_missions = Some(vec!["U1392".to_string()]);
+    cfg_m.episodes_mission = 1;
+    cfg_m.mission_policy = MissionPolicy::EvenCap;
+    let rep_m = run_mission_benchmark(&cfg_m).expect("macro skip test failed");
+    let mm = &rep_m.per_mission[0];
+    assert_eq!(mm.illegal_count, 0);
+    assert!(mm.macro_skipped_duty_actions_mean >= 1.5);
+    assert_eq!(mm.episodes[0].crafts[0].macro_skipped_duty_actions, 2);
+}
+
+#[test]
+fn test_raw_craft_traces_offline_score_recomputation_exact_parity() {
+    // Run real dataset missions U31, U1065, U1396 (scaled down to fast progress/quality for instant test),
+    // serialize full report to JSON, and independently recompute every craft's base_item_score,
+    // awarded_score, and episode mission_score purely from the JSON craft traces -> 100% exact parity!
+    let mut ds: Value =
+        serde_json::from_str(&fs::read_to_string(mission_dataset_path()).unwrap()).unwrap();
+    let mut selected = Vec::new();
+    for mid in [31, 1065, 1396] {
+        let mut m = ds["missions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["mission_id"] == mid)
+            .unwrap()
+            .clone();
+        if mid == 1396 {
+            m["supply_items"][0]["initial_qty"] = json!(4);
+        }
+        for r in m["recipes"].as_array_mut().unwrap() {
+            r["max_progress"] = json!(100);
+            r["difficulty"] = json!(100);
+            r["max_quality"] = json!(100);
+            r["target_quality"] = json!(100);
+            if r["required_quality"].as_u64().unwrap_or(0) > 0 {
+                r["required_quality"] = json!(100);
+                r["min_quality"] = json!(100);
+            }
+        }
+        selected.push(m);
+    }
+    ds["missions"] = Value::Array(selected);
+    ds["mission_count"] = json!(3);
+    let tmp_ds = unique_temp_path("trace_parity", "json");
+    fs::write(&tmp_ds, serde_json::to_string_pretty(&ds).unwrap()).unwrap();
+
+    let py = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "parity", "solver_name": "Parity",
+            "mode": "step", "device": "cpu", "supported_actions": ["BasicTouch", "BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        act = "BasicTouch" if msg["state"]["quality"] < 100 else "BasicSynthesis"
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": act}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"#;
+
+    let mut cfg = base_mission_cfg(py_cmd(py), "parity");
+    cfg.mission_dataset_path = tmp_ds.clone();
+    cfg.episodes_mission = 2;
+    cfg.mission_policy = MissionPolicy::ZeroDuty;
+    let rep = run_mission_benchmark(&cfg).expect("trace parity benchmark failed");
+    let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
+    let _ = fs::remove_file(&tmp_ds);
+
+    // Round-trip through JSON to guarantee every required trace field is serialized cleanly
+    let json_text = serde_json::to_string(&rep).unwrap();
+    let rep_back: bench_runner::mission::MissionBenchmarkReport =
+        serde_json::from_str(&json_text).unwrap();
+
+    for mr in &rep_back.per_mission {
+        let m_entry = loaded_ds
+            .missions
+            .iter()
+            .find(|m| m.mission_id == mr.mission_id)
+            .unwrap();
+        for ep in &mr.episodes {
+            let mut recomputed_mission_score: u32 = 0;
+            for c in &ep.crafts {
+                assert_eq!(c.buff_actions + c.action_steps, c.steps);
+                let r_entry = m_entry
+                    .recipes
+                    .iter()
+                    .find(|r| r.recipe_id == c.recipe_id)
+                    .unwrap();
+                let recomputed_base = score_item(
+                    mr.scoring_rule,
+                    r_entry.item_eval_kind.unwrap(),
+                    c.in_game_completed,
+                    c.final_quality,
+                    c.max_quality,
+                    r_entry.required_quality,
+                    r_entry.refin_thresholds,
+                    c.hq_rolled,
+                );
+                assert_eq!(recomputed_base, c.base_item_score);
+                let recomputed_awarded = recomputed_base * c.multiplier_pct / 100;
+                assert_eq!(recomputed_awarded, c.awarded_score);
+                recomputed_mission_score += recomputed_awarded;
+            }
+            assert_eq!(recomputed_mission_score, ep.mission_score);
+        }
     }
 }

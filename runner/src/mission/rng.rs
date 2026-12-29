@@ -6,6 +6,9 @@ pub const MISSION_ENV_SEED_DOMAIN: &[u8] = b"mission-runner-env-v2:";
 /// Domain prefix for solver-facing mission RNG seeds (sent via `mission_start` / `episode_start`).
 pub const MISSION_SOLVER_SEED_DOMAIN: &[u8] = b"mission-solver-rng-v2:";
 
+/// Domain prefix for isolated normal-HQ outcome rolls (never disturbs orb or action RNG streams).
+pub const MISSION_HQ_ROLL_SEED_DOMAIN: &[u8] = b"mission-hq-roll-v2:";
+
 /// Derive a domain-separated 64-bit mission seed using SHA-256:
 /// `u64::from_le_bytes(sha256(domain || env_salt_le || dataset_seed_le || mission_id_utf8 || ep_idx_le || craft_attempt_idx_le)[0..8])`.
 pub fn derive_mission_domain_seed(
@@ -81,4 +84,22 @@ pub fn derive_mission_attempt_seeds(
         craft_attempt_idx as u64,
     );
     (env_seed, solver_seed)
+}
+
+/// Derive a dedicated isolated 64-bit seed for normal-HQ item rolls on a specific craft attempt.
+pub fn derive_mission_hq_roll_seed(
+    env_salt: u64,
+    dataset_seed: u64,
+    mission_id: &str,
+    ep_idx: usize,
+    craft_attempt_idx: usize,
+) -> u64 {
+    derive_mission_domain_seed(
+        MISSION_HQ_ROLL_SEED_DOMAIN,
+        env_salt,
+        dataset_seed,
+        mission_id,
+        ep_idx,
+        craft_attempt_idx as u64,
+    )
 }

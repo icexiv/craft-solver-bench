@@ -97,6 +97,22 @@ pub struct MissionContext {
     pub deliverables_completed: u32,
     pub deliverables_required: u32,
     pub timing_model: MissionTimingParams,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_stage: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_multiplier_pct: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silver_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gold_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_stage_threshold: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft_elapsed_sec: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +128,12 @@ pub struct MissionEndSummaryPayload {
     pub duty_charges_wasted: u8,
     pub mission_elapsed_sec: f64,
     pub gcd_overrun_seconds: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_score: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_reached: Option<u8>,
 }
 
 // ---------------- Case structures (SPEC.md Section 2) ----------------
