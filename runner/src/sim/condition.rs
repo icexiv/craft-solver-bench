@@ -231,9 +231,7 @@ impl ConditionModel {
 
             // 2. Override cn_live_755 weights on flag=1523 expert recipes (e.g. 7.55 Waterway)
             //    back to classic community r/ffxiv row 16 weights while preserving 11-state observable Robust.
-            if effective_conditions_flag == 1523
-                && !matches_community_flag1523(raw_probs)
-            {
+            if effective_conditions_flag == 1523 && matches_cn_live_flag1523(raw_probs) {
                 return (
                     Self::Iid {
                         probs: COMMUNITY_FLAG1523_PROBS.to_vec(),
@@ -371,11 +369,22 @@ impl ConditionModel {
     }
 }
 
-fn matches_community_flag1523(raw_probs: &BTreeMap<String, f64>) -> bool {
-    if raw_probs.len() != COMMUNITY_FLAG1523_PROBS.len() {
+const CN_LIVE_FLAG1523_PROBS: [(Condition, f32); 8] = [
+    (Condition::Normal, 0.1835),
+    (Condition::Good, 0.1331),
+    (Condition::Centered, 0.1341),
+    (Condition::Sturdy, 0.1074),
+    (Condition::Pliant, 0.1458),
+    (Condition::Malleable, 0.0945),
+    (Condition::Primed, 0.1092),
+    (Condition::Robust, 0.0924),
+];
+
+fn matches_cn_live_flag1523(raw_probs: &BTreeMap<String, f64>) -> bool {
+    if raw_probs.len() != CN_LIVE_FLAG1523_PROBS.len() {
         return false;
     }
-    COMMUNITY_FLAG1523_PROBS.iter().all(|&(cond, expected)| {
+    CN_LIVE_FLAG1523_PROBS.iter().all(|&(cond, expected)| {
         raw_probs
             .get(cond.as_str())
             .is_some_and(|&v| (v - f64::from(expected)).abs() <= 1e-4)

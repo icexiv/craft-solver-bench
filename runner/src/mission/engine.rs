@@ -1,0 +1,2059 @@
+use anyhow::{Result, anyhow};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::time::Instant;
+
+use crate::client::{RpcError, SolverClient, SolverConfig};
+use crate::mission::dataset::{
+    MissionDatasetFile, MissionDutyActionKind, MissionResolutionOptions, MissionType, RecipeRole,
+    ResolvedMission, ResolvedMissionRecipe, TimingModelKind,
+};
+use crate::mission::policy::{EffectiveMissionPolicy, MissionPolicy, allocate_craft_charges};
+use crate::mission::rng::{
+    MISSION_ENV_SEED_DOMAIN, MISSION_SOLVER_SEED_DOMAIN, derive_mission_attempt_seeds,
+    derive_mission_base_seed, derive_mission_episode_seed,
+};
+use crate::proc_monitor::{HardwareInfo, ProcWindowMonitor, WindowResourceStats};
+use crate::protocol::{
+    MissionContext, MissionEndSummaryPayload, MissionTimingParams, SolverCapabilities, SolverMode,
+    StepReq,
+};
+use crate::rng::{
+    DEFAULT_ENV_SALT, EpisodeRng, SEED_ISOLATION_SCHEME, generate_random_env_salt,
+};
+use crate::sim::{Action, OrbModelOverride, SimEngine, SimState};
+
+const MAX_CRAFTS_PER_MISSION_EPISODE: usize = 256;
+
+#[derive(Debug, Clone)]
+pub struct MissionRunConfig {
+    pub mission_dataset_path: PathBuf,
+    pub profile: String,
+    pub timing_model: TimingModelKind,
+    pub mission_policy: MissionPolicy,
+    pub solver_cmd: String,
+    pub solver_id: String,
+    pub solver_label: String,
+    pub episodes_mission: usize,
+    pub budget_ms: u64,
+    pub macro_budget_ms: u64,
+    pub prepare_timeout_ms: u64,
+    pub step_timeout_grace_ms: u64,
+    pub macro_timeout_grace_ms: u64,
+    pub hello_timeout_ms: u64,
+    pub threads: usize,
+    pub max_sims: Option<u64>,
+    pub seed: u64,
+    pub solver_args: Value,
+    pub isolate_per_mission: bool,
+    pub only_missions: Option<Vec<String>>,
+    pub max_steps: u16,
+    pub sample_interval_ms: u64,
+    pub force_specialist: bool,
+    pub condition_model_override: Option<String>,
+    pub env_salt: Option<u64>,
+    pub random_env_salt: bool,
+    pub orb_model_override: OrbModelOverride,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissionOutcome {
+    Completed,
+    BlockedAtIntermediate,
+    OutOfSupply,
+    TimeExpired,
+    AbortedError,
+}
+
+impl MissionOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::BlockedAtIntermediate => "blocked_at_intermediate",
+            Self::OutOfSupply => "out_of_supply",
+            Self::TimeExpired => "time_expired",
+            Self::AbortedError => "aborted_error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CraftAttemptRecord {
+    pub craft_attempt_idx: usize,
+    pub recipe_id: u32,
+    pub role: RecipeRole,
+    pub in_game_completed: bool,
+    pub max_quality_reached: bool,
+    pub final_progress: u32,
+    pub max_progress: u32,
+    pub final_quality: u32,
+    pub max_quality: u32,
+    pub quality_ratio: f64,
+    pub steps_executed: u16,
+    pub sim_action_seconds: f64,
+    pub duty_charges_allocated: u8,
+    pub duty_charges_spent: u8,
+    pub timeout_aborted: bool,
+    pub max_steps_hit: bool,
+    pub illegal: bool,
+    pub timeout: bool,
+    pub macro_skipped: usize,
+    pub outcome: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionEpisodeRecord {
+    pub episode_idx: usize,
+    pub outcome: MissionOutcome,
+    pub mission_completed: bool,
+    pub blocked_at_intermediate: bool,
+    pub all_max_quality: bool,
+    pub deliverables_completed: u32,
+    pub deliverables_required: u32,
+    pub attempted_crafts: u32,
+    pub completed_crafts: u32,
+    pub total_completed_crafts: u32,
+    pub max_quality_crafts: u32,
+    pub cumulative_quality_ratio_sum: f64,
+    pub timeout_aborted_crafts: u32,
+    pub duty_charges_spent: u8,
+    pub duty_charges_wasted: u8,
+    pub supply_consumed: u32,
+    pub mission_elapsed_sec: f64,
+    pub gcd_overrun_seconds: f64,
+    pub realtime_adjusted_completed_crafts: u32,
+    pub realtime_adjusted_max_quality_crafts: u32,
+    pub realtime_adjusted_quality_sum: f64,
+    pub craft_attempts: Vec<CraftAttemptRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionBenchmarkReport {
+    pub meta: MissionReportMeta,
+    pub summary: MissionReportSummary,
+    pub per_mission: Vec<MissionResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionReportMeta {
+    pub schema_version: String,
+    pub generated_at_utc: String,
+    pub solver_id: String,
+    pub solver_label: String,
+    pub solver_name: String,
+    pub solver_mode: SolverMode,
+    pub solver_device: String,
+    pub solver_version: String,
+    pub solver_capabilities: SolverCapabilities,
+    pub solver_cmd: String,
+    pub mission_dataset_path: String,
+    pub profile: String,
+    pub timing_model: TimingModelKind,
+    pub timing_params: MissionTimingParams,
+    pub mission_policy_requested: MissionPolicy,
+    pub mission_policy_effective: EffectiveMissionPolicy,
+    pub episodes_mission: usize,
+    pub max_steps: usize,
+    pub seed_isolation: String,
+    pub seed_domain_env: String,
+    pub seed_domain_solver: String,
+    pub env_salt_mode: String,
+    pub orb_model_override: OrbModelOverride,
+    pub budget_ms: u64,
+    pub macro_budget_ms: u64,
+    pub threads: usize,
+    pub isolate_per_mission: bool,
+    pub only_missions: Option<Vec<String>>,
+    pub hardware: HardwareInfo,
+    pub total_wall_ms: f64,
+    pub global_peak_rss_mib: f64,
+    pub total_cpu_core_ms: f64,
+    pub total_cpu_core_hours: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionReportSummary {
+    pub overall: MissionGroupSummary,
+    pub by_category: BTreeMap<String, MissionGroupSummary>,
+    pub by_mission_type: BTreeMap<String, MissionGroupSummary>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MissionGroupSummary {
+    pub mission_count: usize,
+    pub supported_count: usize,
+    pub unsupported_count: usize,
+    pub mean_mission_completion_rate: f64,
+    pub mean_intermediate_block_rate: f64,
+    pub mean_all_max_quality_rate: f64,
+    pub mean_completed_crafts: f64,
+    pub mean_max_quality_crafts: f64,
+    pub mean_cumulative_quality_ratio_sum: f64,
+    pub mean_timeout_abort_rate: f64,
+    pub mean_duty_charges_wasted: f64,
+    pub mean_gcd_overrun_seconds: f64,
+    pub mean_realtime_adjusted_completed_crafts: f64,
+    pub mean_realtime_adjusted_max_quality_crafts: f64,
+    pub mean_realtime_adjusted_quality_sum: f64,
+    pub max_peak_rss_mib: f64,
+    pub total_cpu_core_ms: f64,
+    pub max_threads: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionResult {
+    pub id: String,
+    pub mission_id: u32,
+    pub name_zh: String,
+    pub name_en: String,
+    pub planet: String,
+    pub patch: String,
+    pub category: String,
+    pub mission_type: MissionType,
+    pub time_limit_sec: u32,
+    pub duty_action: MissionDutyActionKind,
+    pub total_duty_charges: u8,
+    pub crafter_profile: String,
+    pub splendorous_good_bonus: bool,
+    pub supported: bool,
+    pub unsupported_reason: Option<String>,
+    pub episodes_run: usize,
+    pub mission_completion_rate: f64,
+    pub intermediate_block_rate: f64,
+    pub out_of_supply_rate: f64,
+    pub all_max_quality_rate: f64,
+    pub attempted_crafts_mean: f64,
+    pub completed_crafts_mean: f64,
+    pub total_completed_crafts_mean: f64,
+    pub max_quality_crafts_mean: f64,
+    pub cumulative_quality_ratio_sum_mean: f64,
+    pub final_mean_quality_ratio: f64,
+    pub per_craft_max_quality_rates: Vec<f64>,
+    pub per_craft_duty_charges_spent_mean: Vec<f64>,
+    pub duty_charges_spent_mean: f64,
+    pub duty_charges_wasted_mean: f64,
+    pub supply_consumed_mean: f64,
+    pub timeout_aborted_crafts_mean: f64,
+    pub timeout_abort_rate: f64,
+    pub mean_mission_elapsed_sec: f64,
+    pub mean_craft_sim_seconds: f64,
+    pub mean_craft_steps: f64,
+    pub gcd_overrun_seconds_mean: f64,
+    pub realtime_adjusted_completed_crafts_mean: f64,
+    pub realtime_adjusted_max_quality_crafts_mean: f64,
+    pub realtime_adjusted_quality_sum_mean: f64,
+    pub step_ms_mean: f64,
+    pub runner_mean_step_ms: f64,
+    pub runner_step_ms_p50: f64,
+    pub runner_step_ms_p95: f64,
+    pub macro_cache_hits: usize,
+    pub macro_cache_misses: usize,
+    pub macro_skipped_actions_mean: f64,
+    pub illegal_count: usize,
+    pub timeout_count: usize,
+    pub max_steps_hits: u64,
+    pub peak_rss_mib: f64,
+    pub cpu_core_ms_per_mission: f64,
+    pub cpu_pct: f64,
+    pub max_threads: u32,
+    pub episodes: Vec<MissionEpisodeRecord>,
+}
+
+#[derive(Debug, Clone)]
+struct MacroCacheEntry {
+    supported: bool,
+    reason: Option<String>,
+    parsed_actions: Vec<Action>,
+    has_unknown_action: bool,
+    rpc_failed: bool,
+    timed_out: bool,
+}
+
+type MacroCacheKey = (u32, u8, u8);
+
+pub fn run_mission_benchmark(cfg: &MissionRunConfig) -> Result<MissionBenchmarkReport> {
+    let run_start = Instant::now();
+    let dataset = MissionDatasetFile::load(&cfg.mission_dataset_path)?;
+
+    let only_set: Option<HashSet<&str>> = cfg
+        .only_missions
+        .as_ref()
+        .map(|list| list.iter().map(String::as_str).collect());
+
+    let (env_salt, env_salt_mode) = if cfg.random_env_salt {
+        (generate_random_env_salt(), "random".to_string())
+    } else if let Some(custom) = cfg.env_salt {
+        (custom, "custom".to_string())
+    } else {
+        (DEFAULT_ENV_SALT, "fixed".to_string())
+    };
+
+    let res_opts = MissionResolutionOptions {
+        profile: cfg.profile.clone(),
+        max_steps: cfg.max_steps,
+        force_specialist: cfg.force_specialist,
+        condition_model_override: cfg.condition_model_override.clone(),
+        orb_model_override: cfg.orb_model_override,
+        timing_model: cfg.timing_model,
+    };
+
+    let mut missions: Vec<ResolvedMission> = Vec::new();
+    for m in &dataset.missions {
+        if let Some(ref filter) = only_set {
+            let unit_tag = format!("U{}", m.mission_id);
+            let num_tag = m.mission_id.to_string();
+            if !filter.contains(m.id.as_str())
+                && !filter.contains(unit_tag.as_str())
+                && !filter.contains(num_tag.as_str())
+            {
+                continue;
+            }
+        }
+        missions.push(dataset.resolve_mission(m, &res_opts)?);
+    }
+
+    if missions.is_empty() {
+        return Err(anyhow!("no cosmic missions selected after applying filters"));
+    }
+
+    let solver_cfg = SolverConfig {
+        cmd: cfg.solver_cmd.clone(),
+        threads: cfg.threads,
+        budget_ms: cfg.budget_ms,
+        max_sims: cfg.max_sims,
+        seed: cfg.seed,
+        solver_args: cfg.solver_args.clone(),
+        hello_timeout_ms: cfg.hello_timeout_ms,
+    };
+
+    let mut persistent_client: Option<SolverClient> = if cfg.isolate_per_mission {
+        None
+    } else {
+        Some(SolverClient::spawn_and_hello(&solver_cfg)?)
+    };
+
+    // Resolve capabilities & effective policy from initial handshake
+    let mut initial_probe: Option<SolverClient> = None;
+    let first_hello = if let Some(ref c) = persistent_client {
+        c.hello.clone()
+    } else {
+        let probe = SolverClient::spawn_and_hello(&solver_cfg)?;
+        let h = probe.hello.clone();
+        initial_probe = Some(probe);
+        h
+    };
+
+    let effective_policy =
+        EffectiveMissionPolicy::resolve(cfg.mission_policy, first_hello.capabilities)?;
+
+    if effective_policy.is_native() && first_hello.mode == SolverMode::Macro {
+        if let Some(c) = persistent_client.take() {
+            c.shutdown();
+        }
+        if let Some(c) = initial_probe.take() {
+            c.shutdown();
+        }
+        return Err(anyhow!(
+            "native mission policy requires a step-mode adapter, but adapter reports mode=macro"
+        ));
+    }
+
+    let solver_name = first_hello.solver_name.clone();
+    let solver_mode = first_hello.mode;
+    let solver_device = first_hello.device.clone();
+    let solver_version = first_hello.version.clone();
+    let solver_capabilities = first_hello.capabilities;
+
+    let mut next_req_id: u64 = 1;
+    let mut per_mission: Vec<MissionResult> = Vec::with_capacity(missions.len());
+    let mut global_peak_rss_mib = 0.0f64;
+    let mut total_cpu_core_ms = 0.0f64;
+
+    for (m_idx, mission) in missions.iter().enumerate() {
+        let mut isolated_client: Option<SolverClient> = None;
+        let cold_start = Instant::now();
+        if cfg.isolate_per_mission {
+            isolated_client = Some(if m_idx == 0 {
+                initial_probe
+                    .take()
+                    .unwrap_or_else(|| SolverClient::spawn_and_hello(&solver_cfg).unwrap())
+            } else {
+                SolverClient::spawn_and_hello(&solver_cfg)?
+            });
+        }
+
+        let client_slot = if cfg.isolate_per_mission {
+            &mut isolated_client
+        } else {
+            if persistent_client.is_none() {
+                persistent_client = Some(SolverClient::spawn_and_hello(&solver_cfg)?);
+            }
+            &mut persistent_client
+        };
+
+        let active_pid = client_slot.as_ref().unwrap().pid();
+        let monitor = if cfg.isolate_per_mission {
+            ProcWindowMonitor::start_at(active_pid, cfg.sample_interval_ms, true, cold_start)
+        } else {
+            ProcWindowMonitor::start(active_pid, cfg.sample_interval_ms, false)
+        };
+
+        let mut mission_result = eval_mission(
+            client_slot,
+            &monitor,
+            &solver_cfg,
+            &dataset,
+            mission,
+            solver_mode,
+            effective_policy,
+            cfg,
+            env_salt,
+            &mut next_req_id,
+        );
+
+        let res_stats: WindowResourceStats = monitor.finish();
+        if cfg.isolate_per_mission
+            && let Some(c) = isolated_client.take()
+        {
+            c.shutdown();
+        }
+
+        mission_result.peak_rss_mib = res_stats.peak_rss_mib;
+        mission_result.cpu_core_ms_per_mission = res_stats.cpu_core_ms;
+        mission_result.cpu_pct = res_stats.cpu_pct;
+        mission_result.max_threads = res_stats.max_threads;
+
+        global_peak_rss_mib = global_peak_rss_mib
+            .max(res_stats.global_hwm_mib)
+            .max(res_stats.peak_rss_mib);
+        total_cpu_core_ms += res_stats.cpu_core_ms;
+
+        per_mission.push(mission_result);
+    }
+
+    if let Some(c) = persistent_client.take() {
+        c.shutdown();
+    }
+    if let Some(c) = initial_probe.take() {
+        c.shutdown();
+    }
+
+    let total_wall_ms = run_start.elapsed().as_secs_f64() * 1000.0;
+    let summary = build_mission_summary(&per_mission);
+    let timing_params = dataset
+        .resolve_timing(cfg.timing_model)
+        .to_protocol(cfg.timing_model);
+
+    let meta = MissionReportMeta {
+        schema_version: "1.0.0".to_string(),
+        generated_at_utc: Utc::now().to_rfc3339(),
+        solver_id: cfg.solver_id.clone(),
+        solver_label: cfg.solver_label.clone(),
+        solver_name,
+        solver_mode,
+        solver_device,
+        solver_version,
+        solver_capabilities,
+        solver_cmd: cfg.solver_cmd.clone(),
+        mission_dataset_path: cfg.mission_dataset_path.display().to_string(),
+        profile: cfg.profile.clone(),
+        timing_model: cfg.timing_model,
+        timing_params,
+        mission_policy_requested: cfg.mission_policy,
+        mission_policy_effective: effective_policy,
+        episodes_mission: cfg.episodes_mission,
+        max_steps: usize::from(cfg.max_steps),
+        seed_isolation: SEED_ISOLATION_SCHEME.to_string(),
+        seed_domain_env: String::from_utf8_lossy(MISSION_ENV_SEED_DOMAIN).to_string(),
+        seed_domain_solver: String::from_utf8_lossy(MISSION_SOLVER_SEED_DOMAIN).to_string(),
+        env_salt_mode,
+        orb_model_override: cfg.orb_model_override,
+        budget_ms: cfg.budget_ms,
+        macro_budget_ms: cfg.macro_budget_ms,
+        threads: cfg.threads,
+        isolate_per_mission: cfg.isolate_per_mission,
+        only_missions: cfg.only_missions.clone(),
+        hardware: HardwareInfo::collect(),
+        total_wall_ms,
+        global_peak_rss_mib,
+        total_cpu_core_ms,
+        total_cpu_core_hours: total_cpu_core_ms / 3_600_000.0,
+    };
+
+    Ok(MissionBenchmarkReport {
+        meta,
+        summary,
+        per_mission,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_mission(
+    client_slot: &mut Option<SolverClient>,
+    monitor: &ProcWindowMonitor,
+    solver_cfg: &SolverConfig,
+    dataset: &MissionDatasetFile,
+    mission: &ResolvedMission,
+    solver_mode: SolverMode,
+    effective_policy: EffectiveMissionPolicy,
+    cfg: &MissionRunConfig,
+    env_salt: u64,
+    next_req_id: &mut u64,
+) -> MissionResult {
+    let mut episodes: Vec<MissionEpisodeRecord> = Vec::with_capacity(cfg.episodes_mission);
+    let mut macro_cache: HashMap<MacroCacheKey, MacroCacheEntry> = HashMap::new();
+    let mut macro_cache_hits: usize = 0;
+    let mut macro_cache_misses: usize = 0;
+    let mut all_step_reported_ms: Vec<f64> = Vec::new();
+    let mut all_step_runner_ms: Vec<f64> = Vec::new();
+    let mut unsupported_reason: Option<String> = None;
+
+    let supply_item_ids: HashSet<u32> = mission
+        .entry
+        .supply_items
+        .iter()
+        .map(|s| s.item_id)
+        .collect();
+    let deliverable = &mission.entry.deliverables[0];
+    let deliverable_item_id = deliverable.item_id;
+    let deliverables_required = deliverable.required_qty;
+
+    let initial_supply_crafts: u32 = match mission.entry.mission_type {
+        MissionType::LimitedMultiScore | MissionType::FixedMulti => {
+            let rep = &mission.recipes[0];
+            rep.ingredients
+                .iter()
+                .map(|g| {
+                    let avail = mission
+                        .entry
+                        .supply_items
+                        .iter()
+                        .filter(|s| s.item_id == g.item_id)
+                        .map(|s| s.initial_qty)
+                        .sum::<u32>();
+                    avail / g.amount.max(1)
+                })
+                .min()
+                .unwrap_or(0)
+        }
+        _ => 0,
+    };
+
+    for ep in 0..cfg.episodes_mission {
+        if client_slot.is_none() {
+            match SolverClient::spawn_and_hello(solver_cfg) {
+                Ok(c) => {
+                    monitor.set_root_pid(c.pid());
+                    *client_slot = Some(c);
+                }
+                Err(_) => {
+                    episodes.push(aborted_episode(ep, deliverables_required, mission.entry.duty_action.total_charges));
+                    continue;
+                }
+            }
+        }
+
+        let dataset_ep_seed = derive_mission_base_seed(
+            dataset.seed_protocol.master_seed,
+            &dataset.seed_protocol.episode_seeds,
+            mission.entry.mission_id,
+            &mission.entry.id,
+            ep,
+        );
+        let mission_ep_id = format!("{}#{ep}", mission.entry.id);
+
+        // Native protocol v2: send mission_start
+        if effective_policy.is_native() {
+            let mission_seed =
+                derive_mission_episode_seed(env_salt, dataset_ep_seed, &mission.entry.id, ep);
+            let req_id = *next_req_id;
+            *next_req_id += 1;
+            let start_res = client_slot.as_mut().unwrap().mission_start(
+                req_id,
+                &mission_ep_id,
+                &mission.entry.id,
+                mission.entry.mission_id,
+                &mission.protocol_mission_spec,
+                mission_seed,
+                cfg.prepare_timeout_ms,
+            );
+            match start_res {
+                Ok(resp) if !resp.ok => {
+                    respawn_kill(client_slot, Some(monitor));
+                    episodes.push(aborted_episode(ep, deliverables_required, mission.entry.duty_action.total_charges));
+                    continue;
+                }
+                Ok(resp) if !resp.supported => {
+                    unsupported_reason = Some(
+                        resp.reason
+                            .unwrap_or_else(|| "unsupported_by_solver".to_string()),
+                    );
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    respawn_kill(client_slot, Some(monitor));
+                    episodes.push(aborted_episode(ep, deliverables_required, mission.entry.duty_action.total_charges));
+                    continue;
+                }
+            }
+        }
+
+        // Initialize mission runtime state
+        let mut inventory: BTreeMap<u32, u32> = BTreeMap::new();
+        for s in &mission.entry.supply_items {
+            *inventory.entry(s.item_id).or_insert(0) += s.initial_qty;
+        }
+        let mut remaining_duty_charges = mission.entry.duty_action.total_charges;
+        let mut total_duty_charges_spent: u8 = 0;
+        let mut supply_consumed: u32 = 0;
+        let mut mission_elapsed_sec = 0.0f64;
+        let mut shadow_elapsed_sec = 0.0f64;
+        let mut gcd_overrun_seconds = 0.0f64;
+        let mut completed_deliverable_crafts: u32 = 0;
+        let mut total_completed_crafts: u32 = 0;
+        let mut max_quality_deliverable_crafts: u32 = 0;
+        let mut cumulative_quality_ratio_sum = 0.0f64;
+        let mut rt_completed_crafts: u32 = 0;
+        let mut rt_max_quality_crafts: u32 = 0;
+        let mut rt_quality_sum = 0.0f64;
+        let mut timeout_aborted_crafts: u32 = 0;
+        let mut final_attempted: u32 = 0;
+        let mut craft_attempts: Vec<CraftAttemptRecord> = Vec::new();
+        let mut client_broken = false;
+        let mut episode_outcome = MissionOutcome::Completed;
+
+        for craft_idx in 0..MAX_CRAFTS_PER_MISSION_EPISODE {
+            let deliv_have = inventory.get(&deliverable_item_id).copied().unwrap_or(0);
+            if deliverables_required > 0 && deliv_have >= deliverables_required {
+                episode_outcome = MissionOutcome::Completed;
+                break;
+            }
+
+            if mission.entry.time_limit_sec > 0 {
+                let remaining = f64::from(mission.entry.time_limit_sec) - mission_elapsed_sec;
+                if remaining <= mission.timing_spec.craft_overhead_sec {
+                    episode_outcome = MissionOutcome::TimeExpired;
+                    break;
+                }
+            }
+
+            // Pick next craftable recipe according to mission topology
+            let Some(recipe) = select_next_recipe(mission, &inventory) else {
+                episode_outcome = match mission.entry.mission_type {
+                    MissionType::FixedChain => {
+                        if final_attempted == 0 {
+                            MissionOutcome::BlockedAtIntermediate
+                        } else {
+                            MissionOutcome::OutOfSupply
+                        }
+                    }
+                    MissionType::LimitedMultiScore => MissionOutcome::Completed,
+                    MissionType::FixedMulti | MissionType::ScoreTimed3Stage => {
+                        MissionOutcome::OutOfSupply
+                    }
+                };
+                break;
+            };
+
+            if recipe.role == RecipeRole::Final {
+                final_attempted += 1;
+            }
+
+            // Estimate remaining crafts BEFORE deducting ingredients
+            let rem_crafts_est =
+                estimate_remaining_crafts(mission, &inventory, recipe, deliv_have);
+
+            // Deduct ingredients on craft start
+            for g in &recipe.ingredients {
+                let entry = inventory.entry(g.item_id).or_insert(0);
+                *entry = entry.saturating_sub(g.amount);
+                if supply_item_ids.contains(&g.item_id) {
+                    supply_consumed = supply_consumed.saturating_add(g.amount);
+                }
+            }
+
+            // Charge per-craft UI open/settle overhead
+            mission_elapsed_sec += mission.timing_spec.craft_overhead_sec;
+            shadow_elapsed_sec += mission.timing_spec.craft_overhead_sec;
+
+            let allocated_charges = allocate_craft_charges(
+                effective_policy,
+                mission.entry.mission_type,
+                recipe.role,
+                craft_idx,
+                remaining_duty_charges,
+                rem_crafts_est,
+            );
+
+            // Build per-attempt RecipeSpec & ProtocolCase with effective allocated charges
+            let mut craft_recipe_spec = recipe.recipe_spec.clone();
+            match mission.entry.duty_action.action {
+                MissionDutyActionKind::StellarSteadyHand => {
+                    craft_recipe_spec.stellar_steady_hand_charges = allocated_charges;
+                    craft_recipe_spec.material_miracle_charges = 0;
+                }
+                MissionDutyActionKind::MaterialMiracle => {
+                    craft_recipe_spec.stellar_steady_hand_charges = 0;
+                    craft_recipe_spec.material_miracle_charges = allocated_charges;
+                }
+            }
+            let mut craft_proto_case = recipe.protocol_case.clone();
+            craft_proto_case.recipe.stellar_steady_hand_charges =
+                craft_recipe_spec.stellar_steady_hand_charges;
+            craft_proto_case.recipe.material_miracle_charges =
+                craft_recipe_spec.material_miracle_charges;
+
+            let (env_craft_seed, solver_craft_seed) = derive_mission_attempt_seeds(
+                env_salt,
+                dataset_ep_seed,
+                &mission.entry.id,
+                ep,
+                craft_idx,
+            );
+
+            let craft_ep_id = format!("{}#{ep}#c{craft_idx}", mission.entry.id);
+
+            let craft_run = match solver_mode {
+                SolverMode::Step => run_craft_step(
+                    client_slot,
+                    &mut client_broken,
+                    mission,
+                    recipe,
+                    &craft_recipe_spec,
+                    &craft_proto_case,
+                    &craft_ep_id,
+                    ep,
+                    craft_idx,
+                    env_craft_seed,
+                    solver_craft_seed,
+                    effective_policy,
+                    &inventory,
+                    &supply_item_ids,
+                    remaining_duty_charges,
+                    allocated_charges,
+                    completed_deliverable_crafts,
+                    max_quality_deliverable_crafts,
+                    deliv_have,
+                    deliverables_required,
+                    &mut mission_elapsed_sec,
+                    &mut shadow_elapsed_sec,
+                    &mut gcd_overrun_seconds,
+                    cfg,
+                    next_req_id,
+                    &mut all_step_reported_ms,
+                    &mut all_step_runner_ms,
+                ),
+                SolverMode::Macro => run_craft_macro(
+                    client_slot,
+                    &mut client_broken,
+                    &mut macro_cache,
+                    &mut macro_cache_hits,
+                    &mut macro_cache_misses,
+                    mission,
+                    recipe,
+                    &craft_recipe_spec,
+                    &craft_proto_case,
+                    craft_idx,
+                    env_craft_seed,
+                    allocated_charges,
+                    &mut mission_elapsed_sec,
+                    &mut shadow_elapsed_sec,
+                    cfg,
+                    next_req_id,
+                ),
+            };
+
+            match craft_run {
+                CraftExecResult::Unsupported(reason) => {
+                    unsupported_reason = Some(reason);
+                    break;
+                }
+                CraftExecResult::Finished(rec) => {
+                    // Permanently deduct actually consumed duty charges (even on failure/timeout)
+                    remaining_duty_charges =
+                        remaining_duty_charges.saturating_sub(rec.duty_charges_spent);
+                    total_duty_charges_spent =
+                        total_duty_charges_spent.saturating_add(rec.duty_charges_spent);
+
+                    if rec.in_game_completed {
+                        *inventory.entry(recipe.item_id).or_insert(0) += recipe.amount_result;
+                        total_completed_crafts += 1;
+                        if recipe.role != RecipeRole::Intermediate {
+                            completed_deliverable_crafts += 1;
+                            if rec.max_quality_reached {
+                                max_quality_deliverable_crafts += 1;
+                            }
+                            cumulative_quality_ratio_sum += rec.quality_ratio;
+
+                            let within_shadow = mission.entry.time_limit_sec == 0
+                                || shadow_elapsed_sec <= f64::from(mission.entry.time_limit_sec);
+                            if within_shadow {
+                                rt_completed_crafts += 1;
+                                if rec.max_quality_reached {
+                                    rt_max_quality_crafts += 1;
+                                }
+                                rt_quality_sum += rec.quality_ratio;
+                            }
+                        }
+                    }
+
+                    let was_timeout_aborted = rec.timeout_aborted;
+                    if was_timeout_aborted {
+                        timeout_aborted_crafts += 1;
+                    }
+                    craft_attempts.push(rec);
+
+                    if was_timeout_aborted {
+                        episode_outcome = MissionOutcome::TimeExpired;
+                        break;
+                    }
+                    if client_broken {
+                        episode_outcome = MissionOutcome::AbortedError;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if unsupported_reason.is_some() {
+            break;
+        }
+
+        let final_deliv_have = inventory.get(&deliverable_item_id).copied().unwrap_or(0);
+        let mission_completed = match mission.entry.mission_type {
+            MissionType::FixedChain | MissionType::FixedMulti => {
+                final_deliv_have >= deliverables_required
+            }
+            MissionType::LimitedMultiScore | MissionType::ScoreTimed3Stage => {
+                completed_deliverable_crafts >= 1
+            }
+        };
+        let all_max_quality = match mission.entry.mission_type {
+            MissionType::FixedChain | MissionType::FixedMulti => {
+                mission_completed
+                    && completed_deliverable_crafts > 0
+                    && max_quality_deliverable_crafts == completed_deliverable_crafts
+            }
+            MissionType::LimitedMultiScore => {
+                initial_supply_crafts > 0 && max_quality_deliverable_crafts >= initial_supply_crafts
+            }
+            MissionType::ScoreTimed3Stage => {
+                completed_deliverable_crafts > 0
+                    && max_quality_deliverable_crafts == completed_deliverable_crafts
+            }
+        };
+
+        let duty_charges_wasted = mission
+            .entry
+            .duty_action
+            .total_charges
+            .saturating_sub(total_duty_charges_spent);
+
+        // Native protocol v2: send mission_end if client is still healthy
+        if effective_policy.is_native()
+            && !client_broken
+            && let Some(c) = client_slot.as_mut()
+        {
+            let req_id = *next_req_id;
+            *next_req_id += 1;
+            let summary_payload = MissionEndSummaryPayload {
+                deliverables_completed: final_deliv_have,
+                deliverables_required,
+                attempted_crafts: craft_attempts.len() as u32,
+                completed_crafts: completed_deliverable_crafts,
+                max_quality_crafts: max_quality_deliverable_crafts,
+                cumulative_quality_ratio_sum,
+                timeout_aborted_crafts,
+                duty_charges_spent: total_duty_charges_spent,
+                duty_charges_wasted,
+                mission_elapsed_sec,
+                gcd_overrun_seconds,
+            };
+            if c.mission_end(
+                req_id,
+                &mission_ep_id,
+                &mission.entry.id,
+                episode_outcome.as_str(),
+                &summary_payload,
+                5000,
+            )
+            .is_err()
+            {
+                respawn_kill(client_slot, Some(monitor));
+            }
+        }
+
+        episodes.push(MissionEpisodeRecord {
+            episode_idx: ep,
+            outcome: episode_outcome,
+            mission_completed,
+            blocked_at_intermediate: episode_outcome == MissionOutcome::BlockedAtIntermediate,
+            all_max_quality,
+            deliverables_completed: final_deliv_have,
+            deliverables_required,
+            attempted_crafts: craft_attempts.len() as u32,
+            completed_crafts: completed_deliverable_crafts,
+            total_completed_crafts,
+            max_quality_crafts: max_quality_deliverable_crafts,
+            cumulative_quality_ratio_sum,
+            timeout_aborted_crafts,
+            duty_charges_spent: total_duty_charges_spent,
+            duty_charges_wasted,
+            supply_consumed,
+            mission_elapsed_sec,
+            gcd_overrun_seconds,
+            realtime_adjusted_completed_crafts: rt_completed_crafts,
+            realtime_adjusted_max_quality_crafts: rt_max_quality_crafts,
+            realtime_adjusted_quality_sum: rt_quality_sum,
+            craft_attempts,
+        });
+    }
+
+    if let Some(reason) = unsupported_reason {
+        return unsupported_mission_result(mission, reason);
+    }
+
+    aggregate_mission_result(
+        mission,
+        episodes,
+        &all_step_reported_ms,
+        &all_step_runner_ms,
+        macro_cache_hits,
+        macro_cache_misses,
+    )
+}
+
+enum CraftExecResult {
+    Unsupported(String),
+    Finished(CraftAttemptRecord),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_craft_step(
+    client_slot: &mut Option<SolverClient>,
+    client_broken: &mut bool,
+    mission: &ResolvedMission,
+    recipe: &ResolvedMissionRecipe,
+    craft_recipe_spec: &crate::sim::RecipeSpec,
+    craft_proto_case: &crate::protocol::ProtocolCase,
+    craft_ep_id: &str,
+    ep_idx: usize,
+    craft_idx: usize,
+    env_craft_seed: u64,
+    solver_craft_seed: u64,
+    effective_policy: EffectiveMissionPolicy,
+    inventory: &BTreeMap<u32, u32>,
+    supply_item_ids: &HashSet<u32>,
+    remaining_duty_charges_before_craft: u8,
+    allocated_charges: u8,
+    completed_crafts_so_far: u32,
+    max_quality_crafts_so_far: u32,
+    deliverables_completed: u32,
+    deliverables_required: u32,
+    mission_elapsed_sec: &mut f64,
+    shadow_elapsed_sec: &mut f64,
+    gcd_overrun_seconds: &mut f64,
+    cfg: &MissionRunConfig,
+    next_req_id: &mut u64,
+    all_step_reported_ms: &mut Vec<f64>,
+    all_step_runner_ms: &mut Vec<f64>,
+) -> CraftExecResult {
+    let build_ctx = |elapsed: f64, spent_in_craft: u8| -> MissionContext {
+        let rem_supply: BTreeMap<u32, u32> = inventory
+            .iter()
+            .filter(|(k, _)| supply_item_ids.contains(k))
+            .map(|(&k, &v)| (k, v))
+            .collect();
+        let time_rem = if mission.entry.time_limit_sec > 0 {
+            Some((f64::from(mission.entry.time_limit_sec) - elapsed).max(0.0))
+        } else {
+            None
+        };
+        MissionContext {
+            mission_id: mission.entry.id.clone(),
+            mission_unit_id: mission.entry.mission_id,
+            mission_episode_idx: ep_idx,
+            craft_attempt_idx: craft_idx,
+            recipe_role: recipe.role.as_str().to_string(),
+            recipe_id: craft_recipe_spec.recipe_id,
+            remaining_supply: rem_supply,
+            inventory: inventory.clone(),
+            remaining_duty_charges: remaining_duty_charges_before_craft
+                .saturating_sub(spent_in_craft),
+            duty_action: mission.entry.duty_action.action.as_str().to_string(),
+            total_duty_charges: mission.entry.duty_action.total_charges,
+            time_limit_sec: mission.entry.time_limit_sec,
+            mission_elapsed_sec: elapsed,
+            time_remaining_sec: time_rem,
+            completed_crafts: completed_crafts_so_far,
+            max_quality_crafts: max_quality_crafts_so_far,
+            deliverables_completed,
+            deliverables_required,
+            timing_model: mission.timing_spec.to_protocol(mission.timing_kind),
+        }
+    };
+
+    let start_ctx = if effective_policy.is_native() {
+        Some(build_ctx(*mission_elapsed_sec, 0))
+    } else {
+        None
+    };
+
+    let req_id = *next_req_id;
+    *next_req_id += 1;
+    let start_res = client_slot.as_mut().unwrap().episode_start_with_context(
+        req_id,
+        craft_ep_id,
+        craft_proto_case,
+        solver_craft_seed,
+        start_ctx.as_ref(),
+        cfg.prepare_timeout_ms,
+    );
+
+    match start_res {
+        Ok(resp) if !resp.ok => {
+            respawn_kill(client_slot, None);
+            *client_broken = true;
+            return CraftExecResult::Finished(failed_craft_record(
+                craft_idx,
+                recipe,
+                craft_recipe_spec,
+                allocated_charges,
+                true,
+                false,
+                "episode_start_error",
+            ));
+        }
+        Ok(resp) if !resp.supported => {
+            return CraftExecResult::Unsupported(
+                resp.reason
+                    .unwrap_or_else(|| "unsupported_by_solver".to_string()),
+            );
+        }
+        Ok(_) => {}
+        Err(RpcError::Timeout(_)) => {
+            respawn_kill(client_slot, None);
+            *client_broken = true;
+            return CraftExecResult::Finished(failed_craft_record(
+                craft_idx,
+                recipe,
+                craft_recipe_spec,
+                allocated_charges,
+                false,
+                true,
+                "prepare_timeout",
+            ));
+        }
+        Err(_) => {
+            respawn_kill(client_slot, None);
+            *client_broken = true;
+            return CraftExecResult::Finished(failed_craft_record(
+                craft_idx,
+                recipe,
+                craft_recipe_spec,
+                allocated_charges,
+                true,
+                false,
+                "protocol_error",
+            ));
+        }
+    }
+
+    let mut rng = EpisodeRng::from_seed(env_craft_seed);
+    let mut state = SimState::initial(craft_recipe_spec, &recipe.crafter_spec);
+    let mut executed_actions: u16 = 0;
+    let mut craft_action_sec = 0.0f64;
+    let mut timeout_aborted = false;
+    let mut max_steps_hit = false;
+    let mut illegal = false;
+    let mut timeout = false;
+    let mut skip_episode_end = false;
+    let mut outcome_str = "incomplete";
+
+    let step_timeout_ms = cfg.budget_ms.saturating_add(cfg.step_timeout_grace_ms);
+
+    while !state.is_terminal(craft_recipe_spec) {
+        if state.step > cfg.max_steps || executed_actions >= cfg.max_steps.saturating_mul(2) {
+            max_steps_hit = true;
+            outcome_str = "max_steps";
+            break;
+        }
+
+        let legal = SimEngine::legal_actions(&state, craft_recipe_spec, &recipe.crafter_spec);
+        if legal.is_empty() {
+            outcome_str = "no_legal_actions";
+            break;
+        }
+
+        let spent_so_far = charges_spent_in_craft(
+            mission.entry.duty_action.action,
+            allocated_charges,
+            &state,
+        );
+        let step_ctx = if effective_policy.is_native() {
+            Some(build_ctx(*mission_elapsed_sec, spent_so_far))
+        } else {
+            None
+        };
+
+        let s_req_id = *next_req_id;
+        *next_req_id += 1;
+        let step_req = StepReq::new_with_mission_context(
+            s_req_id,
+            craft_ep_id,
+            cfg.budget_ms,
+            &state,
+            &legal,
+            step_ctx.as_ref(),
+        );
+
+        let step_t0 = Instant::now();
+        let step_res = client_slot
+            .as_mut()
+            .unwrap()
+            .step(&step_req, step_timeout_ms);
+        let step_wall_sec = step_t0.elapsed().as_secs_f64();
+        let step_wall_ms = step_wall_sec * 1000.0;
+
+        match step_res {
+            Ok(resp) => {
+                if !resp.ok {
+                    illegal = true;
+                    outcome_str = "illegal_action";
+                    break;
+                }
+                let reported_ms = resp
+                    .solve_wall_us
+                    .map(|us| us as f64 / 1000.0)
+                    .unwrap_or(step_wall_ms);
+                all_step_reported_ms.push(reported_ms);
+                all_step_runner_ms.push(step_wall_ms);
+
+                let Some(act_name) = resp.action.as_deref() else {
+                    let is_graceful_timeout = resp.timed_out == Some(true)
+                        || resp.truncated == Some(true)
+                        || matches!(
+                            resp.solver_status.as_deref(),
+                            Some("TimedOut") | Some("timed_out") | Some("Timeout")
+                        )
+                        || resp.reason.as_deref() == Some("timeout");
+                    let is_no_action = matches!(
+                        resp.reason.as_deref(),
+                        Some("no_action") | Some("no_solution")
+                    );
+                    if is_graceful_timeout {
+                        timeout = true;
+                        outcome_str = "timeout";
+                    } else if is_no_action {
+                        outcome_str = "no_action";
+                    } else {
+                        illegal = true;
+                        outcome_str = "illegal_action";
+                    }
+                    break;
+                };
+
+                let Ok(act) = Action::from_str(act_name) else {
+                    illegal = true;
+                    outcome_str = "illegal_action";
+                    break;
+                };
+
+                if !SimEngine::is_legal(&state, craft_recipe_spec, &recipe.crafter_spec, act) {
+                    illegal = true;
+                    outcome_str = "illegal_action";
+                    break;
+                }
+
+                // Advance mission clock and realtime-adjusted shadow clock
+                let act_sec = mission.timing_spec.duration_for_action(act);
+                let overrun = (step_wall_sec - act_sec).max(0.0);
+                *mission_elapsed_sec += act_sec;
+                *shadow_elapsed_sec += act_sec + overrun;
+                *gcd_overrun_seconds += overrun;
+                craft_action_sec += act_sec;
+
+                let out = SimEngine::step_stochastic(
+                    &state,
+                    craft_recipe_spec,
+                    &recipe.crafter_spec,
+                    act,
+                    &mut rng,
+                )
+                .expect("action was verified legal");
+                state = out.next_state;
+                executed_actions += 1;
+
+                if mission.entry.time_limit_sec > 0 {
+                    let tlim = f64::from(mission.entry.time_limit_sec);
+                    if *mission_elapsed_sec > tlim
+                        || (*mission_elapsed_sec >= tlim && !state.is_terminal(craft_recipe_spec))
+                    {
+                        timeout_aborted = true;
+                        outcome_str = "mission_time_expired";
+                        break;
+                    }
+                }
+            }
+            Err(RpcError::Timeout(_)) => {
+                timeout = true;
+                outcome_str = "timeout";
+                skip_episode_end = true;
+                respawn_kill(client_slot, None);
+                *client_broken = true;
+                break;
+            }
+            Err(_) => {
+                illegal = true;
+                outcome_str = "protocol_error";
+                skip_episode_end = true;
+                respawn_kill(client_slot, None);
+                *client_broken = true;
+                break;
+            }
+        }
+    }
+
+    let in_game_completed = !timeout_aborted
+        && state.is_completed(craft_recipe_spec)
+        && state.quality >= craft_recipe_spec.required_quality;
+    let max_quality_reached = in_game_completed && state.quality >= craft_recipe_spec.target_quality;
+    let quality_ratio = if in_game_completed {
+        (f64::from(state.quality) / f64::from(craft_recipe_spec.max_quality.max(1))).min(1.0)
+    } else {
+        0.0
+    };
+
+    if outcome_str == "incomplete" {
+        if in_game_completed {
+            outcome_str = "completed";
+        } else if state.is_completed(craft_recipe_spec) {
+            outcome_str = "failed_min_quality";
+        } else if state.is_broken(craft_recipe_spec) {
+            outcome_str = "failed";
+        }
+    }
+
+    if !skip_episode_end
+        && let Some(c) = client_slot.as_mut()
+    {
+        let end_req_id = *next_req_id;
+        *next_req_id += 1;
+        if c.episode_end(
+            end_req_id,
+            craft_ep_id,
+            outcome_str,
+            state.progress,
+            state.quality,
+            5000,
+        )
+        .is_err()
+        {
+            respawn_kill(client_slot, None);
+            *client_broken = true;
+        }
+    }
+
+    let spent = charges_spent_in_craft(
+        mission.entry.duty_action.action,
+        allocated_charges,
+        &state,
+    );
+
+    CraftExecResult::Finished(CraftAttemptRecord {
+        craft_attempt_idx: craft_idx,
+        recipe_id: craft_recipe_spec.recipe_id,
+        role: recipe.role,
+        in_game_completed,
+        max_quality_reached,
+        final_progress: state.progress,
+        max_progress: craft_recipe_spec.max_progress,
+        final_quality: state.quality,
+        max_quality: craft_recipe_spec.max_quality,
+        quality_ratio,
+        steps_executed: executed_actions,
+        sim_action_seconds: craft_action_sec,
+        duty_charges_allocated: allocated_charges,
+        duty_charges_spent: spent,
+        timeout_aborted,
+        max_steps_hit,
+        illegal,
+        timeout,
+        macro_skipped: 0,
+        outcome: outcome_str.to_string(),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_craft_macro(
+    client_slot: &mut Option<SolverClient>,
+    client_broken: &mut bool,
+    macro_cache: &mut HashMap<MacroCacheKey, MacroCacheEntry>,
+    macro_cache_hits: &mut usize,
+    macro_cache_misses: &mut usize,
+    mission: &ResolvedMission,
+    recipe: &ResolvedMissionRecipe,
+    craft_recipe_spec: &crate::sim::RecipeSpec,
+    craft_proto_case: &crate::protocol::ProtocolCase,
+    craft_idx: usize,
+    env_craft_seed: u64,
+    allocated_charges: u8,
+    mission_elapsed_sec: &mut f64,
+    shadow_elapsed_sec: &mut f64,
+    cfg: &MissionRunConfig,
+    next_req_id: &mut u64,
+) -> CraftExecResult {
+    let cache_key: MacroCacheKey = (
+        craft_recipe_spec.recipe_id,
+        craft_recipe_spec.stellar_steady_hand_charges,
+        craft_recipe_spec.material_miracle_charges,
+    );
+
+    let entry = if let Some(cached) = macro_cache.get(&cache_key) {
+        *macro_cache_hits += 1;
+        cached.clone()
+    } else {
+        *macro_cache_misses += 1;
+        let req_id = *next_req_id;
+        *next_req_id += 1;
+        let timeout_ms = cfg
+            .macro_budget_ms
+            .saturating_add(cfg.macro_timeout_grace_ms);
+        let rpc_res = client_slot.as_mut().unwrap().solve_macro(
+            req_id,
+            craft_proto_case,
+            cfg.macro_budget_ms,
+            timeout_ms,
+        );
+        let built = match rpc_res {
+            Ok(resp) => {
+                if !resp.ok {
+                    MacroCacheEntry {
+                        supported: true,
+                        reason: resp.error,
+                        parsed_actions: Vec::new(),
+                        has_unknown_action: false,
+                        rpc_failed: true,
+                        timed_out: false,
+                    }
+                } else if !resp.supported {
+                    MacroCacheEntry {
+                        supported: false,
+                        reason: resp
+                            .reason
+                            .or_else(|| Some("unsupported_by_solver".to_string())),
+                        parsed_actions: Vec::new(),
+                        has_unknown_action: false,
+                        rpc_failed: false,
+                        timed_out: false,
+                    }
+                } else {
+                    let is_timeout = resp.actions.is_empty()
+                        && (resp.truncated == Some(true)
+                            || resp.timed_out == Some(true)
+                            || resp.reason.as_deref() == Some("timeout"));
+                    let mut parsed = Vec::with_capacity(resp.actions.len());
+                    let mut unknown = false;
+                    for name in &resp.actions {
+                        match Action::from_str(name) {
+                            Ok(a) => parsed.push(a),
+                            Err(_) => {
+                                unknown = true;
+                                break;
+                            }
+                        }
+                    }
+                    MacroCacheEntry {
+                        supported: true,
+                        reason: resp.reason,
+                        parsed_actions: parsed,
+                        has_unknown_action: unknown,
+                        rpc_failed: false,
+                        timed_out: is_timeout,
+                    }
+                }
+            }
+            Err(RpcError::Timeout(_)) => {
+                respawn_kill(client_slot, None);
+                *client_broken = true;
+                MacroCacheEntry {
+                    supported: true,
+                    reason: Some("macro_rpc_timeout".to_string()),
+                    parsed_actions: Vec::new(),
+                    has_unknown_action: false,
+                    rpc_failed: false,
+                    timed_out: true,
+                }
+            }
+            Err(_) => {
+                respawn_kill(client_slot, None);
+                *client_broken = true;
+                MacroCacheEntry {
+                    supported: true,
+                    reason: Some("macro_rpc_error".to_string()),
+                    parsed_actions: Vec::new(),
+                    has_unknown_action: false,
+                    rpc_failed: true,
+                    timed_out: false,
+                }
+            }
+        };
+        macro_cache.insert(cache_key, built.clone());
+        built
+    };
+
+    if !entry.supported {
+        return CraftExecResult::Unsupported(
+            entry
+                .reason
+                .unwrap_or_else(|| "unsupported_by_solver".to_string()),
+        );
+    }
+    if entry.timed_out {
+        return CraftExecResult::Finished(failed_craft_record(
+            craft_idx,
+            recipe,
+            craft_recipe_spec,
+            allocated_charges,
+            false,
+            true,
+            "timeout",
+        ));
+    }
+    if entry.rpc_failed || entry.has_unknown_action {
+        return CraftExecResult::Finished(failed_craft_record(
+            craft_idx,
+            recipe,
+            craft_recipe_spec,
+            allocated_charges,
+            true,
+            false,
+            "illegal_action",
+        ));
+    }
+
+    let mut rng = EpisodeRng::from_seed(env_craft_seed);
+    let mut state = SimState::initial(craft_recipe_spec, &recipe.crafter_spec);
+    let mut executed_actions: u16 = 0;
+    let mut craft_action_sec = 0.0f64;
+    let mut skipped = 0usize;
+    let mut max_steps_hit = false;
+    let mut timeout_aborted = false;
+
+    for &act in &entry.parsed_actions {
+        if state.is_terminal(craft_recipe_spec) {
+            break;
+        }
+        if state.step > cfg.max_steps || executed_actions >= cfg.max_steps.saturating_mul(2) {
+            max_steps_hit = true;
+            break;
+        }
+        if !SimEngine::is_legal(&state, craft_recipe_spec, &recipe.crafter_spec, act) {
+            skipped += 1;
+            continue;
+        }
+
+        let act_sec = mission.timing_spec.duration_for_action(act);
+        *mission_elapsed_sec += act_sec;
+        *shadow_elapsed_sec += act_sec;
+        craft_action_sec += act_sec;
+
+        let out = SimEngine::step_stochastic(
+            &state,
+            craft_recipe_spec,
+            &recipe.crafter_spec,
+            act,
+            &mut rng,
+        )
+        .expect("macro action verified legal");
+        state = out.next_state;
+        executed_actions += 1;
+
+        if mission.entry.time_limit_sec > 0 {
+            let tlim = f64::from(mission.entry.time_limit_sec);
+            if *mission_elapsed_sec > tlim
+                || (*mission_elapsed_sec >= tlim && !state.is_terminal(craft_recipe_spec))
+            {
+                timeout_aborted = true;
+                break;
+            }
+        }
+    }
+
+    let in_game_completed = !timeout_aborted
+        && state.is_completed(craft_recipe_spec)
+        && state.quality >= craft_recipe_spec.required_quality;
+    let max_quality_reached = in_game_completed && state.quality >= craft_recipe_spec.target_quality;
+    let quality_ratio = if in_game_completed {
+        (f64::from(state.quality) / f64::from(craft_recipe_spec.max_quality.max(1))).min(1.0)
+    } else {
+        0.0
+    };
+    let outcome = if timeout_aborted {
+        "mission_time_expired"
+    } else if in_game_completed {
+        "completed"
+    } else if state.is_completed(craft_recipe_spec) {
+        "failed_min_quality"
+    } else if state.is_broken(craft_recipe_spec) {
+        "failed"
+    } else if max_steps_hit {
+        "max_steps"
+    } else {
+        "incomplete"
+    };
+
+    let spent = charges_spent_in_craft(
+        mission.entry.duty_action.action,
+        allocated_charges,
+        &state,
+    );
+
+    CraftExecResult::Finished(CraftAttemptRecord {
+        craft_attempt_idx: craft_idx,
+        recipe_id: craft_recipe_spec.recipe_id,
+        role: recipe.role,
+        in_game_completed,
+        max_quality_reached,
+        final_progress: state.progress,
+        max_progress: craft_recipe_spec.max_progress,
+        final_quality: state.quality,
+        max_quality: craft_recipe_spec.max_quality,
+        quality_ratio,
+        steps_executed: executed_actions,
+        sim_action_seconds: craft_action_sec,
+        duty_charges_allocated: allocated_charges,
+        duty_charges_spent: spent,
+        timeout_aborted,
+        max_steps_hit,
+        illegal: false,
+        timeout: false,
+        macro_skipped: skipped,
+        outcome: outcome.to_string(),
+    })
+}
+
+fn charges_spent_in_craft(
+    action: MissionDutyActionKind,
+    allocated: u8,
+    state: &SimState,
+) -> u8 {
+    let rem = match action {
+        MissionDutyActionKind::StellarSteadyHand => state.steady_hand_charges,
+        MissionDutyActionKind::MaterialMiracle => state.material_miracle_charges,
+    };
+    allocated.saturating_sub(rem)
+}
+
+fn has_ingredients(inv: &BTreeMap<u32, u32>, recipe: &ResolvedMissionRecipe) -> bool {
+    recipe
+        .ingredients
+        .iter()
+        .all(|g| inv.get(&g.item_id).copied().unwrap_or(0) >= g.amount)
+}
+
+fn select_next_recipe<'a>(
+    mission: &'a ResolvedMission,
+    inv: &BTreeMap<u32, u32>,
+) -> Option<&'a ResolvedMissionRecipe> {
+    match mission.entry.mission_type {
+        MissionType::FixedChain => {
+            let final_r = mission.recipes.iter().find(|r| r.role == RecipeRole::Final)?;
+            if has_ingredients(inv, final_r) {
+                return Some(final_r);
+            }
+            let inter_r = mission
+                .recipes
+                .iter()
+                .find(|r| r.role == RecipeRole::Intermediate)?;
+            if has_ingredients(inv, inter_r) {
+                return Some(inter_r);
+            }
+            None
+        }
+        MissionType::FixedMulti
+        | MissionType::LimitedMultiScore
+        | MissionType::ScoreTimed3Stage => {
+            let rep = mission.recipes.first()?;
+            if has_ingredients(inv, rep) {
+                Some(rep)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn estimate_remaining_crafts(
+    mission: &ResolvedMission,
+    inv: &BTreeMap<u32, u32>,
+    next_recipe: &ResolvedMissionRecipe,
+    deliv_have: u32,
+) -> u32 {
+    let deliv_req = mission.entry.deliverables[0].required_qty;
+    match mission.entry.mission_type {
+        MissionType::FixedChain => {
+            let rem_final = deliv_req.saturating_sub(deliv_have).max(1);
+            if next_recipe.role == RecipeRole::Intermediate {
+                rem_final.saturating_add(1)
+            } else {
+                rem_final
+            }
+        }
+        MissionType::FixedMulti => deliv_req.saturating_sub(deliv_have).max(1),
+        MissionType::LimitedMultiScore => next_recipe
+            .ingredients
+            .iter()
+            .map(|g| inv.get(&g.item_id).copied().unwrap_or(0) / g.amount.max(1))
+            .min()
+            .unwrap_or(1)
+            .max(1),
+        MissionType::ScoreTimed3Stage => u32::MAX,
+    }
+}
+
+fn respawn_kill(client_slot: &mut Option<SolverClient>, monitor: Option<&ProcWindowMonitor>) {
+    if let Some(m) = monitor {
+        m.retire_current_process();
+    }
+    if let Some(mut c) = client_slot.take() {
+        c.kill_tree();
+    }
+}
+
+fn aborted_episode(
+    ep: usize,
+    deliverables_required: u32,
+    total_charges: u8,
+) -> MissionEpisodeRecord {
+    MissionEpisodeRecord {
+        episode_idx: ep,
+        outcome: MissionOutcome::AbortedError,
+        mission_completed: false,
+        blocked_at_intermediate: false,
+        all_max_quality: false,
+        deliverables_completed: 0,
+        deliverables_required,
+        attempted_crafts: 0,
+        completed_crafts: 0,
+        total_completed_crafts: 0,
+        max_quality_crafts: 0,
+        cumulative_quality_ratio_sum: 0.0,
+        timeout_aborted_crafts: 0,
+        duty_charges_spent: 0,
+        duty_charges_wasted: total_charges,
+        supply_consumed: 0,
+        mission_elapsed_sec: 0.0,
+        gcd_overrun_seconds: 0.0,
+        realtime_adjusted_completed_crafts: 0,
+        realtime_adjusted_max_quality_crafts: 0,
+        realtime_adjusted_quality_sum: 0.0,
+        craft_attempts: Vec::new(),
+    }
+}
+
+fn failed_craft_record(
+    craft_idx: usize,
+    recipe: &ResolvedMissionRecipe,
+    spec: &crate::sim::RecipeSpec,
+    allocated: u8,
+    illegal: bool,
+    timeout: bool,
+    outcome: &str,
+) -> CraftAttemptRecord {
+    CraftAttemptRecord {
+        craft_attempt_idx: craft_idx,
+        recipe_id: spec.recipe_id,
+        role: recipe.role,
+        in_game_completed: false,
+        max_quality_reached: false,
+        final_progress: 0,
+        max_progress: spec.max_progress,
+        final_quality: 0,
+        max_quality: spec.max_quality,
+        quality_ratio: 0.0,
+        steps_executed: 0,
+        sim_action_seconds: 0.0,
+        duty_charges_allocated: allocated,
+        duty_charges_spent: 0,
+        timeout_aborted: false,
+        max_steps_hit: false,
+        illegal,
+        timeout,
+        macro_skipped: 0,
+        outcome: outcome.to_string(),
+    }
+}
+
+fn unsupported_mission_result(mission: &ResolvedMission, reason: String) -> MissionResult {
+    MissionResult {
+        id: mission.entry.id.clone(),
+        mission_id: mission.entry.mission_id,
+        name_zh: mission.entry.name_zh.clone(),
+        name_en: mission.entry.name_en.clone(),
+        planet: mission.entry.planet.clone(),
+        patch: mission.entry.patch.clone(),
+        category: mission.entry.category.clone(),
+        mission_type: mission.entry.mission_type,
+        time_limit_sec: mission.entry.time_limit_sec,
+        duty_action: mission.entry.duty_action.action,
+        total_duty_charges: mission.entry.duty_action.total_charges,
+        crafter_profile: mission.resolved_profile_key.clone(),
+        splendorous_good_bonus: mission.splendorous_good_bonus,
+        supported: false,
+        unsupported_reason: Some(reason),
+        episodes_run: 0,
+        mission_completion_rate: 0.0,
+        intermediate_block_rate: 0.0,
+        out_of_supply_rate: 0.0,
+        all_max_quality_rate: 0.0,
+        attempted_crafts_mean: 0.0,
+        completed_crafts_mean: 0.0,
+        total_completed_crafts_mean: 0.0,
+        max_quality_crafts_mean: 0.0,
+        cumulative_quality_ratio_sum_mean: 0.0,
+        final_mean_quality_ratio: 0.0,
+        per_craft_max_quality_rates: Vec::new(),
+        per_craft_duty_charges_spent_mean: Vec::new(),
+        duty_charges_spent_mean: 0.0,
+        duty_charges_wasted_mean: 0.0,
+        supply_consumed_mean: 0.0,
+        timeout_aborted_crafts_mean: 0.0,
+        timeout_abort_rate: 0.0,
+        mean_mission_elapsed_sec: 0.0,
+        mean_craft_sim_seconds: 0.0,
+        mean_craft_steps: 0.0,
+        gcd_overrun_seconds_mean: 0.0,
+        realtime_adjusted_completed_crafts_mean: 0.0,
+        realtime_adjusted_max_quality_crafts_mean: 0.0,
+        realtime_adjusted_quality_sum_mean: 0.0,
+        step_ms_mean: 0.0,
+        runner_mean_step_ms: 0.0,
+        runner_step_ms_p50: 0.0,
+        runner_step_ms_p95: 0.0,
+        macro_cache_hits: 0,
+        macro_cache_misses: 0,
+        macro_skipped_actions_mean: 0.0,
+        illegal_count: 0,
+        timeout_count: 0,
+        max_steps_hits: 0,
+        peak_rss_mib: 0.0,
+        cpu_core_ms_per_mission: 0.0,
+        cpu_pct: 0.0,
+        max_threads: 0,
+        episodes: Vec::new(),
+    }
+}
+
+fn aggregate_mission_result(
+    mission: &ResolvedMission,
+    episodes: Vec<MissionEpisodeRecord>,
+    step_reported_ms: &[f64],
+    step_runner_ms: &[f64],
+    macro_cache_hits: usize,
+    macro_cache_misses: usize,
+) -> MissionResult {
+    let n = episodes.len();
+    let nf = n.max(1) as f64;
+
+    let mission_completion_rate = episodes.iter().filter(|e| e.mission_completed).count() as f64 / nf;
+    let intermediate_block_rate =
+        episodes.iter().filter(|e| e.blocked_at_intermediate).count() as f64 / nf;
+    let out_of_supply_rate = episodes
+        .iter()
+        .filter(|e| e.outcome == MissionOutcome::OutOfSupply)
+        .count() as f64
+        / nf;
+    let all_max_quality_rate = episodes.iter().filter(|e| e.all_max_quality).count() as f64 / nf;
+    let attempted_crafts_mean =
+        episodes.iter().map(|e| f64::from(e.attempted_crafts)).sum::<f64>() / nf;
+    let completed_crafts_mean =
+        episodes.iter().map(|e| f64::from(e.completed_crafts)).sum::<f64>() / nf;
+    let total_completed_crafts_mean = episodes
+        .iter()
+        .map(|e| f64::from(e.total_completed_crafts))
+        .sum::<f64>()
+        / nf;
+    let max_quality_crafts_mean =
+        episodes.iter().map(|e| f64::from(e.max_quality_crafts)).sum::<f64>() / nf;
+    let cumulative_quality_ratio_sum_mean = episodes
+        .iter()
+        .map(|e| e.cumulative_quality_ratio_sum)
+        .sum::<f64>()
+        / nf;
+    let final_mean_quality_ratio = episodes
+        .iter()
+        .map(|e| {
+            if e.completed_crafts > 0 {
+                e.cumulative_quality_ratio_sum / f64::from(e.completed_crafts)
+            } else {
+                0.0
+            }
+        })
+        .sum::<f64>()
+        / nf;
+
+    let max_idx = episodes
+        .iter()
+        .map(|e| e.craft_attempts.len())
+        .max()
+        .unwrap_or(0);
+    let mut per_craft_max_quality_rates = Vec::with_capacity(max_idx);
+    let mut per_craft_duty_charges_spent_mean = Vec::with_capacity(max_idx);
+    for idx in 0..max_idx {
+        let mut cnt = 0usize;
+        let mut mq = 0usize;
+        let mut spent_sum = 0.0f64;
+        for e in &episodes {
+            if let Some(a) = e.craft_attempts.get(idx) {
+                cnt += 1;
+                if a.max_quality_reached {
+                    mq += 1;
+                }
+                spent_sum += f64::from(a.duty_charges_spent);
+            }
+        }
+        let denom = cnt.max(1) as f64;
+        per_craft_max_quality_rates.push(mq as f64 / denom);
+        per_craft_duty_charges_spent_mean.push(spent_sum / denom);
+    }
+
+    let duty_charges_spent_mean =
+        episodes.iter().map(|e| f64::from(e.duty_charges_spent)).sum::<f64>() / nf;
+    let duty_charges_wasted_mean =
+        episodes.iter().map(|e| f64::from(e.duty_charges_wasted)).sum::<f64>() / nf;
+    let supply_consumed_mean =
+        episodes.iter().map(|e| f64::from(e.supply_consumed)).sum::<f64>() / nf;
+    let timeout_aborted_crafts_mean = episodes
+        .iter()
+        .map(|e| f64::from(e.timeout_aborted_crafts))
+        .sum::<f64>()
+        / nf;
+    let timeout_abort_rate = episodes
+        .iter()
+        .filter(|e| e.timeout_aborted_crafts > 0)
+        .count() as f64
+        / nf;
+    let mean_mission_elapsed_sec =
+        episodes.iter().map(|e| e.mission_elapsed_sec).sum::<f64>() / nf;
+
+    let mut total_attempts = 0usize;
+    let mut total_sim_sec = 0.0f64;
+    let mut total_steps = 0usize;
+    let mut total_macro_skipped = 0usize;
+    let mut illegal_count = 0usize;
+    let mut timeout_count = 0usize;
+    let mut max_steps_hits = 0u64;
+    for e in &episodes {
+        for a in &e.craft_attempts {
+            total_attempts += 1;
+            total_sim_sec += a.sim_action_seconds;
+            total_steps += usize::from(a.steps_executed);
+            total_macro_skipped += a.macro_skipped;
+            if a.illegal {
+                illegal_count += 1;
+            }
+            if a.timeout {
+                timeout_count += 1;
+            }
+            if a.max_steps_hit {
+                max_steps_hits += 1;
+            }
+        }
+    }
+    let att_f = total_attempts.max(1) as f64;
+    let mean_craft_sim_seconds = if total_attempts > 0 {
+        total_sim_sec / att_f
+    } else {
+        0.0
+    };
+    let mean_craft_steps = if total_attempts > 0 {
+        total_steps as f64 / att_f
+    } else {
+        0.0
+    };
+    let macro_skipped_actions_mean = if total_attempts > 0 {
+        total_macro_skipped as f64 / att_f
+    } else {
+        0.0
+    };
+
+    let gcd_overrun_seconds_mean =
+        episodes.iter().map(|e| e.gcd_overrun_seconds).sum::<f64>() / nf;
+    let realtime_adjusted_completed_crafts_mean = episodes
+        .iter()
+        .map(|e| f64::from(e.realtime_adjusted_completed_crafts))
+        .sum::<f64>()
+        / nf;
+    let realtime_adjusted_max_quality_crafts_mean = episodes
+        .iter()
+        .map(|e| f64::from(e.realtime_adjusted_max_quality_crafts))
+        .sum::<f64>()
+        / nf;
+    let realtime_adjusted_quality_sum_mean = episodes
+        .iter()
+        .map(|e| e.realtime_adjusted_quality_sum)
+        .sum::<f64>()
+        / nf;
+
+    let step_ms_mean = if step_reported_ms.is_empty() {
+        0.0
+    } else {
+        step_reported_ms.iter().sum::<f64>() / step_reported_ms.len() as f64
+    };
+    let runner_mean_step_ms = if step_runner_ms.is_empty() {
+        0.0
+    } else {
+        step_runner_ms.iter().sum::<f64>() / step_runner_ms.len() as f64
+    };
+    let mut sorted_runner = step_runner_ms.to_vec();
+    sorted_runner.sort_by(|a, b| a.total_cmp(b));
+    let runner_step_ms_p50 = percentile(&sorted_runner, 0.50);
+    let runner_step_ms_p95 = percentile(&sorted_runner, 0.95);
+
+    MissionResult {
+        id: mission.entry.id.clone(),
+        mission_id: mission.entry.mission_id,
+        name_zh: mission.entry.name_zh.clone(),
+        name_en: mission.entry.name_en.clone(),
+        planet: mission.entry.planet.clone(),
+        patch: mission.entry.patch.clone(),
+        category: mission.entry.category.clone(),
+        mission_type: mission.entry.mission_type,
+        time_limit_sec: mission.entry.time_limit_sec,
+        duty_action: mission.entry.duty_action.action,
+        total_duty_charges: mission.entry.duty_action.total_charges,
+        crafter_profile: mission.resolved_profile_key.clone(),
+        splendorous_good_bonus: mission.splendorous_good_bonus,
+        supported: true,
+        unsupported_reason: None,
+        episodes_run: n,
+        mission_completion_rate,
+        intermediate_block_rate,
+        out_of_supply_rate,
+        all_max_quality_rate,
+        attempted_crafts_mean,
+        completed_crafts_mean,
+        total_completed_crafts_mean,
+        max_quality_crafts_mean,
+        cumulative_quality_ratio_sum_mean,
+        final_mean_quality_ratio,
+        per_craft_max_quality_rates,
+        per_craft_duty_charges_spent_mean,
+        duty_charges_spent_mean,
+        duty_charges_wasted_mean,
+        supply_consumed_mean,
+        timeout_aborted_crafts_mean,
+        timeout_abort_rate,
+        mean_mission_elapsed_sec,
+        mean_craft_sim_seconds,
+        mean_craft_steps,
+        gcd_overrun_seconds_mean,
+        realtime_adjusted_completed_crafts_mean,
+        realtime_adjusted_max_quality_crafts_mean,
+        realtime_adjusted_quality_sum_mean,
+        step_ms_mean,
+        runner_mean_step_ms,
+        runner_step_ms_p50,
+        runner_step_ms_p95,
+        macro_cache_hits,
+        macro_cache_misses,
+        macro_skipped_actions_mean,
+        illegal_count,
+        timeout_count,
+        max_steps_hits,
+        peak_rss_mib: 0.0,
+        cpu_core_ms_per_mission: 0.0,
+        cpu_pct: 0.0,
+        max_threads: 0,
+        episodes,
+    }
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
+fn summarize_group(items: &[&MissionResult]) -> MissionGroupSummary {
+    let mission_count = items.len();
+    let sup: Vec<&&MissionResult> = items.iter().filter(|m| m.supported).collect();
+    let supported_count = sup.len();
+    let unsupported_count = mission_count - supported_count;
+    let sf = supported_count.max(1) as f64;
+
+    let mean_of = |f: fn(&MissionResult) -> f64| -> f64 {
+        if supported_count == 0 {
+            0.0
+        } else {
+            sup.iter().map(|m| f(m)).sum::<f64>() / sf
+        }
+    };
+
+    MissionGroupSummary {
+        mission_count,
+        supported_count,
+        unsupported_count,
+        mean_mission_completion_rate: mean_of(|m| m.mission_completion_rate),
+        mean_intermediate_block_rate: mean_of(|m| m.intermediate_block_rate),
+        mean_all_max_quality_rate: mean_of(|m| m.all_max_quality_rate),
+        mean_completed_crafts: mean_of(|m| m.completed_crafts_mean),
+        mean_max_quality_crafts: mean_of(|m| m.max_quality_crafts_mean),
+        mean_cumulative_quality_ratio_sum: mean_of(|m| m.cumulative_quality_ratio_sum_mean),
+        mean_timeout_abort_rate: mean_of(|m| m.timeout_abort_rate),
+        mean_duty_charges_wasted: mean_of(|m| m.duty_charges_wasted_mean),
+        mean_gcd_overrun_seconds: mean_of(|m| m.gcd_overrun_seconds_mean),
+        mean_realtime_adjusted_completed_crafts: mean_of(|m| {
+            m.realtime_adjusted_completed_crafts_mean
+        }),
+        mean_realtime_adjusted_max_quality_crafts: mean_of(|m| {
+            m.realtime_adjusted_max_quality_crafts_mean
+        }),
+        mean_realtime_adjusted_quality_sum: mean_of(|m| m.realtime_adjusted_quality_sum_mean),
+        max_peak_rss_mib: items
+            .iter()
+            .map(|m| m.peak_rss_mib)
+            .fold(0.0f64, f64::max),
+        total_cpu_core_ms: items.iter().map(|m| m.cpu_core_ms_per_mission).sum(),
+        max_threads: items.iter().map(|m| m.max_threads).max().unwrap_or(0),
+    }
+}
+
+fn build_mission_summary(per_mission: &[MissionResult]) -> MissionReportSummary {
+    let refs: Vec<&MissionResult> = per_mission.iter().collect();
+    let overall = summarize_group(&refs);
+
+    let mut cat_groups: BTreeMap<String, Vec<&MissionResult>> = BTreeMap::new();
+    let mut type_groups: BTreeMap<String, Vec<&MissionResult>> = BTreeMap::new();
+    for m in per_mission {
+        cat_groups.entry(m.category.clone()).or_default().push(m);
+        type_groups
+            .entry(m.mission_type.as_str().to_string())
+            .or_default()
+            .push(m);
+    }
+
+    let by_category = cat_groups
+        .into_iter()
+        .map(|(k, v)| (k, summarize_group(&v)))
+        .collect();
+    let by_mission_type = type_groups
+        .into_iter()
+        .map(|(k, v)| (k, summarize_group(&v)))
+        .collect();
+
+    MissionReportSummary {
+        overall,
+        by_category,
+        by_mission_type,
+    }
+}

@@ -1,10 +1,13 @@
-use anyhow::{Context, Result};
-use clap::Parser;
+use anyhow::{Context, Result, anyhow};
+use clap::{Parser, ValueEnum};
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
 use bench_runner::evaluator::{RunConfig, run_benchmark};
+use bench_runner::mission::{
+    MissionPolicy, MissionRunConfig, TimingModelKind, run_mission_benchmark,
+};
 use bench_runner::sim::OrbModelOverride;
 
 fn parse_u64_hex_or_dec(s: &str) -> Result<u64, String> {
@@ -21,21 +24,35 @@ fn parse_u64_hex_or_dec(s: &str) -> Result<u64, String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum BenchMode {
+    Single,
+    Mission,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "bench-runner",
-    about = "Unified authoritative FF14 2.x-7.x crafting solver benchmark evaluator (NDJSON v1)"
+    about = "Unified authoritative FF14 2.x-7.x crafting solver benchmark evaluator (NDJSON v1/v2)"
 )]
 struct Cli {
-    /// Path to dataset JSON (e.g. dataset/recipes_2x_to_7x.json)
-    #[arg(long)]
-    dataset: PathBuf,
+    /// Benchmark evaluation mode (defaults to 'mission' when --mission-dataset is given, otherwise 'single')
+    #[arg(long, value_enum)]
+    mode: Option<BenchMode>,
 
-    /// Crafter stat profile group or key (e.g. era_bis or current_lv100)
+    /// Path to single-craft dataset JSON (e.g. dataset/recipes_2x_to_7x.json)
+    #[arg(long)]
+    dataset: Option<PathBuf>,
+
+    /// Path to Cosmic Exploration mission dataset JSON (e.g. dataset/cosmic_missions_7x.json)
+    #[arg(long)]
+    mission_dataset: Option<PathBuf>,
+
+    /// Crafter stat profile group or key (e.g. era_bis, current_lv100, current_lv100_175tool, budget_no_potion)
     #[arg(long, default_value = "era_bis")]
     profile: String,
 
-    /// Shell command to launch the NDJSON v1 solver adapter
+    /// Shell command to launch the NDJSON solver adapter
     #[arg(long)]
     solver_cmd: String,
 
@@ -47,13 +64,29 @@ struct Cli {
     #[arg(long)]
     solver_label: String,
 
-    /// Episodes per non-expert recipe
+    /// Episodes per non-expert recipe (single-craft mode)
     #[arg(long, default_value_t = 20)]
     episodes_normal: usize,
 
-    /// Episodes per expert recipe
+    /// Episodes per expert recipe (single-craft mode)
     #[arg(long, default_value_t = 50)]
     episodes_expert: usize,
+
+    /// Episodes per Cosmic mission (mission mode)
+    #[arg(long, default_value_t = 50)]
+    episodes_mission: usize,
+
+    /// Optional per-craft duty action charge cap in single-craft mode (truncates stellar_steady_hand_charges & material_miracle_charges to min(original, cap))
+    #[arg(long)]
+    duty_charge_cap: Option<u8>,
+
+    /// Mission timing model (standard_live = 2.2s/3.2s + 5s UI, ideal_gcd = 2.0s/3.0s + 3s UI)
+    #[arg(long, value_enum, default_value_t = TimingModelKind::StandardLive)]
+    timing_model: TimingModelKind,
+
+    /// Mission charge/context policy (auto|native|passthrough|even_cap|cap_first|cap_second|zero_duty)
+    #[arg(long, value_enum, default_value_t = MissionPolicy::Auto)]
+    mission_policy: MissionPolicy,
 
     /// Per-step decision time budget in milliseconds (step mode)
     #[arg(long, default_value_t = 50)]
@@ -67,13 +100,17 @@ struct Cli {
     #[arg(long, default_value_t = 4)]
     threads: usize,
 
-    /// Spawn and terminate an isolated adapter process for every recipe
+    /// Spawn and terminate an isolated adapter process for every recipe / mission
     #[arg(long, default_value_t = false)]
     isolate_per_recipe: bool,
 
-    /// Comma-separated list of recipe IDs to evaluate (defaults to all)
+    /// Comma-separated list of recipe IDs to evaluate (single-craft mode)
     #[arg(long, value_delimiter = ',')]
     only_recipes: Option<Vec<String>>,
+
+    /// Comma-separated list of mission IDs or unit tags (e.g. U1067,U1396) to evaluate (mission mode)
+    #[arg(long, value_delimiter = ',')]
+    only_missions: Option<Vec<String>>,
 
     /// Output JSON path
     #[arg(long)]
@@ -91,11 +128,11 @@ struct Cli {
     #[arg(long, default_value = "{}")]
     solver_args: String,
 
-    /// Maximum step limit per episode (safety guard against infinite loops; default 250)
+    /// Maximum step limit per craft (safety guard against infinite loops; default 250)
     #[arg(long, default_value_t = 250)]
     max_steps: u16,
 
-    /// Timeout for episode_start preparation in milliseconds
+    /// Timeout for episode_start / mission_start preparation in milliseconds
     #[arg(long, default_value_t = 60000)]
     prepare_timeout_ms: u64,
 
@@ -136,72 +173,153 @@ struct Cli {
     orb_model_override: OrbModelOverride,
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
-    let solver_args: Value = serde_json::from_str(&cli.solver_args)
-        .with_context(|| format!("invalid JSON for --solver-args: {}", cli.solver_args))?;
-
-    let cfg = RunConfig {
-        dataset_path: cli.dataset,
-        profile: cli.profile,
-        solver_cmd: cli.solver_cmd,
-        solver_id: cli.solver_id,
-        solver_label: cli.solver_label,
-        episodes_normal: cli.episodes_normal,
-        episodes_expert: cli.episodes_expert,
-        budget_ms: cli.budget_ms,
-        macro_budget_ms: cli.macro_budget_ms,
-        prepare_timeout_ms: cli.prepare_timeout_ms,
-        step_timeout_grace_ms: cli.step_timeout_grace_ms,
-        macro_timeout_grace_ms: cli.macro_timeout_grace_ms,
-        hello_timeout_ms: cli.hello_timeout_ms,
-        threads: cli.threads,
-        max_sims: cli.max_sims,
-        seed: cli.seed,
-        solver_args,
-        isolate_per_recipe: cli.isolate_per_recipe,
-        only_recipes: cli.only_recipes,
-        max_steps: cli.max_steps,
-        sample_interval_ms: cli.sample_interval_ms,
-        force_specialist: cli.specialist,
-        condition_model_override: cli.condition_model_override,
-        env_salt: cli.env_salt,
-        random_env_salt: cli.random_env_salt,
-        orb_model_override: cli.orb_model_override,
-    };
-
-    let report = run_benchmark(&cfg)?;
-
-    if let Some(parent) = cli.out.parent()
+fn write_json_output<T: serde::Serialize>(out: &PathBuf, report: &T) -> Result<()> {
+    if let Some(parent) = out.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create output directory: {}", parent.display()))?;
     }
-    let json = serde_json::to_string_pretty(&report)?;
-    fs::write(&cli.out, json)
-        .with_context(|| format!("failed to write output JSON: {}", cli.out.display()))?;
+    let json = serde_json::to_string_pretty(report)?;
+    fs::write(out, json)
+        .with_context(|| format!("failed to write output JSON: {}", out.display()))?;
+    Ok(())
+}
 
-    let ov = &report.summary.overall;
-    eprintln!(
-        "[bench-runner] {} ({:?}) done in {:.1}ms | supported={}/{} (effective={}, broken={}) | comp={:.1}% | target={:.1}% | any_tier={:.1}% | max_steps={} (hits={}) | orb={} | peak_rss={:.1}MiB | cpu={:.1}ms -> {}",
-        report.meta.solver_id,
-        report.meta.solver_mode,
-        report.meta.total_wall_ms,
-        ov.supported_count,
-        ov.recipe_count,
-        ov.recipes_effective_supported,
-        ov.recipes_broken,
-        ov.mean_completion_rate * 100.0,
-        ov.mean_target_success_rate * 100.0,
-        ov.mean_any_tier_rate * 100.0,
-        report.meta.max_steps,
-        ov.total_max_steps_hits,
-        report.meta.orb_model_override.as_str(),
-        report.meta.global_peak_rss_mib,
-        report.meta.total_cpu_core_ms,
-        cli.out.display(),
-    );
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let solver_args: Value = serde_json::from_str(&cli.solver_args)
+        .with_context(|| format!("invalid JSON for --solver-args: {}", cli.solver_args))?;
+
+    let effective_mode = match cli.mode {
+        Some(m) => m,
+        None => {
+            if cli.mission_dataset.is_some() {
+                BenchMode::Mission
+            } else {
+                BenchMode::Single
+            }
+        }
+    };
+
+    match effective_mode {
+        BenchMode::Single => {
+            let dataset_path = cli.dataset.ok_or_else(|| {
+                anyhow!("single-craft mode requires --dataset <path> (or pass --mission-dataset for mission mode)")
+            })?;
+            let cfg = RunConfig {
+                dataset_path,
+                profile: cli.profile,
+                solver_cmd: cli.solver_cmd,
+                solver_id: cli.solver_id,
+                solver_label: cli.solver_label,
+                episodes_normal: cli.episodes_normal,
+                episodes_expert: cli.episodes_expert,
+                budget_ms: cli.budget_ms,
+                macro_budget_ms: cli.macro_budget_ms,
+                prepare_timeout_ms: cli.prepare_timeout_ms,
+                step_timeout_grace_ms: cli.step_timeout_grace_ms,
+                macro_timeout_grace_ms: cli.macro_timeout_grace_ms,
+                hello_timeout_ms: cli.hello_timeout_ms,
+                threads: cli.threads,
+                max_sims: cli.max_sims,
+                seed: cli.seed,
+                solver_args,
+                isolate_per_recipe: cli.isolate_per_recipe,
+                only_recipes: cli.only_recipes,
+                max_steps: cli.max_steps,
+                sample_interval_ms: cli.sample_interval_ms,
+                force_specialist: cli.specialist,
+                condition_model_override: cli.condition_model_override,
+                env_salt: cli.env_salt,
+                random_env_salt: cli.random_env_salt,
+                orb_model_override: cli.orb_model_override,
+                duty_charge_cap: cli.duty_charge_cap,
+            };
+
+            let report = run_benchmark(&cfg)?;
+            write_json_output(&cli.out, &report)?;
+
+            let ov = &report.summary.overall;
+            eprintln!(
+                "[bench-runner] {} ({:?}) done in {:.1}ms | supported={}/{} (effective={}, broken={}) | comp={:.1}% | target={:.1}% | any_tier={:.1}% | max_steps={} (hits={}) | orb={} | duty_cap={:?} | peak_rss={:.1}MiB | cpu={:.1}ms -> {}",
+                report.meta.solver_id,
+                report.meta.solver_mode,
+                report.meta.total_wall_ms,
+                ov.supported_count,
+                ov.recipe_count,
+                ov.recipes_effective_supported,
+                ov.recipes_broken,
+                ov.mean_completion_rate * 100.0,
+                ov.mean_target_success_rate * 100.0,
+                ov.mean_any_tier_rate * 100.0,
+                report.meta.max_steps,
+                ov.total_max_steps_hits,
+                report.meta.orb_model_override.as_str(),
+                report.meta.duty_charge_cap,
+                report.meta.global_peak_rss_mib,
+                report.meta.total_cpu_core_ms,
+                cli.out.display(),
+            );
+        }
+        BenchMode::Mission => {
+            let mission_dataset_path = cli.mission_dataset.ok_or_else(|| {
+                anyhow!("mission mode requires --mission-dataset <path>")
+            })?;
+            let cfg = MissionRunConfig {
+                mission_dataset_path,
+                profile: cli.profile,
+                timing_model: cli.timing_model,
+                mission_policy: cli.mission_policy,
+                solver_cmd: cli.solver_cmd,
+                solver_id: cli.solver_id,
+                solver_label: cli.solver_label,
+                episodes_mission: cli.episodes_mission,
+                budget_ms: cli.budget_ms,
+                macro_budget_ms: cli.macro_budget_ms,
+                prepare_timeout_ms: cli.prepare_timeout_ms,
+                step_timeout_grace_ms: cli.step_timeout_grace_ms,
+                macro_timeout_grace_ms: cli.macro_timeout_grace_ms,
+                hello_timeout_ms: cli.hello_timeout_ms,
+                threads: cli.threads,
+                max_sims: cli.max_sims,
+                seed: cli.seed,
+                solver_args,
+                isolate_per_mission: cli.isolate_per_recipe,
+                only_missions: cli.only_missions,
+                max_steps: cli.max_steps,
+                sample_interval_ms: cli.sample_interval_ms,
+                force_specialist: cli.specialist,
+                condition_model_override: cli.condition_model_override,
+                env_salt: cli.env_salt,
+                random_env_salt: cli.random_env_salt,
+                orb_model_override: cli.orb_model_override,
+            };
+
+            let report = run_mission_benchmark(&cfg)?;
+            write_json_output(&cli.out, &report)?;
+
+            let ov = &report.summary.overall;
+            eprintln!(
+                "[bench-runner:mission] {} ({:?}, policy={}, timing={}, profile={}) done in {:.1}ms | supported={}/{} | comp={:.1}% | maxq_crafts={:.2} | rt_maxq={:.2} | overrun={:.2}s | peak_rss={:.1}MiB | cpu={:.1}ms -> {}",
+                report.meta.solver_id,
+                report.meta.solver_mode,
+                report.meta.mission_policy_effective.as_str(),
+                report.meta.timing_model.as_str(),
+                report.meta.profile,
+                report.meta.total_wall_ms,
+                ov.supported_count,
+                ov.mission_count,
+                ov.mean_mission_completion_rate * 100.0,
+                ov.mean_max_quality_crafts,
+                ov.mean_realtime_adjusted_max_quality_crafts,
+                ov.mean_gcd_overrun_seconds,
+                report.meta.global_peak_rss_mib,
+                report.meta.total_cpu_core_ms,
+                cli.out.display(),
+            );
+        }
+    }
 
     Ok(())
 }

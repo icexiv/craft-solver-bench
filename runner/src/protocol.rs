@@ -6,6 +6,114 @@ use crate::sim::{Action, CrafterSpec, RecipeSpec, SimState};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+// ---------------- Capabilities & Mission v2 Context ----------------
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SolverCapabilities {
+    #[serde(default)]
+    pub mission_context: bool,
+    #[serde(default)]
+    pub time_budget_aware: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionTimingParams {
+    pub model_name: String,
+    pub buff_sec: f64,
+    pub action_sec: f64,
+    pub craft_overhead_sec: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolSupplyItem {
+    pub item_id: u32,
+    pub name_en: String,
+    pub name_zh: String,
+    pub initial_qty: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolDeliverable {
+    pub item_id: u32,
+    pub name_en: String,
+    pub name_zh: String,
+    pub required_qty: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolIngredient {
+    pub item_id: u32,
+    pub name_en: String,
+    pub name_zh: String,
+    pub amount: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolMissionRecipeEntry {
+    pub role: String,
+    pub item_id: u32,
+    pub amount_result: u32,
+    pub ingredients: Vec<ProtocolIngredient>,
+    pub case: ProtocolCase,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProtocolMissionSpec {
+    pub id: String,
+    pub mission_id: u32,
+    pub name_zh: String,
+    pub name_en: String,
+    pub planet: String,
+    pub patch: String,
+    pub category: String,
+    pub mission_type: String,
+    pub time_limit_sec: u32,
+    pub duty_action: String,
+    pub total_duty_charges: u8,
+    pub supply_items: Vec<ProtocolSupplyItem>,
+    pub deliverables: Vec<ProtocolDeliverable>,
+    pub recipes: Vec<ProtocolMissionRecipeEntry>,
+    pub timing_model: MissionTimingParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionContext {
+    pub mission_id: String,
+    pub mission_unit_id: u32,
+    pub mission_episode_idx: usize,
+    pub craft_attempt_idx: usize,
+    pub recipe_role: String,
+    pub recipe_id: u32,
+    pub remaining_supply: BTreeMap<u32, u32>,
+    pub inventory: BTreeMap<u32, u32>,
+    pub remaining_duty_charges: u8,
+    pub duty_action: String,
+    pub total_duty_charges: u8,
+    pub time_limit_sec: u32,
+    pub mission_elapsed_sec: f64,
+    pub time_remaining_sec: Option<f64>,
+    pub completed_crafts: u32,
+    pub max_quality_crafts: u32,
+    pub deliverables_completed: u32,
+    pub deliverables_required: u32,
+    pub timing_model: MissionTimingParams,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionEndSummaryPayload {
+    pub deliverables_completed: u32,
+    pub deliverables_required: u32,
+    pub attempted_crafts: u32,
+    pub completed_crafts: u32,
+    pub max_quality_crafts: u32,
+    pub cumulative_quality_ratio_sum: f64,
+    pub timeout_aborted_crafts: u32,
+    pub duty_charges_spent: u8,
+    pub duty_charges_wasted: u8,
+    pub mission_elapsed_sec: f64,
+    pub gcd_overrun_seconds: f64,
+}
+
 // ---------------- Case structures (SPEC.md Section 2) ----------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,12 +317,35 @@ pub struct SolveMacroReq<'a> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct MissionStartReq<'a> {
+    pub op: &'static str,
+    pub req_id: u64,
+    pub mission_episode_id: &'a str,
+    pub mission_id: &'a str,
+    pub mission_unit_id: u32,
+    pub mission_spec: &'a ProtocolMissionSpec,
+    pub mission_seed: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MissionEndReq<'a> {
+    pub op: &'static str,
+    pub req_id: u64,
+    pub mission_episode_id: &'a str,
+    pub mission_id: &'a str,
+    pub outcome: &'a str,
+    pub summary: &'a MissionEndSummaryPayload,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct EpisodeStartReq<'a> {
     pub op: &'static str,
     pub req_id: u64,
     pub episode_id: &'a str,
     pub case: &'a ProtocolCase,
     pub episode_seed: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission_context: Option<&'a MissionContext>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -225,6 +356,8 @@ pub struct StepReq<'a> {
     pub budget_ms: u64,
     pub state: ProtocolState,
     pub legal_actions: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mission_context: Option<&'a MissionContext>,
 }
 
 impl<'a> StepReq<'a> {
@@ -235,6 +368,17 @@ impl<'a> StepReq<'a> {
         state: &SimState,
         legal: &[Action],
     ) -> Self {
+        Self::new_with_mission_context(req_id, episode_id, budget_ms, state, legal, None)
+    }
+
+    pub fn new_with_mission_context(
+        req_id: u64,
+        episode_id: &'a str,
+        budget_ms: u64,
+        state: &SimState,
+        legal: &[Action],
+        mission_context: Option<&'a MissionContext>,
+    ) -> Self {
         Self {
             op: "step",
             req_id,
@@ -242,6 +386,7 @@ impl<'a> StepReq<'a> {
             budget_ms,
             state: ProtocolState::from_sim(state),
             legal_actions: legal.iter().map(|a| a.as_str()).collect(),
+            mission_context,
         }
     }
 }
@@ -284,6 +429,30 @@ pub struct HelloResp {
     pub supported_actions: Vec<String>,
     #[serde(default)]
     pub version: String,
+    #[serde(default)]
+    pub capabilities: SolverCapabilities,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MissionStartResp {
+    #[serde(default)]
+    pub req_id: Option<u64>,
+    pub ok: bool,
+    #[serde(default = "default_true")]
+    pub supported: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MissionEndResp {
+    #[serde(default)]
+    pub req_id: Option<u64>,
+    pub ok: bool,
     #[serde(default)]
     pub error: Option<String>,
 }

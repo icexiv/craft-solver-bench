@@ -46,6 +46,7 @@ pub struct RunConfig {
     pub env_salt: Option<u64>,
     pub random_env_salt: bool,
     pub orb_model_override: OrbModelOverride,
+    pub duty_charge_cap: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +83,8 @@ pub struct ReportMeta {
     pub seed_isolation: String,
     pub env_salt_mode: String,
     pub orb_model_override: OrbModelOverride,
+    #[serde(default)]
+    pub duty_charge_cap: Option<u8>,
     pub budget_ms: u64,
     pub macro_budget_ms: u64,
     pub threads: usize,
@@ -228,6 +231,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
         force_specialist: cfg.force_specialist,
         condition_model_override: cfg.condition_model_override.clone(),
         orb_model_override: cfg.orb_model_override,
+        duty_charge_cap: cfg.duty_charge_cap,
     };
 
     let mut cases: Vec<ResolvedCase> = Vec::new();
@@ -422,6 +426,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
         seed_isolation: SEED_ISOLATION_SCHEME.to_string(),
         env_salt_mode,
         orb_model_override: cfg.orb_model_override,
+        duty_charge_cap: cfg.duty_charge_cap,
         budget_ms: cfg.budget_ms,
         macro_budget_ms: cfg.macro_budget_ms,
         threads: cfg.threads,

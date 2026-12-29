@@ -481,6 +481,7 @@ fn test_load_real_dataset_all_56_recipes_both_profiles() {
             force_specialist: false,
             condition_model_override: None,
             orb_model_override: OrbModelOverride::Dataset,
+            duty_charge_cap: None,
         };
         for (idx, r) in ds.recipes.iter().enumerate() {
             let resolved = ds
@@ -502,6 +503,7 @@ fn test_load_real_dataset_all_56_recipes_both_profiles() {
         force_specialist: false,
         condition_model_override: None,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
     let ww = ds
         .recipes
@@ -622,6 +624,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
 
     let report = run_benchmark(&cfg).expect("macro benchmark failed");
@@ -718,6 +721,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
 
     let report = run_benchmark(&cfg).expect("step benchmark failed");
@@ -940,6 +944,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
     let report_fixed = run_benchmark(&cfg_fixed).expect("fixed salt run failed");
     assert_eq!(report_fixed.meta.seed_isolation, SEED_ISOLATION_SCHEME);
@@ -1030,6 +1035,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
     let report_step = run_benchmark(&cfg_step).expect("loop-step benchmark failed");
     assert_eq!(report_step.meta.max_steps, 5);
@@ -1077,6 +1083,7 @@ fn test_orb_model_override_dataset_vs_community() {
         force_specialist: false,
         condition_model_override: None,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
     let opts_community = CaseResolutionOptions {
         profile: "era_bis".to_string(),
@@ -1084,6 +1091,7 @@ fn test_orb_model_override_dataset_vs_community() {
         force_specialist: false,
         condition_model_override: None,
         orb_model_override: OrbModelOverride::Community,
+        duty_charge_cap: None,
     };
 
     let mut std_overridden = 0usize;
@@ -1358,6 +1366,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
 
     let rep = run_benchmark(&cfg_macro).expect("broken macro test failed");
@@ -1641,6 +1650,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
 
     let rep = run_benchmark(&cfg).expect("macro edge benchmark failed");
@@ -1727,6 +1737,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
     let rep_bad = run_benchmark(&cfg_bad).expect("bad-reqid run failed");
     assert_eq!(rep_bad.per_recipe[0].illegal_count, 2);
@@ -1876,6 +1887,7 @@ for line in sys.stdin:
         env_salt: None,
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
+        duty_charge_cap: None,
     };
     let rep = run_benchmark(&cfg).expect("mock-timeout benchmark failed");
     let r = &rep.per_recipe[0];

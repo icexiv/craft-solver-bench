@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use crate::protocol::{
     EpisodeEndReq, EpisodeEndResp, EpisodeStartReq, EpisodeStartResp, HelloReq, HelloResp,
-    PROTOCOL_VERSION, ProtocolCase, ShutdownReq, ShutdownResp, SolveMacroReq, SolveMacroResp,
-    StepReq, StepResp,
+    MissionContext, MissionEndReq, MissionEndResp, MissionEndSummaryPayload, MissionStartReq,
+    MissionStartResp, PROTOCOL_VERSION, ProtocolCase, ProtocolMissionSpec, ShutdownReq,
+    ShutdownResp, SolveMacroReq, SolveMacroResp, SolverCapabilities, StepReq, StepResp,
 };
 
 #[derive(Debug)]
@@ -156,6 +157,7 @@ impl SolverClient {
                 device: "cpu".to_string(),
                 supported_actions: Vec::new(),
                 version: String::new(),
+                capabilities: SolverCapabilities::default(),
                 error: None,
             },
         };
@@ -269,6 +271,68 @@ impl SolverClient {
         Ok(resp)
     }
 
+    pub fn mission_start(
+        &mut self,
+        req_id: u64,
+        mission_episode_id: &str,
+        mission_id: &str,
+        mission_unit_id: u32,
+        mission_spec: &ProtocolMissionSpec,
+        mission_seed: u64,
+        timeout_ms: u64,
+    ) -> std::result::Result<MissionStartResp, RpcError> {
+        let req = MissionStartReq {
+            op: "mission_start",
+            req_id,
+            mission_episode_id,
+            mission_id,
+            mission_unit_id,
+            mission_spec,
+            mission_seed,
+        };
+        let resp: MissionStartResp = self.rpc(&req, Duration::from_millis(timeout_ms))?;
+        if resp.req_id != Some(req_id) {
+            return Err(RpcError::Protocol(format!(
+                "mismatched req_id in mission_start: expected {req_id}, got {:?}",
+                resp.req_id
+            )));
+        }
+        Ok(resp)
+    }
+
+    pub fn mission_end(
+        &mut self,
+        req_id: u64,
+        mission_episode_id: &str,
+        mission_id: &str,
+        outcome: &str,
+        summary: &MissionEndSummaryPayload,
+        timeout_ms: u64,
+    ) -> std::result::Result<MissionEndResp, RpcError> {
+        let req = MissionEndReq {
+            op: "mission_end",
+            req_id,
+            mission_episode_id,
+            mission_id,
+            outcome,
+            summary,
+        };
+        let resp: MissionEndResp = self.rpc(&req, Duration::from_millis(timeout_ms))?;
+        if resp.req_id != Some(req_id) {
+            return Err(RpcError::Protocol(format!(
+                "mismatched req_id in mission_end: expected {req_id}, got {:?}",
+                resp.req_id
+            )));
+        }
+        if !resp.ok {
+            return Err(RpcError::Protocol(format!(
+                "mission_end returned ok=false (error={:?})",
+                resp.error
+            )));
+        }
+        Ok(resp)
+    }
+
     pub fn episode_start(
         &mut self,
         req_id: u64,
@@ -277,12 +341,25 @@ impl SolverClient {
         episode_seed: u64,
         timeout_ms: u64,
     ) -> std::result::Result<EpisodeStartResp, RpcError> {
+        self.episode_start_with_context(req_id, episode_id, case, episode_seed, None, timeout_ms)
+    }
+
+    pub fn episode_start_with_context(
+        &mut self,
+        req_id: u64,
+        episode_id: &str,
+        case: &ProtocolCase,
+        episode_seed: u64,
+        mission_context: Option<&MissionContext>,
+        timeout_ms: u64,
+    ) -> std::result::Result<EpisodeStartResp, RpcError> {
         let req = EpisodeStartReq {
             op: "episode_start",
             req_id,
             episode_id,
             case,
             episode_seed,
+            mission_context,
         };
         let resp: EpisodeStartResp = self.rpc(&req, Duration::from_millis(timeout_ms))?;
         if resp.req_id != Some(req_id) {

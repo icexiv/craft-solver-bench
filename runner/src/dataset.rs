@@ -168,6 +168,8 @@ pub struct CaseResolutionOptions {
     pub condition_model_override: Option<String>,
     #[serde(default)]
     pub orb_model_override: OrbModelOverride,
+    #[serde(default)]
+    pub duty_charge_cap: Option<u8>,
 }
 
 impl DatasetFile {
@@ -230,6 +232,10 @@ impl DatasetFile {
             } else if da.action_id == 41269 || da.name_en.eq_ignore_ascii_case("Material Miracle") {
                 mm_charges = mm_charges.saturating_add(da.charges);
             }
+        }
+        if let Some(cap) = opts.duty_charge_cap {
+            ssh_charges = ssh_charges.min(cap);
+            mm_charges = mm_charges.min(cap);
         }
 
         let model_name = opts
