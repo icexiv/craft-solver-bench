@@ -1,0 +1,805 @@
+{
+  "captured_at_utc": "2026-12-29T08:08:04Z",
+  "xivapi_version": "a6763f1ad063eb10",
+  "xivapi_schema": "exdschema@2:rev:e773c41a90aed788cf4c1c48469fa85618ef01fb",
+  "missions": {
+    "31": {
+      "mission_id": 31,
+      "name_en": "EX+: High-quality Crafting Tools",
+      "level_group": 6,
+      "time_limit_sec": 420,
+      "silver_star_requirement": 560,
+      "gold_star_requirement": 880,
+      "todo_mode": 3,
+      "stage_score_thresholds": [
+        0
+      ],
+      "duty_action_id": 41269,
+      "duty_action_charges": 1,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 2
+        }
+      ],
+      "recipe_ids": [
+        36205,
+        36206
+      ],
+      "deliverables": [
+        {
+          "item_id": 48310,
+          "required_qty": 1
+        }
+      ],
+      "evalution_item_id": 48263
+    },
+    "586": {
+      "mission_id": 586,
+      "name_en": "EX+: Resin Crystal Refinement III",
+      "level_group": 6,
+      "time_limit_sec": 450,
+      "silver_star_requirement": 1000,
+      "gold_star_requirement": 1080,
+      "todo_mode": 3,
+      "stage_score_thresholds": [
+        0
+      ],
+      "duty_action_id": 41269,
+      "duty_action_charges": 1,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 1
+        }
+      ],
+      "recipe_ids": [
+        37005,
+        37006
+      ],
+      "deliverables": [
+        {
+          "item_id": 48842,
+          "required_qty": 1
+        }
+      ],
+      "evalution_item_id": 48753
+    },
+    "1065": {
+      "mission_id": 1065,
+      "name_en": "EX+: Renewable Fuel I",
+      "level_group": 6,
+      "time_limit_sec": 0,
+      "silver_star_requirement": 980,
+      "gold_star_requirement": 1080,
+      "todo_mode": 3,
+      "stage_score_thresholds": [
+        0
+      ],
+      "duty_action_id": 46843,
+      "duty_action_charges": 1,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 2
+        }
+      ],
+      "recipe_ids": [
+        37526,
+        37527
+      ],
+      "deliverables": [
+        {
+          "item_id": 49929,
+          "required_qty": 1
+        }
+      ],
+      "evalution_item_id": 49876
+    },
+    "1067": {
+      "mission_id": 1067,
+      "name_en": "EX+: Renewable Fuel III",
+      "level_group": 6,
+      "time_limit_sec": 480,
+      "silver_star_requirement": 1000,
+      "gold_star_requirement": 1080,
+      "todo_mode": 3,
+      "stage_score_thresholds": [
+        0
+      ],
+      "duty_action_id": 46843,
+      "duty_action_charges": 1,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 1
+        }
+      ],
+      "recipe_ids": [
+        37530,
+        37531
+      ],
+      "deliverables": [
+        {
+          "item_id": 49922,
+          "required_qty": 1
+        }
+      ],
+      "evalution_item_id": 49878
+    },
+    "582": {
+      "mission_id": 582,
+      "name_en": "EX: Habitation Improvement Plan II",
+      "level_group": 5,
+      "time_limit_sec": 0,
+      "silver_star_requirement": 850,
+      "gold_star_requirement": 1000,
+      "todo_mode": 4,
+      "stage_score_thresholds": [
+        400
+      ],
+      "duty_action_id": 41269,
+      "duty_action_charges": 1,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 2
+        }
+      ],
+      "recipe_ids": [
+        36999
+      ],
+      "deliverables": [
+        {
+          "item_id": 48806,
+          "required_qty": 0
+        }
+      ],
+      "evalution_item_id": 48806
+    },
+    "1060": {
+      "mission_id": 1060,
+      "name_en": "EX: Excavation Necessities",
+      "level_group": 5,
+      "time_limit_sec": 0,
+      "silver_star_requirement": 800,
+      "gold_star_requirement": 1000,
+      "todo_mode": 4,
+      "stage_score_thresholds": [
+        400
+      ],
+      "duty_action_id": 46843,
+      "duty_action_charges": 1,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 2
+        }
+      ],
+      "recipe_ids": [
+        37520
+      ],
+      "deliverables": [
+        {
+          "item_id": 49925,
+          "required_qty": 0
+        }
+      ],
+      "evalution_item_id": 49925
+    },
+    "1392": {
+      "mission_id": 1392,
+      "name_en": "EX+: Portable Weatherproof Supplies",
+      "level_group": 6,
+      "time_limit_sec": 0,
+      "silver_star_requirement": 1800,
+      "gold_star_requirement": 2000,
+      "todo_mode": 3,
+      "stage_score_thresholds": [
+        0
+      ],
+      "duty_action_id": 46843,
+      "duty_action_charges": 2,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 2
+        }
+      ],
+      "recipe_ids": [
+        37984
+      ],
+      "deliverables": [
+        {
+          "item_id": 52478,
+          "required_qty": 2
+        }
+      ],
+      "evalution_item_id": 52478
+    },
+    "1395": {
+      "mission_id": 1395,
+      "name_en": "Master: Heavy Machinery Fuel Refinement",
+      "level_group": 6,
+      "time_limit_sec": 300,
+      "silver_star_requirement": 0,
+      "gold_star_requirement": 0,
+      "todo_mode": 4,
+      "stage_score_thresholds": [
+        1000,
+        2500,
+        0
+      ],
+      "duty_action_id": 41269,
+      "duty_action_charges": 2,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 999
+        }
+      ],
+      "recipe_ids": [
+        38198
+      ],
+      "deliverables": [
+        {
+          "item_id": 52541,
+          "required_qty": 0
+        }
+      ],
+      "evalution_item_id": 52541
+    },
+    "1396": {
+      "mission_id": 1396,
+      "name_en": "Master: Potent Alchemical Compound Development",
+      "level_group": 6,
+      "time_limit_sec": 240,
+      "silver_star_requirement": 0,
+      "gold_star_requirement": 0,
+      "todo_mode": 4,
+      "stage_score_thresholds": [
+        1000,
+        2500,
+        0
+      ],
+      "duty_action_id": 46843,
+      "duty_action_charges": 4,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 999
+        }
+      ],
+      "recipe_ids": [
+        38199
+      ],
+      "deliverables": [
+        {
+          "item_id": 52542,
+          "required_qty": 0
+        }
+      ],
+      "evalution_item_id": 52542
+    },
+    "1397": {
+      "mission_id": 1397,
+      "name_en": "Master: Renewable Fuel Survey",
+      "level_group": 6,
+      "time_limit_sec": 420,
+      "silver_star_requirement": 0,
+      "gold_star_requirement": 0,
+      "todo_mode": 4,
+      "stage_score_thresholds": [
+        2000,
+        3500,
+        0
+      ],
+      "duty_action_id": 41269,
+      "duty_action_charges": 4,
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "initial_qty": 999
+        }
+      ],
+      "recipe_ids": [
+        38200
+      ],
+      "deliverables": [
+        {
+          "item_id": 52543,
+          "required_qty": 0
+        }
+      ],
+      "evalution_item_id": 52543
+    }
+  },
+  "recipes": {
+    "36205": {
+      "recipe_id": 36205,
+      "item_id": 48263,
+      "name_en": "Hardened Survey Plank",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 742,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 47,
+      "quality_factor": 149,
+      "durability_factor": 25,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 995,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 14900,
+      "can_hq": false,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "36206": {
+      "recipe_id": 36206,
+      "item_id": 48310,
+      "name_en": "Survey Spinning Wheel",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48263,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 743,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 95,
+      "quality_factor": 240,
+      "durability_factor": 75,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 995,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "37005": {
+      "recipe_id": 37005,
+      "item_id": 48753,
+      "name_en": "Reinforcement Supplies III",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 755,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 89,
+      "quality_factor": 230,
+      "durability_factor": 50,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1011,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 23000,
+      "can_hq": false,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "37006": {
+      "recipe_id": 37006,
+      "item_id": 48842,
+      "name_en": "Planetary Marble Resin",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48753,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 755,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 120,
+      "quality_factor": 323,
+      "durability_factor": 82,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1011,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 32300,
+      "can_hq": false,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "37526": {
+      "recipe_id": 37526,
+      "item_id": 49876,
+      "name_en": "Oizys Essentials",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 757,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 75,
+      "quality_factor": 210,
+      "durability_factor": 44,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1459,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 21000,
+      "can_hq": false,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "37527": {
+      "recipe_id": 37527,
+      "item_id": 49929,
+      "name_en": "Oizys Scrap Wood",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 49876,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 757,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 98,
+      "quality_factor": 279,
+      "durability_factor": 63,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1459,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true
+    },
+    "37530": {
+      "recipe_id": 37530,
+      "item_id": 49878,
+      "name_en": "Oizys Rarities",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 759,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 90,
+      "quality_factor": 230,
+      "durability_factor": 63,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1523,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 23000,
+      "can_hq": false,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "37531": {
+      "recipe_id": 37531,
+      "item_id": 49922,
+      "name_en": "Oizys Quasicoke",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 49878,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 759,
+      "class_job_level": 100,
+      "stars": 3,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 125,
+      "quality_factor": 335,
+      "durability_factor": 88,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1523,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 33500,
+      "can_hq": false,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": false
+    },
+    "36999": {
+      "recipe_id": 36999,
+      "item_id": 48806,
+      "name_en": "Enriching Lace Curtains",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 723,
+      "class_job_level": 100,
+      "stars": 2,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 42,
+      "quality_factor": 146,
+      "durability_factor": 82,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 627,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true
+    },
+    "37520": {
+      "recipe_id": 37520,
+      "item_id": 49925,
+      "name_en": "Excavator's Dust-filtering Mask",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 728,
+      "class_job_level": 100,
+      "stars": 2,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 97,
+      "quality_factor": 173,
+      "durability_factor": 88,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 499,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true
+    },
+    "37984": {
+      "recipe_id": 37984,
+      "item_id": 52478,
+      "name_en": "Flareproof Compact Parasol",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 771,
+      "class_job_level": 100,
+      "stars": 4,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 76,
+      "quality_factor": 211,
+      "durability_factor": 69,
+      "progress_divider": 170,
+      "quality_divider": 150,
+      "progress_modifier": 90,
+      "quality_modifier": 75,
+      "conditions_flag": 15,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": false,
+      "is_specialist_required": false,
+      "always_collectable": true
+    },
+    "38198": {
+      "recipe_id": 38198,
+      "item_id": 52541,
+      "name_en": "Heavy Machinery Biofuel",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 773,
+      "class_job_level": 100,
+      "stars": 4,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 78,
+      "quality_factor": 251,
+      "durability_factor": 75,
+      "progress_divider": 180,
+      "quality_divider": 180,
+      "progress_modifier": 100,
+      "quality_modifier": 100,
+      "conditions_flag": 1523,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true
+    },
+    "38199": {
+      "recipe_id": 38199,
+      "item_id": 52542,
+      "name_en": "Regrowth Formula Compounds",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 774,
+      "class_job_level": 100,
+      "stars": 4,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 69,
+      "quality_factor": 221,
+      "durability_factor": 57,
+      "progress_divider": 170,
+      "quality_divider": 150,
+      "progress_modifier": 90,
+      "quality_modifier": 75,
+      "conditions_flag": 995,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true
+    },
+    "38200": {
+      "recipe_id": 38200,
+      "item_id": 52543,
+      "name_en": "Auxesian Biocoke",
+      "job_id": 0,
+      "amount_result": 1,
+      "ingredients": [
+        {
+          "item_id": 48233,
+          "amount": 1
+        }
+      ],
+      "recipe_level": 775,
+      "class_job_level": 100,
+      "stars": 4,
+      "rlvl_difficulty": 10000,
+      "rlvl_quality": 10000,
+      "rlvl_durability": 80,
+      "progress_factor": 74,
+      "quality_factor": 263,
+      "durability_factor": 100,
+      "progress_divider": 170,
+      "quality_divider": 150,
+      "progress_modifier": 90,
+      "quality_modifier": 75,
+      "conditions_flag": 515,
+      "required_craftsmanship": 0,
+      "required_control": 0,
+      "required_quality": 0,
+      "can_hq": true,
+      "is_expert": true,
+      "is_specialist_required": false,
+      "always_collectable": true
+    }
+  }
+}

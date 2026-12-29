@@ -17,7 +17,9 @@ jobs:
           python-version: "3.12"
 
       - name: Validate dataset
-        run: python3 dataset/validate_dataset.py
+        run: |
+          python3 dataset/validate_dataset.py
+          python3 dataset/validate_cosmic_missions.py
 
       - name: Validate solvers/manifest.json
         run: |

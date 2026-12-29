@@ -1,0 +1,2020 @@
+{
+  "schema_version": "1.0.0",
+  "generated_at_utc": "2026-12-29T08:08:04Z",
+  "game_version": "7.55",
+  "mission_count": 10,
+  "recipe_count": 14,
+  "data_sources": {
+    "primary_exd_api": "https://v2.xivapi.com/api/sheet/",
+    "xivapi_version": "a6763f1ad063eb10",
+    "xivapi_schema": "exdschema@2:rev:e773c41a90aed788cf4c1c48469fa85618ef01fb",
+    "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/",
+    "local_craftzero_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+    "condition_probabilities": "r/ffxiv community expert table (gid=1704064263); cn_live_755 86/12/2% for non-expert 7.x with --orb-model-override community sensitivity toggle"
+  },
+  "condition_bit_definitions": {
+    "0": {
+      "mask": 1,
+      "name": "Normal"
+    },
+    "1": {
+      "mask": 2,
+      "name": "Good"
+    },
+    "2": {
+      "mask": 4,
+      "name": "Excellent"
+    },
+    "3": {
+      "mask": 8,
+      "name": "Poor"
+    },
+    "4": {
+      "mask": 16,
+      "name": "Centered"
+    },
+    "5": {
+      "mask": 32,
+      "name": "Sturdy"
+    },
+    "6": {
+      "mask": 64,
+      "name": "Pliant"
+    },
+    "7": {
+      "mask": 128,
+      "name": "Malleable"
+    },
+    "8": {
+      "mask": 256,
+      "name": "Primed"
+    },
+    "9": {
+      "mask": 512,
+      "name": "GoodOmen"
+    },
+    "10": {
+      "mask": 1024,
+      "name": "Robust"
+    }
+  },
+  "seed_protocol": {
+    "version": 2,
+    "scheme": "sha256_domain_separated_v2",
+    "prng": "splitmix64",
+    "master_seed": 20260755,
+    "domain_env": "mission-runner-env-v2:",
+    "domain_solver": "mission-solver-rng-v2:",
+    "default_env_salt": 5279139433698186802,
+    "default_env_salt_hex": "0x4943455849565632",
+    "episodes_per_mission": 100,
+    "per_attempt_seed_formula": "sha256(domain || env_salt_le || dataset_seed_le || mission_id_utf8 || ep_idx_le || craft_attempt_idx_le)[0..8]",
+    "episode_seeds": [
+      2652708975055239362,
+      14386473683647577033,
+      2652147499662938763,
+      16249445162256783920,
+      889783334085433712,
+      7751875630515885908,
+      13055440517900085068,
+      6021646405028772592,
+      15978752124458256029,
+      16827941076705463437,
+      7120596320563050348,
+      882270420223134883,
+      17069490184172584024,
+      17335726311833423476,
+      12783576432934919501,
+      6400734156355585693,
+      15875812587743314853,
+      5237941948099095919,
+      14780252244547102498,
+      18185160188272179353,
+      7055203803514393554,
+      6109150910636921846,
+      3679914771516224464,
+      279834074776021652,
+      16423734645479774685,
+      11469515127776250360,
+      16333789452641518294,
+      8556570484824443281,
+      2337908099336882707,
+      13228155214618231660,
+      14580481438700230364,
+      7586455687636739145,
+      16776358961368683951,
+      12325017451802808880,
+      17428501126449200200,
+      11084231800017557237,
+      5426401510266935089,
+      5853142898073682385,
+      10251306061393700429,
+      6134302168357429095,
+      4556104859537740615,
+      17280162190024776982,
+      18446715500691791565,
+      2197309602402807317,
+      1657868786683047369,
+      7469491836455390745,
+      16957589657925072457,
+      10693958670033490463,
+      8532202155729370095,
+      2902911637393327240,
+      16548097354018715415,
+      16126561041944174829,
+      3953205716134891313,
+      9984327106986900038,
+      16996542504468950551,
+      10732245903581975399,
+      6488416154541990911,
+      2289675647890599022,
+      1499465621519187092,
+      5770978702099855811,
+      626906496653718620,
+      8816889338089654720,
+      16261213342565312205,
+      633161829120399927,
+      13596376985440590520,
+      3990184274492133316,
+      12207203099137194481,
+      7600958109176644890,
+      4756255326842701674,
+      3281291843470529056,
+      17347937775522440487,
+      3033674800977341241,
+      956953484704740045,
+      11016498962759016563,
+      8971389441317001184,
+      11298923581428264797,
+      2393939708053154177,
+      11544311831260578666,
+      15224956777751551013,
+      3723777420017210565,
+      2725252021516161905,
+      4758864256347172445,
+      4525679415508256194,
+      3786067672569728822,
+      17498100937759593840,
+      7106778266860473352,
+      2751583049234232793,
+      15999719362413192491,
+      15431053868490703631,
+      12001877170504892035,
+      9184662674945022678,
+      12101192056869053648,
+      14229081199301205510,
+      16522922800859772113,
+      14264521254572839697,
+      13287824575615954827,
+      5876551387857883450,
+      8758442522575072331,
+      13297243923764807371,
+      13065609767171667851
+    ]
+  },
+  "timing_models": {
+    "standard_live": {
+      "buff_sec": 2.2,
+      "action_sec": 3.2,
+      "craft_overhead_sec": 5.0,
+      "description": "Default live-client pacing (2.2s buff/utility, 3.2s synth/touch, 5.0s per-craft UI open/settle overhead)."
+    },
+    "ideal_gcd": {
+      "buff_sec": 2.0,
+      "action_sec": 3.0,
+      "craft_overhead_sec": 3.0,
+      "description": "Theoretical zero-latency lower bound (2.0s buff/utility, 3.0s synth/touch, 3.0s per-craft UI overhead)."
+    }
+  },
+  "player_stat_profiles": {
+    "era_bis_7_1": {
+      "profile_group": "era_bis",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5425,
+      "control": 5195,
+      "cp": 747,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "bare_stats": {
+        "craftsmanship": 5425,
+        "control": 5098,
+        "cp": 628
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "control_bonus": 97,
+          "cp_bonus": 92
+        },
+        "potion": {
+          "item_id": 44169,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "cp_bonus": 27
+        }
+      },
+      "gear_notes": "7.1-7.21 era BiS + Rroneek Steak HQ + Cunning Craftsman's Tisane HQ (5425/5195/747, standard 1.5x Good)."
+    },
+    "era_bis_7_3": {
+      "profile_group": "era_bis",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5811,
+      "control": 5576,
+      "cp": 776,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "bare_stats": {
+        "craftsmanship": 5811,
+        "control": 5461,
+        "cp": 649
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "control_bonus": 115,
+          "cp_bonus": 100
+        },
+        "potion": {
+          "item_id": 44169,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "cp_bonus": 27
+        }
+      },
+      "gear_notes": "7.3-7.55 era BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ (5811/5576/776, standard 1.5x Good)."
+    },
+    "current_lv100_175tool": {
+      "profile_group": "current_lv100_175tool",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5811,
+      "control": 5576,
+      "cp": 776,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": true,
+      "bare_stats": {
+        "craftsmanship": 5811,
+        "control": 5461,
+        "cp": 649
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "control_bonus": 115,
+          "cp_bonus": 100
+        },
+        "potion": {
+          "item_id": 44169,
+          "name_en": "Cunning Craftsman's Tisane (HQ)",
+          "name_zh": "魔匠药液 (HQ)",
+          "cp_bonus": 27
+        }
+      },
+      "gear_notes": "7.55 Lv100 BiS + All i Pebre HQ + Cunning Craftsman's Tisane HQ + 1.75x Cosmic mainhand tool (5811/5576/776, splendorous_good_bonus=true)."
+    },
+    "budget_no_potion_7_1": {
+      "profile_group": "budget_no_potion",
+      "era": "7.1-7.21",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5425,
+      "control": 5195,
+      "cp": 720,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "bare_stats": {
+        "craftsmanship": 5425,
+        "control": 5098,
+        "cp": 628
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 44091,
+          "name_en": "Rroneek Steak (HQ)",
+          "name_zh": "犎牛牛排 (HQ)",
+          "control_bonus": 97,
+          "cp_bonus": 92
+        },
+        "potion": null
+      },
+      "gear_notes": "Derived strictly from era_bis_7_1 bare_stats + Rroneek Steak HQ with no potion (5425/5195/720)."
+    },
+    "budget_no_potion_7_3": {
+      "profile_group": "budget_no_potion",
+      "era": "7.3-7.55",
+      "expansion": "7.x",
+      "level": 100,
+      "craftsmanship": 5811,
+      "control": 5576,
+      "cp": 749,
+      "manipulation": true,
+      "specialist": false,
+      "splendorous_good_bonus": false,
+      "bare_stats": {
+        "craftsmanship": 5811,
+        "control": 5461,
+        "cp": 649
+      },
+      "consumables": {
+        "meal": {
+          "item_id": 46253,
+          "name_en": "All i Pebre (HQ)",
+          "name_zh": "椒麻鳗鱼 (HQ)",
+          "control_bonus": 115,
+          "cp_bonus": 100
+        },
+        "potion": null
+      },
+      "gear_notes": "Derived strictly from era_bis_7_3 bare_stats + All i Pebre HQ with no potion (5811/5576/749)."
+    }
+  },
+  "missions": [
+    {
+      "id": "dt_7_21_sinus_u31_chain_mm1",
+      "mission_id": 31,
+      "name_zh": "【高难+】补充优质制作工具",
+      "name_en": "EX+: High-quality Crafting Tools",
+      "planet": "憧憬湾",
+      "planet_en": "Sinus Ardorum",
+      "patch": "7.21",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "sequential_chain",
+      "mission_type": "fixed_chain",
+      "level_group": 6,
+      "time_limit_sec": 420,
+      "duty_action": {
+        "action": "material_miracle",
+        "protocol_action": "MaterialMiracle",
+        "action_id": 41269,
+        "name_en": "Material Miracle",
+        "name_zh": "奇迹之材",
+        "total_charges": 1
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 2
+        }
+      ],
+      "recipes": [
+        {
+          "role": "intermediate",
+          "id": "dt_7_21_sinus_u31_chain_mm1_r36205",
+          "recipe_id": 36205,
+          "item_id": 48263,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "宇宙探索用的硬化木板",
+          "name_en": "Hardened Survey Plank",
+          "patch": "7.21",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 742,
+          "rlvl": 742,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 4700,
+          "max_progress": 4700,
+          "max_quality": 14900,
+          "required_quality": 14900,
+          "min_quality": 14900,
+          "target_quality": 14900,
+          "initial_quality": 0,
+          "objective_type": "hard_threshold",
+          "grade_thresholds": {
+            "type": "hard_threshold",
+            "min_quality": 14900,
+            "target_quality": 14900,
+            "max_quality": 14900,
+            "fail_if_below_min": true,
+            "source": "XIVAPI v2 Recipe/36205.RequiredQuality"
+          },
+          "durability": 20,
+          "progress_factor": 47,
+          "quality_factor": 149,
+          "durability_factor": 25,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 5380,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": false,
+          "is_specialist_required": false,
+          "conditions_flag": 995,
+          "effective_conditions_flag": 995,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.32,
+            "Good": 0.04,
+            "Sturdy": 0.15,
+            "Pliant": 0.1,
+            "Malleable": 0.12,
+            "Primed": 0.15,
+            "GoodOmen": 0.12
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row46 (Moon EX+ Weather Pre)"
+        },
+        {
+          "role": "final",
+          "id": "dt_7_21_sinus_u31_chain_mm1_r36206",
+          "recipe_id": 36206,
+          "item_id": 48310,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48263,
+              "name_en": "Hardened Survey Plank",
+              "name_zh": "宇宙探索用的硬化木板",
+              "amount": 1
+            }
+          ],
+          "name_zh": "宇宙探索用的纺车",
+          "name_en": "Survey Spinning Wheel",
+          "patch": "7.21",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 743,
+          "rlvl": 743,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 9500,
+          "max_progress": 9500,
+          "max_quality": 24000,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 24000,
+          "initial_quality": 0,
+          "objective_type": "hq_max_quality",
+          "grade_thresholds": null,
+          "durability": 60,
+          "progress_factor": 95,
+          "quality_factor": 240,
+          "durability_factor": 75,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 5380,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 995,
+          "effective_conditions_flag": 995,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.32,
+            "Good": 0.04,
+            "Sturdy": 0.15,
+            "Pliant": 0.1,
+            "Malleable": 0.12,
+            "Primed": 0.15,
+            "GoodOmen": 0.12
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row47 (Moon EX+ Weather Main)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 532,
+          "item_id": 48310,
+          "name_en": "Survey Spinning Wheel",
+          "name_zh": "宇宙探索用的纺车",
+          "required_qty": 1
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 3,
+        "silver_star_requirement": 560,
+        "gold_star_requirement": 880,
+        "stage_score_thresholds": [
+          0
+        ],
+        "evalution_item_id": 48263,
+        "mission_text_en": "Craft the specified number of items with limited time and supplies.\nHigh-quality items will earn a higher score."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_1",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_1"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/31",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/36205",
+          "https://v2.xivapi.com/api/sheet/Recipe/36206"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.21 2-recipe sequential chain (D20 hard-threshold intermediate -> D60 HQ final) sharing 1 Material Miracle with supply=2."
+    },
+    {
+      "id": "dt_7_31_phaenna_u586_chain_mm1_zero_retry",
+      "mission_id": 586,
+      "name_zh": "【高难+】改·检验树脂结晶的精制方法",
+      "name_en": "EX+: Resin Crystal Refinement III",
+      "planet": "法恩娜",
+      "planet_en": "Phaenna",
+      "patch": "7.31",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "sequential_chain",
+      "mission_type": "fixed_chain",
+      "level_group": 6,
+      "time_limit_sec": 450,
+      "duty_action": {
+        "action": "material_miracle",
+        "protocol_action": "MaterialMiracle",
+        "action_id": 41269,
+        "name_en": "Material Miracle",
+        "name_zh": "奇迹之材",
+        "total_charges": 1
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 1
+        }
+      ],
+      "recipes": [
+        {
+          "role": "intermediate",
+          "id": "dt_7_31_phaenna_u586_chain_mm1_zero_retry_r37005",
+          "recipe_id": 37005,
+          "item_id": 48753,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "强化素材组合C",
+          "name_en": "Reinforcement Supplies III",
+          "patch": "7.31",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 755,
+          "rlvl": 755,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 8900,
+          "max_progress": 8900,
+          "max_quality": 23000,
+          "required_quality": 23000,
+          "min_quality": 23000,
+          "target_quality": 23000,
+          "initial_quality": 0,
+          "objective_type": "hard_threshold",
+          "grade_thresholds": {
+            "type": "hard_threshold",
+            "min_quality": 23000,
+            "target_quality": 23000,
+            "max_quality": 23000,
+            "fail_if_below_min": true,
+            "source": "XIVAPI v2 Recipe/37005.RequiredQuality"
+          },
+          "durability": 40,
+          "progress_factor": 89,
+          "quality_factor": 230,
+          "durability_factor": 50,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": false,
+          "is_specialist_required": false,
+          "conditions_flag": 1011,
+          "effective_conditions_flag": 1011,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.22,
+            "Good": 0.12,
+            "Centered": 0.12,
+            "Sturdy": 0.12,
+            "Pliant": 0.1,
+            "Malleable": 0.1,
+            "Primed": 0.12,
+            "GoodOmen": 0.1
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row26 (Phaenna EX+ III Pre)"
+        },
+        {
+          "role": "final",
+          "id": "dt_7_31_phaenna_u586_chain_mm1_zero_retry_r37006",
+          "recipe_id": 37006,
+          "item_id": 48842,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48753,
+              "name_en": "Reinforcement Supplies III",
+              "name_zh": "强化素材组合C",
+              "amount": 1
+            }
+          ],
+          "name_zh": "宇宙素材的树脂球",
+          "name_en": "Planetary Marble Resin",
+          "patch": "7.31",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 755,
+          "rlvl": 755,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 12000,
+          "max_progress": 12000,
+          "max_quality": 32300,
+          "required_quality": 32300,
+          "min_quality": 32300,
+          "target_quality": 32300,
+          "initial_quality": 0,
+          "objective_type": "hard_threshold",
+          "grade_thresholds": {
+            "type": "hard_threshold",
+            "min_quality": 32300,
+            "target_quality": 32300,
+            "max_quality": 32300,
+            "fail_if_below_min": true,
+            "source": "XIVAPI v2 Recipe/37006.RequiredQuality"
+          },
+          "durability": 65,
+          "progress_factor": 120,
+          "quality_factor": 323,
+          "durability_factor": 82,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": false,
+          "is_specialist_required": false,
+          "conditions_flag": 1011,
+          "effective_conditions_flag": 1011,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.22,
+            "Good": 0.12,
+            "Centered": 0.12,
+            "Sturdy": 0.12,
+            "Pliant": 0.1,
+            "Malleable": 0.1,
+            "Primed": 0.12,
+            "GoodOmen": 0.1
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row27 (Phaenna EX+ III Main)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 1276,
+          "item_id": 48842,
+          "name_en": "Planetary Marble Resin",
+          "name_zh": "宇宙素材的树脂球",
+          "required_qty": 1
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 3,
+        "silver_star_requirement": 1000,
+        "gold_star_requirement": 1080,
+        "stage_score_thresholds": [
+          0
+        ],
+        "evalution_item_id": 48753,
+        "mission_text_en": "Craft the specified number of items without failing once within the time limit."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/586",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/37005",
+          "https://v2.xivapi.com/api/sheet/Recipe/37006"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.31 zero-retry (supply=1) 2-recipe sequential chain with hard quality threshold on both intermediate and final, sharing 1 Material Miracle."
+    },
+    {
+      "id": "dt_7_41_oizys_u1065_chain_ssh1",
+      "mission_id": 1065,
+      "name_zh": "【高难+】检验再生能量燃料",
+      "name_en": "EX+: Renewable Fuel I",
+      "planet": "俄匊斯",
+      "planet_en": "Oizys",
+      "patch": "7.41",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "sequential_chain",
+      "mission_type": "fixed_chain",
+      "level_group": 6,
+      "time_limit_sec": 0,
+      "duty_action": {
+        "action": "stellar_steady_hand",
+        "protocol_action": "StellarSteadyHand",
+        "action_id": 46843,
+        "name_en": "Stellar Steady Hand",
+        "name_zh": "宇宙稳手",
+        "total_charges": 1
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 2
+        }
+      ],
+      "recipes": [
+        {
+          "role": "intermediate",
+          "id": "dt_7_41_oizys_u1065_chain_ssh1_r37526",
+          "recipe_id": 37526,
+          "item_id": 49876,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "俄匊斯基础素材套装",
+          "name_en": "Oizys Essentials",
+          "patch": "7.41",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 757,
+          "rlvl": 757,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 7500,
+          "max_progress": 7500,
+          "max_quality": 21000,
+          "required_quality": 21000,
+          "min_quality": 21000,
+          "target_quality": 21000,
+          "initial_quality": 0,
+          "objective_type": "hard_threshold",
+          "grade_thresholds": {
+            "type": "hard_threshold",
+            "min_quality": 21000,
+            "target_quality": 21000,
+            "max_quality": 21000,
+            "fail_if_below_min": true,
+            "source": "XIVAPI v2 Recipe/37526.RequiredQuality"
+          },
+          "durability": 35,
+          "progress_factor": 75,
+          "quality_factor": 210,
+          "durability_factor": 44,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": false,
+          "is_specialist_required": false,
+          "conditions_flag": 1459,
+          "effective_conditions_flag": 1459,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.32,
+            "Good": 0.12,
+            "Centered": 0.15,
+            "Sturdy": 0.1,
+            "Malleable": 0.12,
+            "Primed": 0.14,
+            "Robust": 0.05
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row11 (Oizys EX+ I Pre)"
+        },
+        {
+          "role": "final",
+          "id": "dt_7_41_oizys_u1065_chain_ssh1_r37527",
+          "recipe_id": 37527,
+          "item_id": 49929,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 49876,
+              "name_en": "Oizys Essentials",
+              "name_zh": "俄匊斯基础素材套装",
+              "amount": 1
+            }
+          ],
+          "name_zh": "俄匊斯再利用材料",
+          "name_en": "Oizys Scrap Wood",
+          "patch": "7.41",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 757,
+          "rlvl": 757,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 9800,
+          "max_progress": 9800,
+          "max_quality": 27900,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 27900,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 50,
+          "progress_factor": 98,
+          "quality_factor": 279,
+          "durability_factor": 63,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 1459,
+          "effective_conditions_flag": 1459,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.32,
+            "Good": 0.12,
+            "Centered": 0.15,
+            "Sturdy": 0.1,
+            "Malleable": 0.12,
+            "Primed": 0.14,
+            "Robust": 0.05
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row12 (Oizys EX+ I Main)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 1721,
+          "item_id": 49929,
+          "name_en": "Oizys Scrap Wood",
+          "name_zh": "俄匊斯再利用材料",
+          "required_qty": 1
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 3,
+        "silver_star_requirement": 980,
+        "gold_star_requirement": 1080,
+        "stage_score_thresholds": [
+          0
+        ],
+        "evalution_item_id": 49876,
+        "mission_text_en": "Craft the specified number of collectables with limited supplies.\nCollectability will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1065",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/37526",
+          "https://v2.xivapi.com/api/sheet/Recipe/37527"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.41 2-recipe sequential chain (D35 reqQ=21000 intermediate -> D50 collectable final) with supply=2 (1 retry) sharing 1 Stellar Steady Hand."
+    },
+    {
+      "id": "dt_7_41_oizys_u1067_chain_ssh1_zero_retry",
+      "mission_id": 1067,
+      "name_zh": "【高难+】改·检验再生能量燃料",
+      "name_en": "EX+: Renewable Fuel III",
+      "planet": "俄匊斯",
+      "planet_en": "Oizys",
+      "patch": "7.41",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "sequential_chain",
+      "mission_type": "fixed_chain",
+      "level_group": 6,
+      "time_limit_sec": 480,
+      "duty_action": {
+        "action": "stellar_steady_hand",
+        "protocol_action": "StellarSteadyHand",
+        "action_id": 46843,
+        "name_en": "Stellar Steady Hand",
+        "name_zh": "宇宙稳手",
+        "total_charges": 1
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 1
+        }
+      ],
+      "recipes": [
+        {
+          "role": "intermediate",
+          "id": "dt_7_41_oizys_u1067_chain_ssh1_zero_retry_r37530",
+          "recipe_id": 37530,
+          "item_id": 49878,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "俄匊斯特级素材套装",
+          "name_en": "Oizys Rarities",
+          "patch": "7.41",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 759,
+          "rlvl": 759,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 9000,
+          "max_progress": 9000,
+          "max_quality": 23000,
+          "required_quality": 23000,
+          "min_quality": 23000,
+          "target_quality": 23000,
+          "initial_quality": 0,
+          "objective_type": "hard_threshold",
+          "grade_thresholds": {
+            "type": "hard_threshold",
+            "min_quality": 23000,
+            "target_quality": 23000,
+            "max_quality": 23000,
+            "fail_if_below_min": true,
+            "source": "XIVAPI v2 Recipe/37530.RequiredQuality"
+          },
+          "durability": 50,
+          "progress_factor": 90,
+          "quality_factor": 230,
+          "durability_factor": 63,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": false,
+          "is_specialist_required": false,
+          "conditions_flag": 1523,
+          "effective_conditions_flag": 1523,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.2,
+            "Good": 0.12,
+            "Centered": 0.15,
+            "Sturdy": 0.08,
+            "Pliant": 0.15,
+            "Malleable": 0.1,
+            "Primed": 0.1,
+            "Robust": 0.1
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row15 (Oizys EX+ III Pre)"
+        },
+        {
+          "role": "final",
+          "id": "dt_7_41_oizys_u1067_chain_ssh1_zero_retry_r37531",
+          "recipe_id": 37531,
+          "item_id": 49922,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 49878,
+              "name_en": "Oizys Rarities",
+              "name_zh": "俄匊斯特级素材套装",
+              "amount": 1
+            }
+          ],
+          "name_zh": "俄匊斯生物焦炭",
+          "name_en": "Oizys Quasicoke",
+          "patch": "7.41",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 759,
+          "rlvl": 759,
+          "class_job_level": 100,
+          "stars": 3,
+          "difficulty": 12500,
+          "max_progress": 12500,
+          "max_quality": 33500,
+          "required_quality": 33500,
+          "min_quality": 33500,
+          "target_quality": 33500,
+          "initial_quality": 0,
+          "objective_type": "hard_threshold",
+          "grade_thresholds": {
+            "type": "hard_threshold",
+            "min_quality": 33500,
+            "target_quality": 33500,
+            "max_quality": 33500,
+            "fail_if_below_min": true,
+            "source": "XIVAPI v2 Recipe/37531.RequiredQuality"
+          },
+          "durability": 70,
+          "progress_factor": 125,
+          "quality_factor": 335,
+          "durability_factor": 88,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": false,
+          "can_hq": false,
+          "is_specialist_required": false,
+          "conditions_flag": 1523,
+          "effective_conditions_flag": 1523,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.2,
+            "Good": 0.12,
+            "Centered": 0.15,
+            "Sturdy": 0.08,
+            "Pliant": 0.15,
+            "Malleable": 0.1,
+            "Primed": 0.1,
+            "Robust": 0.1
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row16 (Oizys EX+ III Main)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 1714,
+          "item_id": 49922,
+          "name_en": "Oizys Quasicoke",
+          "name_zh": "俄匊斯生物焦炭",
+          "required_qty": 1
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 3,
+        "silver_star_requirement": 1000,
+        "gold_star_requirement": 1080,
+        "stage_score_thresholds": [
+          0
+        ],
+        "evalution_item_id": 49878,
+        "mission_text_en": "Craft the specified number of items without failing once within the time limit."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1067",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/37530",
+          "https://v2.xivapi.com/api/sheet/Recipe/37531"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.41 zero-retry (supply=1) 2-recipe sequential chain (D50 reqQ=23000 -> D70 reqQ=33500, flag=1523) sharing 1 Stellar Steady Hand."
+    },
+    {
+      "id": "dt_7_31_phaenna_u582_multi_mm1",
+      "mission_id": 582,
+      "name_zh": "【高难】续·居住区环境改善计划",
+      "name_en": "EX: Habitation Improvement Plan II",
+      "planet": "法恩娜",
+      "planet_en": "Phaenna",
+      "patch": "7.31",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "limited_multi",
+      "mission_type": "limited_multi_score",
+      "level_group": 5,
+      "time_limit_sec": 0,
+      "duty_action": {
+        "action": "material_miracle",
+        "protocol_action": "MaterialMiracle",
+        "action_id": 41269,
+        "name_en": "Material Miracle",
+        "name_zh": "奇迹之材",
+        "total_charges": 1
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 2
+        }
+      ],
+      "recipes": [
+        {
+          "role": "repeatable",
+          "id": "dt_7_31_phaenna_u582_multi_mm1_r36999",
+          "recipe_id": 36999,
+          "item_id": 48806,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "改善生活用的时髦窗帘",
+          "name_en": "Enriching Lace Curtains",
+          "patch": "7.31",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 723,
+          "rlvl": 723,
+          "class_job_level": 100,
+          "stars": 2,
+          "difficulty": 4200,
+          "max_progress": 4200,
+          "max_quality": 14600,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 14600,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 65,
+          "progress_factor": 42,
+          "quality_factor": 146,
+          "durability_factor": 82,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 627,
+          "effective_conditions_flag": 627,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.42,
+            "Good": 0.04,
+            "Centered": 0.15,
+            "Sturdy": 0.15,
+            "Pliant": 0.12,
+            "GoodOmen": 0.12
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row30 (Phaenna EX Timed II)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 1240,
+          "item_id": 48806,
+          "name_en": "Enriching Lace Curtains",
+          "name_zh": "改善生活用的时髦窗帘",
+          "required_qty": 0
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 4,
+        "silver_star_requirement": 850,
+        "gold_star_requirement": 1000,
+        "stage_score_thresholds": [
+          400
+        ],
+        "evalution_item_id": 48806,
+        "mission_text_en": "Craft collectables with limited supplies and achieve the target score.\nCollectability will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/582",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/36999"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.31 limited-supply (supply=2) continuous-score single-recipe expert mission sharing 1 Material Miracle across up to 2 crafts."
+    },
+    {
+      "id": "dt_7_41_oizys_u1060_multi_ssh1",
+      "mission_id": 1060,
+      "name_zh": "【高难】筹备挖掘必需品",
+      "name_en": "EX: Excavation Necessities",
+      "planet": "俄匊斯",
+      "planet_en": "Oizys",
+      "patch": "7.41",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "limited_multi",
+      "mission_type": "limited_multi_score",
+      "level_group": 5,
+      "time_limit_sec": 0,
+      "duty_action": {
+        "action": "stellar_steady_hand",
+        "protocol_action": "StellarSteadyHand",
+        "action_id": 46843,
+        "name_en": "Stellar Steady Hand",
+        "name_zh": "宇宙稳手",
+        "total_charges": 1
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 2
+        }
+      ],
+      "recipes": [
+        {
+          "role": "repeatable",
+          "id": "dt_7_41_oizys_u1060_multi_ssh1_r37520",
+          "recipe_id": 37520,
+          "item_id": 49925,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "发掘工作用的防尘面具",
+          "name_en": "Excavator's Dust-filtering Mask",
+          "patch": "7.41",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 728,
+          "rlvl": 728,
+          "class_job_level": 100,
+          "stars": 2,
+          "difficulty": 9700,
+          "max_progress": 9700,
+          "max_quality": 17300,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 17300,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 70,
+          "progress_factor": 97,
+          "quality_factor": 173,
+          "durability_factor": 88,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 499,
+          "effective_conditions_flag": 499,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.3,
+            "Good": 0.12,
+            "Centered": 0.13,
+            "Sturdy": 0.1,
+            "Pliant": 0.1,
+            "Malleable": 0.1,
+            "Primed": 0.15
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row19 (Oizys EX A Steady Hand)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 1717,
+          "item_id": 49925,
+          "name_en": "Excavator's Dust-filtering Mask",
+          "name_zh": "发掘工作用的防尘面具",
+          "required_qty": 0
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 4,
+        "silver_star_requirement": 800,
+        "gold_star_requirement": 1000,
+        "stage_score_thresholds": [
+          400
+        ],
+        "evalution_item_id": 49925,
+        "mission_text_en": "Craft collectables with limited supplies and achieve the target score.\nCollectability will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1060",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/37520"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.41 limited-supply (supply=2) continuous-score single-recipe expert mission sharing 1 Stellar Steady Hand across up to 2 crafts."
+    },
+    {
+      "id": "dt_7_51_auxesia_u1392_multi_ssh2_normal",
+      "mission_id": 1392,
+      "name_zh": "【高难+】开发便携式全天候物资",
+      "name_en": "EX+: Portable Weatherproof Supplies",
+      "planet": "奥克塞西亚",
+      "planet_en": "Auxesia",
+      "patch": "7.51",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "limited_multi",
+      "mission_type": "fixed_multi",
+      "level_group": 6,
+      "time_limit_sec": 0,
+      "duty_action": {
+        "action": "stellar_steady_hand",
+        "protocol_action": "StellarSteadyHand",
+        "action_id": 46843,
+        "name_en": "Stellar Steady Hand",
+        "name_zh": "宇宙稳手",
+        "total_charges": 2
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 2
+        }
+      ],
+      "recipes": [
+        {
+          "role": "repeatable",
+          "id": "dt_7_51_auxesia_u1392_multi_ssh2_normal_r37984",
+          "recipe_id": 37984,
+          "item_id": 52478,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "应对环境用的折叠阳伞",
+          "name_en": "Flareproof Compact Parasol",
+          "patch": "7.51",
+          "expansion": "7.x",
+          "category": "cosmic_normal",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 771,
+          "rlvl": 771,
+          "class_job_level": 100,
+          "stars": 4,
+          "difficulty": 7600,
+          "max_progress": 7600,
+          "max_quality": 21100,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 21100,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 55,
+          "progress_factor": 76,
+          "quality_factor": 211,
+          "durability_factor": 69,
+          "material_quality_factor": 0,
+          "progress_divider": 170,
+          "quality_divider": 150,
+          "progress_modifier": 90,
+          "quality_modifier": 75,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": false,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 15,
+          "effective_conditions_flag": 15,
+          "condition_transition_model": "standard_markov",
+          "condition_probs": {
+            "Normal": 0.86,
+            "Good": 0.12,
+            "Excellent": 0.02
+          },
+          "condition_probs_source": "icexiv-craft:cn_live_755 (Lv90-100 standard 86/12/2% from-Normal; Good/Poor->Normal, Excellent->Poor; community sensitivity via --orb-model-override community)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 2051,
+          "item_id": 52478,
+          "name_en": "Flareproof Compact Parasol",
+          "name_zh": "应对环境用的折叠阳伞",
+          "required_qty": 2
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 3,
+        "silver_star_requirement": 1800,
+        "gold_star_requirement": 2000,
+        "stage_score_thresholds": [
+          0
+        ],
+        "evalution_item_id": 52478,
+        "mission_text_en": "Craft the specified number of collectables without failing once.\nCollectability will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1392",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/37984"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.51 non-expert fixed 2-craft mission (supply=2, cf=15) sharing 2 Stellar Steady Hand charges; directly compatible with macro solvers."
+    },
+    {
+      "id": "dt_7_51_auxesia_u1395_timed_mm2",
+      "mission_id": 1395,
+      "name_zh": "【超难】改良重机燃料",
+      "name_en": "Master: Heavy Machinery Fuel Refinement",
+      "planet": "奥克塞西亚",
+      "planet_en": "Auxesia",
+      "patch": "7.51",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "timed_3stage",
+      "mission_type": "score_timed_3stage",
+      "level_group": 6,
+      "time_limit_sec": 300,
+      "duty_action": {
+        "action": "material_miracle",
+        "protocol_action": "MaterialMiracle",
+        "action_id": 41269,
+        "name_en": "Material Miracle",
+        "name_zh": "奇迹之材",
+        "total_charges": 2
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 999
+        }
+      ],
+      "recipes": [
+        {
+          "role": "repeatable",
+          "id": "dt_7_51_auxesia_u1395_timed_mm2_r38198",
+          "recipe_id": 38198,
+          "item_id": 52541,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "重机用的生物燃料",
+          "name_en": "Heavy Machinery Biofuel",
+          "patch": "7.51",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 773,
+          "rlvl": 773,
+          "class_job_level": 100,
+          "stars": 4,
+          "difficulty": 7800,
+          "max_progress": 7800,
+          "max_quality": 25100,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 25100,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 60,
+          "progress_factor": 78,
+          "quality_factor": 251,
+          "durability_factor": 75,
+          "material_quality_factor": 0,
+          "progress_divider": 180,
+          "quality_divider": 180,
+          "progress_modifier": 100,
+          "quality_modifier": 100,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 1523,
+          "effective_conditions_flag": 1523,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.51,
+            "Good": 0.12,
+            "Centered": 0.08,
+            "Sturdy": 0.03,
+            "Pliant": 0.07,
+            "Malleable": 0.05,
+            "Primed": 0.05,
+            "Robust": 0.09
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row7 (Auxesia Mastery I Miracle)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 2114,
+          "item_id": 52541,
+          "name_en": "Heavy Machinery Biofuel",
+          "name_zh": "重机用的生物燃料",
+          "required_qty": 0
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 4,
+        "silver_star_requirement": 0,
+        "gold_star_requirement": 0,
+        "stage_score_thresholds": [
+          1000,
+          2500,
+          0
+        ],
+        "evalution_item_id": 52541,
+        "mission_text_en": "Craft items and achieve a high score within the time limit.\nCollectability rating will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1395",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/38198"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.51 3-stage Master timed mission (300s, supply=999, D60 flag=1523) sharing 2 Material Miracle charges."
+    },
+    {
+      "id": "dt_7_51_auxesia_u1396_timed_ssh4",
+      "mission_id": 1396,
+      "name_zh": "【超难】开发特制炼金球",
+      "name_en": "Master: Potent Alchemical Compound Development",
+      "planet": "奥克塞西亚",
+      "planet_en": "Auxesia",
+      "patch": "7.51",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "timed_3stage",
+      "mission_type": "score_timed_3stage",
+      "level_group": 6,
+      "time_limit_sec": 240,
+      "duty_action": {
+        "action": "stellar_steady_hand",
+        "protocol_action": "StellarSteadyHand",
+        "action_id": 46843,
+        "name_en": "Stellar Steady Hand",
+        "name_zh": "宇宙稳手",
+        "total_charges": 4
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 999
+        }
+      ],
+      "recipes": [
+        {
+          "role": "repeatable",
+          "id": "dt_7_51_auxesia_u1396_timed_ssh4_r38199",
+          "recipe_id": 38199,
+          "item_id": 52542,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "植物再生用的营养球",
+          "name_en": "Regrowth Formula Compounds",
+          "patch": "7.51",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 774,
+          "rlvl": 774,
+          "class_job_level": 100,
+          "stars": 4,
+          "difficulty": 6900,
+          "max_progress": 6900,
+          "max_quality": 22100,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 22100,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 45,
+          "progress_factor": 69,
+          "quality_factor": 221,
+          "durability_factor": 57,
+          "material_quality_factor": 0,
+          "progress_divider": 170,
+          "quality_divider": 150,
+          "progress_modifier": 90,
+          "quality_modifier": 75,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 995,
+          "effective_conditions_flag": 995,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.28,
+            "Good": 0.12,
+            "Sturdy": 0.15,
+            "Pliant": 0.1,
+            "Malleable": 0.15,
+            "Primed": 0.1,
+            "GoodOmen": 0.1
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row8 (Auxesia Mastery II Steady Hand)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 2115,
+          "item_id": 52542,
+          "name_en": "Regrowth Formula Compounds",
+          "name_zh": "植物再生用的营养球",
+          "required_qty": 0
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 4,
+        "silver_star_requirement": 0,
+        "gold_star_requirement": 0,
+        "stage_score_thresholds": [
+          1000,
+          2500,
+          0
+        ],
+        "evalution_item_id": 52542,
+        "mission_text_en": "Craft items and achieve a high score within the time limit.\nCollectability rating will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1396",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/38199"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.51 3-stage Master timed mission (240s, supply=999, D45 flag=995) sharing 4 Stellar Steady Hand charges."
+    },
+    {
+      "id": "dt_7_51_auxesia_u1397_timed_mm4",
+      "mission_id": 1397,
+      "name_zh": "【超难】探究再生能源燃料",
+      "name_en": "Master: Renewable Fuel Survey",
+      "planet": "奥克塞西亚",
+      "planet_en": "Auxesia",
+      "patch": "7.51",
+      "expansion": "7.x",
+      "job": "CRP",
+      "job_id": 0,
+      "job_zh": "刻木匠",
+      "category": "timed_3stage",
+      "mission_type": "score_timed_3stage",
+      "level_group": 6,
+      "time_limit_sec": 420,
+      "duty_action": {
+        "action": "material_miracle",
+        "protocol_action": "MaterialMiracle",
+        "action_id": 41269,
+        "name_en": "Material Miracle",
+        "name_zh": "奇迹之材",
+        "total_charges": 4
+      },
+      "supply_items": [
+        {
+          "wks_item_info_id": 455,
+          "item_id": 48233,
+          "name_en": "Cosmic Container",
+          "name_zh": "宇宙探索用素材箱",
+          "initial_qty": 999
+        }
+      ],
+      "recipes": [
+        {
+          "role": "repeatable",
+          "id": "dt_7_51_auxesia_u1397_timed_mm4_r38200",
+          "recipe_id": 38200,
+          "item_id": 52543,
+          "amount_result": 1,
+          "ingredients": [
+            {
+              "item_id": 48233,
+              "name_en": "Cosmic Container",
+              "name_zh": "宇宙探索用素材箱",
+              "amount": 1
+            }
+          ],
+          "name_zh": "奥克塞西亚生物焦炭",
+          "name_en": "Auxesian Biocoke",
+          "patch": "7.51",
+          "expansion": "7.x",
+          "category": "cosmic_expert",
+          "job": "CRP",
+          "job_id": 0,
+          "job_zh": "刻木匠",
+          "recipe_level": 775,
+          "rlvl": 775,
+          "class_job_level": 100,
+          "stars": 4,
+          "difficulty": 7400,
+          "max_progress": 7400,
+          "max_quality": 26300,
+          "required_quality": 0,
+          "min_quality": 0,
+          "target_quality": 26300,
+          "initial_quality": 0,
+          "objective_type": "cosmic_collectable",
+          "grade_thresholds": null,
+          "durability": 80,
+          "progress_factor": 74,
+          "quality_factor": 263,
+          "durability_factor": 100,
+          "material_quality_factor": 0,
+          "progress_divider": 170,
+          "quality_divider": 150,
+          "progress_modifier": 90,
+          "quality_modifier": 75,
+          "suggested_craftsmanship": 4740,
+          "required_craftsmanship": 0,
+          "required_control": 0,
+          "is_expert": true,
+          "is_cosmic": true,
+          "always_collectable": true,
+          "can_hq": true,
+          "is_specialist_required": false,
+          "conditions_flag": 515,
+          "effective_conditions_flag": 515,
+          "condition_transition_model": "expert_markov",
+          "condition_probs": {
+            "Normal": 0.5,
+            "Good": 0.25,
+            "GoodOmen": 0.25
+          },
+          "condition_probs_source": "r/ffxiv:gid=1704064263:row9 (Auxesia Mastery III Miracle)"
+        }
+      ],
+      "deliverables": [
+        {
+          "wks_item_info_id": 2116,
+          "item_id": 52543,
+          "name_en": "Auxesian Biocoke",
+          "name_zh": "奥克塞西亚生物焦炭",
+          "required_qty": 0
+        }
+      ],
+      "exd_score_metadata": {
+        "note": "Static EXD metadata for display only; evaluator uses pure assumption-free native metrics and never fits quality-to-score curves.",
+        "todo_mode": 4,
+        "silver_star_requirement": 0,
+        "gold_star_requirement": 0,
+        "stage_score_thresholds": [
+          2000,
+          3500,
+          0
+        ],
+        "evalution_item_id": 52543,
+        "mission_text_en": "Craft items and achieve a high score within the time limit.\nCollectability rating will be scored."
+      },
+      "stat_profiles": {
+        "era_bis": "era_bis_7_3",
+        "current_lv100_175tool": "current_lv100_175tool",
+        "budget_no_potion": "budget_no_potion_7_3"
+      },
+      "sources": {
+        "xivapi_mission": "https://v2.xivapi.com/api/sheet/WKSMissionUnit/1397",
+        "xivapi_recipes": [
+          "https://v2.xivapi.com/api/sheet/Recipe/38200"
+        ],
+        "local_catalog": "solvers/craftzero/repo/data/raphael_catalog.json",
+        "local_raphael_data": "solvers/raphael-rs/repo/raphael-data/data/"
+      },
+      "notes": "7.51 3-stage Master timed mission (EXD MissionTime=420s, supply=999, D80 flag=515) sharing 4 Material Miracle charges."
+    }
+  ]
+}

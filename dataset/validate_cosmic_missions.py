@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Offline validator for dataset/cosmic_missions_7x.json (Python standard library only).
+
+Verifies:
+  1. Structural completeness of dataset, missions, embedded recipes, timing models, and seed protocol.
+  2. Exact offline parity with dataset/cosmic_sources_snapshot.json (and optional local raphael_catalog.json / raphael-data).
+  3. Closed-loop ingredient/output/deliverable topology for sequential chains and repeatable missions.
+  4. Non-negative/valid supply quantities, duty action charges, and time limits.
+  5. Three gear profile tiers (era_bis, current_lv100_175tool, budget_no_potion) stat arithmetic,
+     splendorous_good_bonus flags, and RequiredCraftsmanship/RequiredControl compliance for all recipes.
+  6. conditions_flag and condition_probs normalization and bitmask coverage.
+  7. Strict prohibition of any fitted quality-to-score or star-conversion curves/formulas.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+BENCH_ROOT = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
+DATASET_DIR = BENCH_ROOT / "dataset"
+DATASET_PATH = DATASET_DIR / "cosmic_missions_7x.json"
+SNAPSHOT_PATH = DATASET_DIR / "cosmic_sources_snapshot.json"
+RECIPES_SINGLE_PATH = DATASET_DIR / "recipes_2x_to_7x.json"
+CRAFTZERO_CATALOG = BENCH_ROOT / "solvers/craftzero/repo/data/raphael_catalog.json"
+RAPHAEL_DATA_DIR = BENCH_ROOT / "solvers/raphael-rs/repo/raphael-data/data"
+
+CONDITION_NAME_TO_BIT = {
+    "Normal": 0,
+    "Good": 1,
+    "Excellent": 2,
+    "Poor": 3,
+    "Centered": 4,
+    "Sturdy": 5,
+    "Pliant": 6,
+    "Malleable": 7,
+    "Primed": 8,
+    "GoodOmen": 9,
+    "Robust": 10,
+}
+
+VALID_CATEGORIES = {"sequential_chain", "limited_multi", "timed_3stage"}
+VALID_MISSION_TYPES = {"fixed_chain", "fixed_multi", "limited_multi_score", "score_timed_3stage"}
+REQUIRED_PROFILE_TIERS = ("era_bis", "current_lv100_175tool", "budget_no_potion")
+
+FORBIDDEN_SCORE_FIT_KEYS = {
+    "score_curve",
+    "quality_to_score",
+    "points_per_hq",
+    "star_formula",
+    "score_slope",
+    "score_intercept",
+    "fitted_score",
+    "score_fit",
+    "bronze_quality_estimate",
+    "silver_quality_estimate",
+    "gold_quality_estimate",
+}
+
+REQUIRED_MISSION_FIELDS = [
+    "id",
+    "mission_id",
+    "name_zh",
+    "name_en",
+    "planet",
+    "planet_en",
+    "patch",
+    "expansion",
+    "job",
+    "job_id",
+    "category",
+    "mission_type",
+    "level_group",
+    "time_limit_sec",
+    "duty_action",
+    "supply_items",
+    "recipes",
+    "deliverables",
+    "exd_score_metadata",
+    "stat_profiles",
+    "sources",
+]
+
+REQUIRED_RECIPE_FIELDS = [
+    "role",
+    "id",
+    "recipe_id",
+    "item_id",
+    "amount_result",
+    "ingredients",
+    "name_zh",
+    "name_en",
+    "patch",
+    "job",
+    "job_id",
+    "recipe_level",
+    "rlvl",
+    "class_job_level",
+    "stars",
+    "difficulty",
+    "max_progress",
+    "max_quality",
+    "required_quality",
+    "min_quality",
+    "target_quality",
+    "objective_type",
+    "durability",
+    "progress_divider",
+    "quality_divider",
+    "progress_modifier",
+    "quality_modifier",
+    "required_craftsmanship",
+    "required_control",
+    "is_expert",
+    "is_cosmic",
+    "always_collectable",
+    "can_hq",
+    "conditions_flag",
+    "effective_conditions_flag",
+    "condition_transition_model",
+    "condition_probs",
+]
+
+
+def splitmix64(x: int) -> int:
+    z = (x + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    return (z ^ (z >> 31)) & 0xFFFFFFFFFFFFFFFF
+
+
+def unescape_rust(s: str) -> str:
+    s = re.sub(r"\\u\{([0-9a-fA-F]+)\}", lambda m: chr(int(m.group(1), 16)), s)
+    return s.replace('\\"', '"').replace("\\\\", "\\")
+
+
+def parse_rust_names(path: Path) -> dict[int, str]:
+    names: dict[int, str] = {}
+    pat = re.compile(r'^(\d+)\s*=>\s*"((?:[^"\\]|\\.)*)"')
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            m = pat.match(line.strip())
+            if m:
+                names[int(m.group(1))] = unescape_rust(m.group(2))
+    return names
+
+
+def scan_forbidden_keys(obj: Any, path: str, errors: list[str]) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            kl = k.lower()
+            if kl in FORBIDDEN_SCORE_FIT_KEYS:
+                errors.append(f"Forbidden score-fitting key '{k}' found at {path}")
+            scan_forbidden_keys(v, f"{path}.{k}", errors)
+    elif isinstance(obj, list):
+        for i, item in enumerate(obj):
+            scan_forbidden_keys(item, f"{path}[{i}]", errors)
+
+
+def main() -> int:
+    errors: list[str] = []
+
+    def check(cond: bool, msg: str) -> None:
+        if not cond:
+            errors.append(msg)
+
+    if not DATASET_PATH.exists():
+        print(f"ERROR: Missing dataset file: {DATASET_PATH}", file=sys.stderr)
+        return 1
+    if not SNAPSHOT_PATH.exists():
+        print(f"ERROR: Missing snapshot file: {SNAPSHOT_PATH}", file=sys.stderr)
+        return 1
+
+    dataset = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
+    snapshot = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+    snap_missions = snapshot.get("missions", {})
+    snap_recipes = snapshot.get("recipes", {})
+
+    single_profiles: dict[str, Any] = {}
+    if RECIPES_SINGLE_PATH.is_file():
+        single_profiles = json.loads(RECIPES_SINGLE_PATH.read_text(encoding="utf-8")).get("player_stat_profiles", {})
+
+    has_local_catalog = CRAFTZERO_CATALOG.is_file()
+    if has_local_catalog:
+        catalog = json.loads(CRAFTZERO_CATALOG.read_text(encoding="utf-8"))
+        local_rlvls = catalog["rlvls"]
+        local_recipes = {r["recipe_id"]: r for r in catalog["recipes"]}
+    else:
+        local_rlvls = {}
+        local_recipes = {}
+
+    item_names_en = parse_rust_names(RAPHAEL_DATA_DIR / "item_names_en.rs") if (RAPHAEL_DATA_DIR / "item_names_en.rs").is_file() else {}
+    item_names_cn = parse_rust_names(RAPHAEL_DATA_DIR / "item_names_cn.rs") if (RAPHAEL_DATA_DIR / "item_names_cn.rs").is_file() else {}
+    sm_names_cn = parse_rust_names(RAPHAEL_DATA_DIR / "stellar_mission_names_cn.rs") if (RAPHAEL_DATA_DIR / "stellar_mission_names_cn.rs").is_file() else {}
+
+    # 0. Forbidden fitted score keys check
+    scan_forbidden_keys(dataset, "$", errors)
+
+    missions = dataset.get("missions", [])
+    profiles = dataset.get("player_stat_profiles", {})
+    timing_models = dataset.get("timing_models", {})
+    seed_proto = dataset.get("seed_protocol", {})
+
+    # 1. Top-level checks
+    check(dataset.get("schema_version") == "1.0.0", f"unexpected schema_version: {dataset.get('schema_version')}")
+    check(dataset.get("mission_count") == len(missions), "mission_count mismatch")
+    check(len(missions) == 10, f"Expected 10 curated cosmic missions, got {len(missions)}")
+    total_embedded_recipes = sum(len(m.get("recipes", [])) for m in missions)
+    check(dataset.get("recipe_count") == total_embedded_recipes, "recipe_count mismatch")
+    check(total_embedded_recipes == 14, f"Expected 14 embedded recipes across 10 missions, got {total_embedded_recipes}")
+
+    # 2. Timing models check
+    expected_timing = {
+        "standard_live": (2.2, 3.2, 5.0),
+        "ideal_gcd": (2.0, 3.0, 3.0),
+    }
+    for tname, (eb, ea, eo) in expected_timing.items():
+        tm = timing_models.get(tname)
+        check(isinstance(tm, dict), f"Missing timing model '{tname}'")
+        if isinstance(tm, dict):
+            check(math.isclose(float(tm.get("buff_sec", -1)), eb, abs_tol=1e-9), f"{tname}: buff_sec mismatch")
+            check(math.isclose(float(tm.get("action_sec", -1)), ea, abs_tol=1e-9), f"{tname}: action_sec mismatch")
+            check(math.isclose(float(tm.get("craft_overhead_sec", -1)), eo, abs_tol=1e-9), f"{tname}: craft_overhead_sec mismatch")
+
+    # 3. Seed protocol check
+    check(seed_proto.get("version") == 2, "seed_protocol.version must be 2")
+    check(seed_proto.get("scheme") == "sha256_domain_separated_v2", "unexpected seed scheme")
+    check(seed_proto.get("domain_env") == "mission-runner-env-v2:", "unexpected domain_env")
+    check(seed_proto.get("domain_solver") == "mission-solver-rng-v2:", "unexpected domain_solver")
+    master_seed = seed_proto.get("master_seed")
+    ep_seeds = seed_proto.get("episode_seeds", [])
+    check(isinstance(master_seed, int), "master_seed must be int")
+    check(len(ep_seeds) == seed_proto.get("episodes_per_mission"), "episode_seeds length mismatch")
+    check(len(ep_seeds) >= 100, f"Expected >= 100 episode seeds, got {len(ep_seeds)}")
+    check(len(set(ep_seeds)) == len(ep_seeds), "duplicate episode_seeds")
+    if isinstance(master_seed, int):
+        for ep, s in enumerate(ep_seeds):
+            if s != splitmix64((master_seed << 32) ^ ep):
+                errors.append(f"Seed mismatch at ep={ep}")
+                break
+
+    # 4. Player stat profiles check (3 tiers -> 5 concrete profiles)
+    expected_profile_keys = {
+        "era_bis_7_1",
+        "era_bis_7_3",
+        "current_lv100_175tool",
+        "budget_no_potion_7_1",
+        "budget_no_potion_7_3",
+    }
+    check(set(profiles.keys()) == expected_profile_keys, f"Unexpected profile keys: {sorted(profiles.keys())}")
+    for pname, prof in profiles.items():
+        check(prof.get("level") == 100, f"Profile {pname}: expected level 100")
+        check(prof.get("manipulation") is True, f"Profile {pname}: expected manipulation=True")
+        expected_splend = pname == "current_lv100_175tool"
+        check(
+            prof.get("splendorous_good_bonus") is expected_splend,
+            f"Profile {pname}: splendorous_good_bonus={prof.get('splendorous_good_bonus')} != {expected_splend}",
+        )
+        bare = prof.get("bare_stats") or {}
+        consumables = prof.get("consumables") or {}
+        meal = consumables.get("meal") or {}
+        potion = consumables.get("potion")
+        if pname.startswith("budget_no_potion_"):
+            check(potion is None, f"Profile {pname}: budget_no_potion must have potion=null")
+            era_ref_key = pname.replace("budget_no_potion_", "era_bis_")
+            if era_ref_key in single_profiles:
+                ref = single_profiles[era_ref_key]
+                check(bare == ref["bare_stats"], f"Profile {pname}: bare_stats diverges from recipes_2x_to_7x.json {era_ref_key}")
+                check(meal == ref["consumables"]["meal"], f"Profile {pname}: meal diverges from recipes_2x_to_7x.json {era_ref_key}")
+        p_dict = potion or {}
+        for stat in ("craftsmanship", "control", "cp"):
+            expected_val = int(bare.get(stat, 0)) + int(meal.get(f"{stat}_bonus", 0)) + int(p_dict.get(f"{stat}_bonus", 0))
+            check(
+                int(prof.get(stat, -1)) == expected_val,
+                f"Profile {pname} {stat}={prof.get(stat)} != bare+meal+potion ({expected_val})",
+            )
+
+    # 5. Per-mission & per-recipe checks
+    seen_mission_ids: set[str] = set()
+    seen_mid_nums: set[int] = set()
+    seen_rids: set[int] = set()
+    cat_counts: Counter[str] = Counter()
+
+    for idx, m in enumerate(missions):
+        mlabel = m.get("id", f"<idx:{idx}>")
+        for f in REQUIRED_MISSION_FIELDS:
+            check(f in m, f"{mlabel}: missing required field '{f}'")
+
+        check(m["id"] not in seen_mission_ids, f"Duplicate mission id: {m['id']}")
+        seen_mission_ids.add(m["id"])
+        mid = m["mission_id"]
+        check(isinstance(mid, int) and mid not in seen_mid_nums, f"Duplicate/invalid mission_id: {mid}")
+        seen_mid_nums.add(mid)
+
+        check(m["category"] in VALID_CATEGORIES, f"{mlabel}: invalid category {m['category']}")
+        check(m["mission_type"] in VALID_MISSION_TYPES, f"{mlabel}: invalid mission_type {m['mission_type']}")
+        cat_counts[m["category"]] += 1
+
+        # Time limit, supply items, duty action
+        tlim = m["time_limit_sec"]
+        check(isinstance(tlim, int) and tlim >= 0, f"{mlabel}: invalid time_limit_sec {tlim}")
+        if m["mission_type"] == "score_timed_3stage":
+            check(tlim > 0, f"{mlabel}: score_timed_3stage must have time_limit_sec > 0")
+
+        da = m["duty_action"]
+        check(da.get("action") in ("stellar_steady_hand", "material_miracle"), f"{mlabel}: invalid duty_action.action")
+        check(isinstance(da.get("total_charges"), int) and da["total_charges"] > 0, f"{mlabel}: duty_action.total_charges must be > 0")
+
+        sup_map: dict[int, int] = {}
+        for s in m["supply_items"]:
+            siid = s.get("item_id")
+            sqty = s.get("initial_qty")
+            check(isinstance(siid, int) and siid > 0, f"{mlabel}: invalid supply item_id {siid}")
+            check(isinstance(sqty, int) and sqty > 0, f"{mlabel}: supply initial_qty must be > 0")
+            if isinstance(siid, int) and isinstance(sqty, int):
+                sup_map[siid] = sup_map.get(siid, 0) + sqty
+        check(len(sup_map) >= 1, f"{mlabel}: empty supply_items")
+
+        # Snapshot check for mission
+        msnap = snap_missions.get(str(mid))
+        check(msnap is not None, f"{mlabel}: mission {mid} missing from cosmic_sources_snapshot.json")
+        if msnap is not None:
+            check(m["name_en"] == msnap["name_en"], f"{mlabel}: name_en mismatch vs snapshot")
+            check(m["time_limit_sec"] == msnap["time_limit_sec"], f"{mlabel}: time_limit_sec mismatch vs snapshot")
+            check(m["level_group"] == msnap["level_group"], f"{mlabel}: level_group mismatch vs snapshot")
+            check(da["action_id"] == msnap["duty_action_id"], f"{mlabel}: duty_action_id mismatch vs snapshot")
+            check(da["total_charges"] == msnap["duty_action_charges"], f"{mlabel}: duty_action_charges mismatch vs snapshot")
+            exd_meta = m["exd_score_metadata"]
+            check(exd_meta["todo_mode"] == msnap["todo_mode"], f"{mlabel}: todo_mode mismatch vs snapshot")
+            check(exd_meta["silver_star_requirement"] == msnap["silver_star_requirement"], f"{mlabel}: silver req mismatch")
+            check(exd_meta["gold_star_requirement"] == msnap["gold_star_requirement"], f"{mlabel}: gold req mismatch")
+            check(exd_meta["stage_score_thresholds"] == msnap["stage_score_thresholds"], f"{mlabel}: stage scores mismatch")
+            check([r["recipe_id"] for r in m["recipes"]] == msnap["recipe_ids"], f"{mlabel}: recipe_ids mismatch vs snapshot")
+            snap_sup = {(s["item_id"], s["initial_qty"]) for s in msnap["supply_items"]}
+            cur_sup = {(s["item_id"], s["initial_qty"]) for s in m["supply_items"]}
+            check(cur_sup == snap_sup, f"{mlabel}: supply_items mismatch vs snapshot")
+        if mid in sm_names_cn:
+            check(m["name_zh"] == sm_names_cn[mid], f"{mlabel}: name_zh mismatch vs raphael-data")
+
+        # Profile mapping check
+        sp = m["stat_profiles"]
+        for tier in REQUIRED_PROFILE_TIERS:
+            pkey = sp.get(tier)
+            check(pkey in profiles, f"{mlabel}: missing stat_profile tier '{tier}' -> '{pkey}'")
+
+        # Embedded recipes check
+        recs = m["recipes"]
+        for r in recs:
+            rlabel = f"{mlabel}/r{r.get('recipe_id')}"
+            for rf in REQUIRED_RECIPE_FIELDS:
+                check(rf in r, f"{rlabel}: missing field '{rf}'")
+
+            rid = r["recipe_id"]
+            check(isinstance(rid, int) and rid not in seen_rids, f"{rlabel}: duplicate/invalid recipe_id")
+            seen_rids.add(rid)
+            check(r["recipe_level"] == r["rlvl"], f"{rlabel}: recipe_level != rlvl")
+            check(r["difficulty"] == r["max_progress"], f"{rlabel}: difficulty != max_progress")
+            check(r["difficulty"] > 0 and r["max_quality"] > 0 and r["durability"] > 0, f"{rlabel}: non-positive dimensions")
+            check(r["amount_result"] >= 1, f"{rlabel}: amount_result must be >= 1")
+            check(len(r["ingredients"]) >= 1, f"{rlabel}: missing ingredients")
+            check(0 <= r["min_quality"] <= r["target_quality"] <= r["max_quality"], f"{rlabel}: invalid quality bounds")
+            if r["required_quality"] > 0:
+                check(r["min_quality"] == r["required_quality"], f"{rlabel}: min_quality != required_quality")
+
+            # Condition probs & flag check
+            probs = r["condition_probs"]
+            eff_flag = r["effective_conditions_flag"]
+            check(isinstance(probs, dict) and len(probs) >= 2, f"{rlabel}: invalid condition_probs")
+            check(math.isclose(sum(probs.values()), 1.0, abs_tol=1e-4), f"{rlabel}: condition_probs sum != 1.0")
+            for cname, pval in probs.items():
+                check(cname in CONDITION_NAME_TO_BIT, f"{rlabel}: unknown condition '{cname}'")
+                check(cname != "Poor", f"{rlabel}: Poor must not appear in condition_probs")
+                check(0.0 < pval <= 1.0, f"{rlabel}: invalid prob {cname}={pval}")
+                bit = CONDITION_NAME_TO_BIT[cname]
+                check((eff_flag & (1 << bit)) != 0, f"{rlabel}: condition '{cname}' not in flag {eff_flag}")
+
+            # Verify all 3 profile tiers satisfy RequiredCraftsmanship and RequiredControl
+            for tier in REQUIRED_PROFILE_TIERS:
+                pkey = sp.get(tier)
+                if pkey in profiles:
+                    prof = profiles[pkey]
+                    check(
+                        prof["craftsmanship"] >= r["required_craftsmanship"],
+                        f"{rlabel}: {tier} ({pkey}) cms {prof['craftsmanship']} < req {r['required_craftsmanship']}",
+                    )
+                    check(
+                        prof["control"] >= r["required_control"],
+                        f"{rlabel}: {tier} ({pkey}) ctrl {prof['control']} < req {r['required_control']}",
+                    )
+
+            # Snapshot parity check for recipe
+            rsnap = snap_recipes.get(str(rid))
+            check(rsnap is not None, f"{rlabel}: recipe {rid} missing from cosmic_sources_snapshot.json")
+            if rsnap is not None:
+                exp_diff = rsnap["rlvl_difficulty"] * rsnap["progress_factor"] // 100
+                exp_qual = rsnap["rlvl_quality"] * rsnap["quality_factor"] // 100
+                exp_dur = rsnap["rlvl_durability"] * rsnap["durability_factor"] // 100
+                check(r["item_id"] == rsnap["item_id"], f"{rlabel}: item_id mismatch vs snapshot")
+                check(r["amount_result"] == rsnap["amount_result"], f"{rlabel}: amount_result mismatch vs snapshot")
+                check(r["rlvl"] == rsnap["recipe_level"], f"{rlabel}: rlvl mismatch vs snapshot")
+                check(r["difficulty"] == exp_diff, f"{rlabel}: difficulty mismatch vs snapshot")
+                check(r["max_quality"] == exp_qual, f"{rlabel}: max_quality mismatch vs snapshot")
+                check(r["durability"] == exp_dur, f"{rlabel}: durability mismatch vs snapshot")
+                check(r["required_quality"] == rsnap["required_quality"], f"{rlabel}: required_quality mismatch vs snapshot")
+                check(r["conditions_flag"] == rsnap["conditions_flag"], f"{rlabel}: conditions_flag mismatch vs snapshot")
+                check(r["is_expert"] == rsnap["is_expert"], f"{rlabel}: is_expert mismatch vs snapshot")
+                check(r["always_collectable"] == rsnap["always_collectable"], f"{rlabel}: always_collectable mismatch vs snapshot")
+                check(r["can_hq"] == rsnap["can_hq"], f"{rlabel}: can_hq mismatch vs snapshot")
+                cur_ings = [(g["item_id"], g["amount"]) for g in r["ingredients"]]
+                snap_ings = [(g["item_id"], g["amount"]) for g in rsnap["ingredients"]]
+                check(cur_ings == snap_ings, f"{rlabel}: ingredients mismatch vs snapshot")
+
+            # Optional local catalog cross-check
+            if has_local_catalog and rid in local_recipes:
+                lr = local_recipes[rid]
+                lrv = local_rlvls[lr["recipe_level"]]
+                check(r["rlvl"] == lr["recipe_level"], f"{rlabel}: rlvl mismatch vs local catalog")
+                check(r["item_id"] == lr["item_id"], f"{rlabel}: item_id mismatch vs local catalog")
+                check(r["difficulty"] == lrv["max_progress"] * lr["progress_factor"] // 100, f"{rlabel}: difficulty mismatch vs local")
+                check(r["max_quality"] == lrv["max_quality"] * lr["quality_factor"] // 100, f"{rlabel}: max_quality mismatch vs local")
+                check(r["durability"] == lrv["max_durability"] * lr["durability_factor"] // 100, f"{rlabel}: durability mismatch vs local")
+                check(r["conditions_flag"] == lrv["conditions_flag"], f"{rlabel}: conditions_flag mismatch vs local")
+                check(r["is_expert"] == lr["is_expert"], f"{rlabel}: is_expert mismatch vs local")
+                if r["item_id"] in item_names_en:
+                    check(r["name_en"] == item_names_en[r["item_id"]], f"{rlabel}: name_en mismatch vs raphael-data")
+                if r["item_id"] in item_names_cn:
+                    check(r["name_zh"] == item_names_cn[r["item_id"]], f"{rlabel}: name_zh mismatch vs raphael-data")
+
+        # 6. Closed-loop dependency / supply / deliverable verification
+        deliverables = m["deliverables"]
+        check(len(deliverables) == 1, f"{mlabel}: expected 1 deliverable entry")
+        if m["mission_type"] == "fixed_chain":
+            check(len(recs) == 2, f"{mlabel}: fixed_chain must have exactly 2 recipes")
+            if len(recs) == 2:
+                inter, final = recs[0], recs[1]
+                check(inter["role"] == "intermediate", f"{mlabel}: recipe[0] must be intermediate")
+                check(final["role"] == "final", f"{mlabel}: recipe[1] must be final")
+                # Intermediate ingredients must be available in supply_items
+                for g in inter["ingredients"]:
+                    check(
+                        sup_map.get(g["item_id"], 0) >= g["amount"],
+                        f"{mlabel}: intermediate ingredient {g['item_id']} (need {g['amount']}) not covered by supply_items {sup_map}",
+                    )
+                # Final must consume intermediate's output item
+                final_ing_map = {g["item_id"]: g["amount"] for g in final["ingredients"]}
+                check(
+                    inter["item_id"] in final_ing_map,
+                    f"{mlabel}: final recipe {final['recipe_id']} does not consume intermediate output {inter['item_id']}",
+                )
+                for iid, amt in final_ing_map.items():
+                    if iid != inter["item_id"]:
+                        check(
+                            sup_map.get(iid, 0) >= amt,
+                            f"{mlabel}: final extra ingredient {iid} not covered by supply_items",
+                        )
+                # Deliverable must match final output
+                if deliverables:
+                    d0 = deliverables[0]
+                    check(d0["item_id"] == final["item_id"], f"{mlabel}: deliverable item_id != final recipe output")
+                    check(d0["required_qty"] >= 1, f"{mlabel}: fixed_chain deliverable required_qty must be >= 1")
+                    # Check initial supply can produce at least required_qty chains
+                    need_final_crafts = math.ceil(d0["required_qty"] / final["amount_result"])
+                    need_inter_qty = final_ing_map.get(inter["item_id"], 0) * need_final_crafts
+                    need_inter_crafts = math.ceil(need_inter_qty / inter["amount_result"])
+                    for g in inter["ingredients"]:
+                        check(
+                            sup_map.get(g["item_id"], 0) >= g["amount"] * need_inter_crafts,
+                            f"{mlabel}: supply insufficient to complete chain",
+                        )
+        else:
+            check(len(recs) == 1, f"{mlabel}: non-chain mission must have 1 recipe")
+            if len(recs) == 1:
+                rep = recs[0]
+                check(rep["role"] == "repeatable", f"{mlabel}: single-recipe mission must have role='repeatable'")
+                for g in rep["ingredients"]:
+                    check(
+                        sup_map.get(g["item_id"], 0) >= g["amount"],
+                        f"{mlabel}: ingredient {g['item_id']} not covered by supply_items",
+                    )
+                if deliverables:
+                    d0 = deliverables[0]
+                    check(d0["item_id"] == rep["item_id"], f"{mlabel}: deliverable item_id != recipe output")
+                    if m["mission_type"] == "fixed_multi":
+                        check(d0["required_qty"] >= 2, f"{mlabel}: fixed_multi required_qty must be >= 2")
+                        need_crafts = math.ceil(d0["required_qty"] / rep["amount_result"])
+                        for g in rep["ingredients"]:
+                            check(
+                                sup_map.get(g["item_id"], 0) >= g["amount"] * need_crafts,
+                                f"{mlabel}: supply insufficient for fixed_multi required_qty={d0['required_qty']}",
+                            )
+
+    check(cat_counts["sequential_chain"] == 4, f"Expected 4 sequential_chain missions, got {cat_counts['sequential_chain']}")
+    check(cat_counts["limited_multi"] == 3, f"Expected 3 limited_multi missions, got {cat_counts['limited_multi']}")
+    check(cat_counts["timed_3stage"] == 3, f"Expected 3 timed_3stage missions, got {cat_counts['timed_3stage']}")
+
+    if errors:
+        print(f"COSMIC MISSION VALIDATION FAILED with {len(errors)} error(s):", file=sys.stderr)
+        for e in errors:
+            print(f"  - {e}", file=sys.stderr)
+        return 1
+
+    print(
+        f"COSMIC MISSION VALIDATION PASSED: {len(missions)} missions ({total_embedded_recipes} recipes), "
+        f"3 profile tiers (5 profiles), 2 timing models, 0 score-fitting formulas, 0 errors."
+    )
+    print("  By category:", dict(sorted(cat_counts.items())))
+    if not has_local_catalog:
+        print("  Note: optional local raphael_catalog.json cross-check skipped (run scripts/setup_solvers.sh to enable).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
