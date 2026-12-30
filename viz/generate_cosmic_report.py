@@ -1300,7 +1300,7 @@ def plot_fig_c3_timed3_stages_shadow(
             note = f"{sc:.0f} ({s2} {cr})".strip()
             ax.text(sc + max_v * 0.015, row_idx, note, va="center", ha="left", fontsize=7.8, color="#0F172A")
 
-        ax.set_xlim(0, max_v * 1.42)
+        ax.set_xlim(0, max_v * 1.50)
         ax.set_xlabel("平均总分", fontsize=9.5)
         ax.set_title(
             f"{m.unit_tag} {m.name_zh}\n({m.time_limit_sec}s / {m.duty_action_zh}×{m.total_duty_charges})",
@@ -1479,7 +1479,7 @@ def plot_fig_c5_gear_profile_scaling(
         return False
 
     fig_w = max(14.5, 1.0 * len(profiles) + 10.0)
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(fig_w, 6.0))
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(fig_w, 7.1))
     xs = list(range(len(profiles)))
     x_labels = [PROFILE_SHORT_LABELS.get(p, p) for p in profiles]
 
@@ -1541,15 +1541,27 @@ def plot_fig_c5_gear_profile_scaling(
     ax_r.set_ylabel("平均总分", fontsize=10)
     ax_r.set_title("3 阶段超难：跨装备档位表现", fontsize=11.5, fontweight="bold")
 
-    ax_l.legend(loc="lower left", fontsize=8.2, frameon=True, facecolor="#FFFFFF", framealpha=0.9)
+    handles, labels = ax_l.get_legend_handles_labels()
     prof_phrase = f"{len(profiles)} 档装备" if len(profiles) != 1 else "单档装备"
     fig.suptitle(
         f"图 C5  {prof_phrase}下头部求解器表现演变（实线：第 1 回 DP，虚线星标：第 2 回原生）",
         fontsize=12.5,
         fontweight="bold",
-        y=1.01,
+        y=0.985,
     )
-    plt.tight_layout()
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=min(4, max(1, len(labels))),
+        fontsize=8.5,
+        frameon=True,
+        facecolor="#FFFFFF",
+        framealpha=0.95,
+        edgecolor="#CBD5E1",
+        bbox_to_anchor=(0.5, 0.01),
+    )
+    plt.tight_layout(rect=[0.0, 0.14, 1.0, 0.94])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
@@ -1821,6 +1833,51 @@ def plot_fig_c6_factor_effects(out_path: Path, factor_data: dict[str, Any]) -> b
 # -----------------------------------------------------------------------------
 
 
+def collect_sweep_prepare_timeout_stats(dp_dir: Path) -> dict[str, Any]:
+    """Scan sibling *.sweep.json files for purely objective prepare_timeout counts."""
+    total_cases = 0
+    total_episodes = 0
+    solvers_seen: set[str] = set()
+    by_solver: dict[str, dict[str, Any]] = {}
+    if not dp_dir.exists():
+        return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
+    for sp in sorted(dp_dir.rglob("*.sweep.json")):
+        try:
+            data = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        meta = data.get("meta") or {}
+        sid = str(meta.get("solver_id") or sp.stem.replace(".sweep", ""))
+        slabel = str(meta.get("solver_label") or sid)
+        solvers_seen.add(sid)
+        st = by_solver.setdefault(
+            sid,
+            {
+                "solver_label": solver_display_label(sid, slabel),
+                "cases": 0,
+                "episodes": 0,
+                "prep_to_cases": 0,
+                "prep_to_episodes": 0,
+            },
+        )
+        for c in data.get("cases") or []:
+            total_cases += 1
+            st["cases"] += 1
+            eps = c.get("episodes") or []
+            total_episodes += len(eps)
+            st["episodes"] += len(eps)
+            pt = sum(1 for ep in eps if ep.get("outcome") == "prepare_timeout")
+            if pt > 0:
+                st["prep_to_cases"] += 1
+                st["prep_to_episodes"] += pt
+    return {
+        "total_cases": total_cases,
+        "total_episodes": total_episodes,
+        "solver_count": len(solvers_seen),
+        "by_solver": by_solver,
+    }
+
+
 def generate_markdown_report(
     report_path: Path,
     missions: list[MissionMeta],
@@ -1832,6 +1889,7 @@ def generate_markdown_report(
     tables_rel_prefix: str,
     generated_charts: dict[str, bool],
     factor_data: dict[str, Any] | None = None,
+    prepare_timeout_stats: dict[str, Any] | None = None,
 ) -> None:
     std_missions = [m for m in missions if not m.is_timed_3stage]
     timed_missions = [m for m in missions if m.is_timed_3stage]
@@ -2129,6 +2187,26 @@ def generate_markdown_report(
     lines.append(
         "- **影子时钟与指标口径**：仅 `standard_live` 具备 `standard_live_shadow` 影子时钟对照（`ideal_gcd` 影子列留空不伪造零折损）；第 2 回 `备箱翻盘率` 为全部 7 个标准任务的均摊贡献，满足 `1 发金星率 + 备箱翻盘率 = 金星率`。"
     )
+    if prepare_timeout_stats and prepare_timeout_stats.get("total_cases", 0) > 0:
+        pt_items: list[str] = []
+        by_s = prepare_timeout_stats.get("by_solver") or {}
+        for sid in sorted(by_s.keys(), key=solver_sort_order):
+            st = by_s[sid]
+            if st["prep_to_cases"] > 0:
+                pt_items.append(
+                    f"`{st['solver_label']}` 共 {st['prep_to_cases']}/{st['cases']} 用例（{st['prep_to_episodes']}/{st['episodes']} 局）"
+                )
+        total_c = prepare_timeout_stats["total_cases"]
+        n_sol = prepare_timeout_stats["solver_count"]
+        if pt_items:
+            other_cnt = max(0, n_sol - len(pt_items))
+            lines.append(
+                f"- **初始化超时统计**：第 1 回单炉扫测统一设 `prepare_timeout_ms = 120000`（连续 2 次触发 `prepare_timeout` 时按失败计入同用例剩余局数，保持在支持分母内）。全部 {total_c} 个扫测用例中，发生 `prepare_timeout` 的求解器为：{'；'.join(pt_items)}；其余 {other_cnt} 家求解器为 0 例。"
+            )
+        else:
+            lines.append(
+                f"- **初始化超时统计**：第 1 回全部 {total_c} 个单炉扫测用例在 `prepare_timeout_ms = 120000` 上限下均未发生 `prepare_timeout`（0 例）。"
+            )
     lines.append("- **数据表**：")
     table_names = [
         "cosmic_two_pass_overview.csv",
@@ -2283,6 +2361,7 @@ def main() -> int:
         ),
     }
 
+    prepare_timeout_stats = collect_sweep_prepare_timeout_stats(args.dp_dir)
     generate_markdown_report(
         report_path=report_path,
         missions=missions,
@@ -2294,6 +2373,7 @@ def main() -> int:
         tables_rel_prefix=tables_rel_prefix,
         generated_charts=generated_charts,
         factor_data=factor_data,
+        prepare_timeout_stats=prepare_timeout_stats,
     )
 
     chart_cnt = sum(1 for ok in generated_charts.values() if ok)

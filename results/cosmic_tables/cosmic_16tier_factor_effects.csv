@@ -1,0 +1,14 @@
+﻿solver_id,solver_label,n_profiles,melded_std7_gold_delta_pp,food_potion_std7_gold_delta_pp,specialist_std7_gold_delta_pp,tool_175_std7_gold_delta_pp,melded_timed3_score_delta,food_potion_timed3_score_delta,specialist_timed3_score_delta,tool_175_timed3_score_delta,cell_no_ns_std7_gold_pct,cell_no_sp_std7_gold_pct,cell_fp_ns_std7_gold_pct,cell_fp_sp_std7_gold_pct,interaction_fp_x_sp_gold_pp,cell_no_ns_timed3_score,cell_no_sp_timed3_score,cell_fp_ns_timed3_score,cell_fp_sp_timed3_score,interaction_fp_x_sp_timed3_score
+icexiv-sh-det-50ms,icexiv SH-Det 50ms,16,32.26,22.30,11.09,4.92,5715.7,3567.0,1574.2,2149.4,55.86,70.39,81.60,89.26,-6.87,8646.6,10543.9,12536.7,13787.8,-646.2
+icexiv-sh-det-20ms,icexiv SH-Det 20ms,16,33.08,22.11,11.33,5.04,5772.8,3715.1,1619.8,2126.0,55.00,69.32,80.10,88.45,-5.98,8397.3,10375.0,12470.3,13732.2,-715.8
+icexiv-puct-20ms,icexiv PUCT 20ms,16,32.40,22.14,10.20,5.38,5879.9,3605.2,1651.5,2108.4,55.79,69.40,81.34,88.13,-6.81,8982.5,11094.8,13048.4,14239.2,-921.5
+icexiv-pure-rl,icexiv Pure RL,16,31.73,23.49,10.39,4.86,5757.2,3568.5,1295.2,2069.2,52.61,65.44,78.55,86.49,-4.89,8278.3,9911.9,12185.1,13141.9,-676.8
+icexiv-heuristic-20ms,icexiv Heuristic 20ms,16,28.58,21.22,8.06,4.75,4801.6,3036.0,805.2,1841.0,37.47,44.38,57.54,66.75,2.30,6572.7,7666.4,9897.1,10413.9,-576.9
+craftzero-192,CraftZero 192,16,33.73,23.25,7.31,3.07,6563.1,4412.3,1410.8,1417.1,51.53,60.62,76.56,82.08,-3.57,6847.1,8488.3,11489.7,12670.3,-460.6
+artisan-expert,Artisan Expert,16,23.59,19.13,7.10,5.35,4385.4,2662.0,824.3,1289.0,42.79,48.45,60.47,69.02,2.89,5853.9,6869.7,8707.4,9340.2,-383.0
+artisan-standard,Artisan Standard,16,6.87,6.71,1.51,2.74,,,,,0.14,0.22,5.42,8.36,2.86,,,,,
+craftimizer-step-50ms,Craftimizer Step 50ms,16,12.50,8.82,3.68,1.95,2567.4,2061.4,705.7,1111.3,21.81,25.46,30.59,34.31,0.07,652.9,954.6,2310.3,3420.0,808.0
+ruri-g1-onnx,RURI G1 ONNX,16,5.32,3.17,-3.18,1.95,18.6,12.7,3.5,9.9,3.62,1.60,7.96,3.61,-2.33,5.2,1.8,11.0,21.4,13.9
+raphael-optimal,Raphael-RS Optimal,16,12.31,12.62,-1.73,1.48,5704.1,3245.7,1670.4,994.2,25.74,23.44,37.79,36.62,1.12,2637.6,3866.8,5442.1,7553.7,882.4
+raphael-backload,Raphael-RS Backload,16,14.23,12.84,-0.94,1.65,6005.0,3577.5,2140.0,1066.8,25.67,26.46,40.24,37.57,-3.46,2624.3,3901.1,5338.6,8341.8,1726.4
+craftimizer-macro,Craftimizer Macro,16,9.92,5.91,0.25,1.13,1070.5,782.8,44.4,532.2,16.70,17.64,23.31,22.87,-1.38,441.4,381.6,1119.9,1268.6,208.4

@@ -50,6 +50,7 @@
 # (keep only published summary tables in results/tables/; regenerate via scripts/run_benchmark_suite.py and viz/generate_all.py)
 /results/*
 !/results/tables/
+!/results/cosmic_tables/
 /viz/report.html
 /viz/charts/*.svg
 
