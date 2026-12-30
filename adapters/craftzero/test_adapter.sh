@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BENCH_ROOT="$(cd "$ROOT/../.." && pwd)"
 BIN="${BIN:-$ROOT/target/release/adapter-craftzero}"
-WEIGHTS="${WEIGHTS:-$BENCH_ROOT/solvers/craftzero/weights/exit44_soup.safetensors}"
+WEIGHTS="${WEIGHTS:-$BENCH_ROOT/solvers/craftzero/weights/craftzero-v2-1230.safetensors}"
 DATASET="${DATASET:-$BENCH_ROOT/dataset/recipes_2x_to_7x.json}"
-SIMS="${SIMS:-192}"
-THREADS="${THREADS:-4}"
+SIMS="${SIMS:-512}"
+THREADS="${THREADS:-1}"
 
 if [[ ! -x "$BIN" ]]; then
   echo "ERROR: binary not found or not executable: $BIN" >&2
@@ -474,12 +474,13 @@ def run_episode(case: dict, ep_id: str, seed: int, cond_seq: list[str], max_test
     return r_start, actions_taken, st
 
 # 2. 7.x Normal (dt_7_0_normal_lv100) - 2 episodes to test ScenarioOracle reuse
+is_table_free = "table-free" in hello.get("solver_name", "")
 case_7x_normal = build_case("dt_7_0_normal_lv100")
 s1, acts1, st1 = run_episode(case_7x_normal, "ep_7x_normal#0", 1001, ["Normal", "Good", "Normal", "Normal"], max_test_steps=6)
 s2, acts2, st2 = run_episode(case_7x_normal, "ep_7x_normal#1", 1002, ["Normal", "Normal", "Good", "Normal"], max_test_steps=4)
 print(f"[2] 7.x Normal ({case_7x_normal['id']}): ep0 prepare={s1['prepare_wall_ms']:.1f}ms, ep1 prepare={s2['prepare_wall_ms']:.1f}ms")
 print(f"    ep0 steps: {[(a, f'{us/1000:.1f}ms', it) for a, us, it in acts1]}")
-assert s1["prepare_wall_ms"] > 0.0
+assert s1["prepare_wall_ms"] >= 0.0
 assert s2["prepare_wall_ms"] == 0.0, "expected ScenarioOracle reuse on same recipe!"
 
 # 3. 7.55 Waterway Expert (dt_7_55_aqueduct_5star) - 2 episodes + Sturdy streak fairness check
@@ -489,24 +490,27 @@ s_ww1, acts_ww1, _ = run_episode(case_755_ww, "ep_755_ww#1", 2002, ["Pliant", "S
 rss_ww, hwm_ww = read_rss_kb(proc.pid)
 print(f"[3] 7.55 Waterway Expert ({case_755_ww['id']}): ep0 prepare={s_ww0['prepare_wall_ms']:.1f}ms, ep1 prepare={s_ww1['prepare_wall_ms']:.1f}ms, RSS={rss_ww/1024:.1f} MiB (HWM={hwm_ww/1024:.1f} MiB)")
 print(f"    ep0 steps: {[(a, f'{us/1000:.1f}ms', it) for a, us, it in acts_ww0]}")
-assert s_ww0["prepare_wall_ms"] > 0.0
+assert s_ww0["prepare_wall_ms"] >= 0.0
 assert s_ww1["prepare_wall_ms"] == 0.0, "expected ScenarioOracle reuse on waterway!"
 
-# 4. 5.41 Ishgardian Restoration Expert (shb_5_41_ishgard_p4_expert) - switch recipe & verify RSS drop
+# 4. 5.41 Ishgardian Restoration Expert (shb_5_41_ishgard_p4_expert)
 case_541_ish = build_case("shb_5_41_ishgard_p4_expert")
 s_ish, acts_ish, _ = run_episode(case_541_ish, "ep_541_ishgard#0", 3001, ["Sturdy", "Pliant", "Malleable", "Primed", "Normal"], max_test_steps=6)
 rss_ish, hwm_ish = read_rss_kb(proc.pid)
 print(f"[4] 5.41 Ishgard Expert ({case_541_ish['id']}): prepare={s_ish['prepare_wall_ms']:.1f}ms, RSS={rss_ish/1024:.1f} MiB (HWM={hwm_ish/1024:.1f} MiB)")
 print(f"    steps: {[(a, f'{us/1000:.1f}ms', it) for a, us, it in acts_ish]}")
-assert s_ish["prepare_wall_ms"] > 0.0
+assert s_ish["prepare_wall_ms"] >= 0.0
 
-# 5. 2.x Lv50 Normal (arr_2_0_normal_lv50) - switch to tiny recipe & verify RSS drops sharply from Waterway peak
+# 5. 2.x Lv50 Normal (arr_2_0_normal_lv50) - verify low RSS in table-free mode or RSS drop in table mode
 case_2x_50 = build_case("arr_2_0_normal_lv50")
 s_50, acts_50, st_50 = run_episode(case_2x_50, "ep_2x_lv50#0", 4001, ["Normal", "Good", "Normal", "Normal"], max_test_steps=8)
 rss_50, hwm_50 = read_rss_kb(proc.pid)
 print(f"[5] 2.x Lv50 ({case_2x_50['id']}): prepare={s_50['prepare_wall_ms']:.1f}ms, RSS={rss_50/1024:.1f} MiB (HWM={hwm_50/1024:.1f} MiB)")
 print(f"    steps: {[(a, f'{us/1000:.1f}ms', it) for a, us, it in acts_50]}")
-assert rss_50 < rss_ww, f"expected RSS to drop after dropping Waterway ScenarioOracle (ww={rss_ww} KB, lv50={rss_50} KB)"
+if is_table_free:
+    assert hwm_50 < 512 * 1024, f"expected low HWM (<512 MiB) in table-free mode (got {hwm_50/1024:.1f} MiB)"
+else:
+    assert rss_50 < rss_ww, f"expected RSS to drop after dropping Waterway ScenarioOracle (ww={rss_ww} KB, lv50={rss_50} KB)"
 
 # 6. u16 overflow recipe (quality=70000) -> supported=True, runs via MCTS without oracle crash
 case_u16 = build_case("dt_7_0_normal_lv100")
@@ -542,3 +546,248 @@ if stderr_out:
 assert rc == 0, f"expected exit code 0, got {rc}"
 print(f"=== ALL TESTS PASSED (exit code {rc}, Waterway RSS={rss_ww/1024:.1f} MiB -> Lv50 RSS={rss_50/1024:.1f} MiB) ===")
 PYEOF
+
+# Optional extra smoke checks (enabled by default):
+# (a) SIMS=0 pure-net mode (Mode::Pure: iterations == 0, legal actions, low HWM, prepare_wall_ms >= 0)
+# (b) Legacy cz-v4.1 (exit44_soup.safetensors) table-mode compatibility check when weights exist
+EXTRA_SMOKE="${EXTRA_SMOKE:-1}"
+if [[ "$EXTRA_SMOKE" == "1" ]]; then
+  echo ""
+  echo "=== [EXTRA 1] Pure-net smoke test (SIMS=0) ==="
+  python3 - "$BIN" "$WEIGHTS" "$DATASET" <<'PYPURE'
+import json, subprocess, sys
+
+bin_path, weights_path, dataset_path = sys.argv[1:4]
+with open(dataset_path, "r", encoding="utf-8") as f:
+    dataset = json.load(f)
+r = next(x for x in dataset["recipes"] if x["id"] == "dt_7_55_aqueduct_5star")
+p = dataset["player_stat_profiles"][r["stat_profiles"]["era_bis"]]
+case = {
+    "id": r["id"],
+    "recipe_id": r["recipe_id"],
+    "name_en": r["name_en"],
+    "recipe": {
+        "job": r["job"],
+        "recipe_level": r["recipe_level"],
+        "class_job_level": r["class_job_level"],
+        "stars": r["stars"],
+        "max_progress": r["max_progress"],
+        "max_quality": r["max_quality"],
+        "target_quality": r["target_quality"],
+        "min_quality": r["min_quality"],
+        "initial_quality": 0,
+        "max_durability": r["durability"],
+        "progress_divider": r["progress_divider"],
+        "quality_divider": r["quality_divider"],
+        "progress_modifier": r["progress_modifier"],
+        "quality_modifier": r["quality_modifier"],
+        "is_expert": r["is_expert"],
+        "is_collectable": r["always_collectable"],
+        "is_cosmic": r["is_cosmic"],
+        "can_hq": r["can_hq"],
+        "conditions_flag": r["conditions_flag"],
+        "condition_model": r["condition_transition_model"],
+        "condition_probs": r["condition_probs"],
+        "stellar_steady_hand_charges": 0,
+        "material_miracle_charges": 0,
+    },
+    "crafter": {
+        "profile_name": r["stat_profiles"]["era_bis"],
+        "level": p["level"],
+        "craftsmanship": p["craftsmanship"],
+        "control": p["control"],
+        "max_cp": p["cp"],
+        "manipulation": p["manipulation"],
+        "specialist": True,
+        "splendorous_good_bonus": False,
+    },
+    "max_steps": 250,
+}
+
+proc = subprocess.Popen(
+    [bin_path, "--sims", "0", "--threads", "1", "--weights", weights_path],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    bufsize=1,
+)
+def rpc(obj):
+    proc.stdin.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    assert line, f"EOF waiting for {obj.get('op')}"
+    return json.loads(line)
+
+hello = rpc({"op": "hello", "protocol_version": 1, "threads": 1, "seed": 42})
+assert hello["ok"] is True and "sims=0" in hello["solver_name"], hello
+s0 = rpc({"op": "episode_start", "req_id": 1, "episode_id": "pure#0", "case": case, "episode_seed": 101})
+assert s0["ok"] is True and s0["supported"] is True and s0["prepare_wall_ms"] >= 0.0, s0
+legal = [
+    "BasicSynthesis", "CarefulSynthesis", "RapidSynthesis", "Groundwork", "PrudentSynthesis",
+    "BasicTouch", "StandardTouch", "AdvancedTouch", "HastyTouch", "PrudentTouch",
+    "PreparatoryTouch", "RefinedTouch", "DelicateSynthesis", "MuscleMemory", "Reflect",
+    "MasterMend", "ImmaculateMend", "Manipulation", "WasteNot", "WasteNot2",
+    "Veneration", "Innovation", "GreatStrides", "FinalAppraisal", "TrainedPerfection",
+    "Observe", "HeartAndSoul", "CarefulObservation", "QuickInnovation",
+]
+st = {
+    "step": 1,
+    "durability": case["recipe"]["max_durability"],
+    "progress": 0,
+    "quality": 0,
+    "cp": case["crafter"]["max_cp"],
+    "condition": "Normal",
+    "steady_hand_left": 0,
+    "steady_hand_charges": 0,
+    "material_miracle_left": 0,
+    "material_miracle_charges": 0,
+    "previous_action": None,
+    "buffs": {
+        "inner_quiet": 0, "waste_not": 0, "innovation": 0, "veneration": 0,
+        "great_strides": 0, "muscle_memory": 0, "manipulation": 0, "final_appraisal": 0,
+        "combo": "None", "expedience": False,
+        "trained_perfection_available": True, "trained_perfection_active": False,
+        "heart_and_soul_available": True, "heart_and_soul_active": False,
+        "quick_innovation_available": True, "careful_observation_charges": 3,
+    },
+}
+step_resp = rpc({"op": "step", "req_id": 2, "episode_id": "pure#0", "state": st, "legal_actions": legal})
+assert step_resp["ok"] is True and step_resp["iterations"] == 0, step_resp
+assert step_resp["action"] in legal, f"illegal pure-net action: {step_resp}"
+e0 = rpc({"op": "episode_end", "req_id": 3, "episode_id": "pure#0", "outcome": "stopped"})
+assert e0["ok"] is True
+s1 = rpc({"op": "episode_start", "req_id": 4, "episode_id": "pure#1", "case": case, "episode_seed": 102})
+assert s1["ok"] is True and s1["prepare_wall_ms"] == 0.0, s1
+sh = rpc({"op": "shutdown"})
+assert sh["ok"] is True
+proc.stdin.close()
+assert proc.wait(timeout=10) == 0
+print(f"    PASS: pure-net sims=0 action={step_resp['action']} wall={step_resp['solve_wall_us']}us prep0={s0['prepare_wall_ms']}ms")
+PYPURE
+
+  LEGACY_WEIGHTS="$BENCH_ROOT/solvers/craftzero/weights/exit44_soup.safetensors"
+  if [[ -f "$LEGACY_WEIGHTS" && "$WEIGHTS" != "$LEGACY_WEIGHTS" ]]; then
+    echo ""
+    echo "=== [EXTRA 2] Legacy cz-v4.1 compatibility smoke test ==="
+    python3 - "$BIN" "$LEGACY_WEIGHTS" "$DATASET" <<'PYLEGACY'
+import json, subprocess, sys
+
+bin_path, weights_path, dataset_path = sys.argv[1:4]
+with open(dataset_path, "r", encoding="utf-8") as f:
+    dataset = json.load(f)
+r = next(x for x in dataset["recipes"] if x["id"] == "arr_2_0_normal_lv50")
+p = dataset["player_stat_profiles"][r["stat_profiles"]["era_bis"]]
+case = {
+    "id": r["id"],
+    "recipe_id": r["recipe_id"],
+    "name_en": r["name_en"],
+    "recipe": {
+        "job": r["job"],
+        "recipe_level": r["recipe_level"],
+        "class_job_level": r["class_job_level"],
+        "stars": r["stars"],
+        "max_progress": r["max_progress"],
+        "max_quality": r["max_quality"],
+        "target_quality": r["target_quality"],
+        "min_quality": r["min_quality"],
+        "initial_quality": 0,
+        "max_durability": r["durability"],
+        "progress_divider": r["progress_divider"],
+        "quality_divider": r["quality_divider"],
+        "progress_modifier": r["progress_modifier"],
+        "quality_modifier": r["quality_modifier"],
+        "is_expert": r["is_expert"],
+        "is_collectable": r["always_collectable"],
+        "is_cosmic": r["is_cosmic"],
+        "can_hq": r["can_hq"],
+        "conditions_flag": r["conditions_flag"],
+        "condition_model": r["condition_transition_model"],
+        "condition_probs": r["condition_probs"],
+        "stellar_steady_hand_charges": 0,
+        "material_miracle_charges": 0,
+    },
+    "crafter": {
+        "profile_name": r["stat_profiles"]["era_bis"],
+        "level": p["level"],
+        "craftsmanship": p["craftsmanship"],
+        "control": p["control"],
+        "max_cp": p["cp"],
+        "manipulation": p["manipulation"],
+        "specialist": False,
+        "splendorous_good_bonus": False,
+    },
+    "max_steps": 250,
+}
+
+# Verify legacy cz-v4.1 rejects explicit --table-free
+bad_rc = subprocess.run(
+    [bin_path, "--table-free", "--weights", weights_path],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    timeout=10,
+).returncode
+assert bad_rc != 0, "expected legacy cz-v4.1 with --table-free to fail fast"
+
+proc = subprocess.Popen(
+    [bin_path, "--sims", "192", "--threads", "2", "--weights", weights_path],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+    text=True,
+    bufsize=1,
+)
+def rpc(obj):
+    proc.stdin.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    proc.stdin.flush()
+    line = proc.stdout.readline()
+    assert line, f"EOF waiting for {obj.get('op')}"
+    return json.loads(line)
+
+hello = rpc({"op": "hello", "protocol_version": 1, "threads": 2, "seed": 42})
+assert hello["ok"] is True and hello["version"].endswith("+cz-v4.1"), hello
+assert "table-free" not in hello["solver_name"], hello
+s0 = rpc({"op": "episode_start", "req_id": 1, "episode_id": "v4#0", "case": case, "episode_seed": 201})
+assert s0["ok"] is True and s0["supported"] is True and s0["prepare_wall_ms"] > 0.0, s0
+legal = [
+    "BasicSynthesis", "RapidSynthesis", "BasicTouch", "StandardTouch", "HastyTouch",
+    "ByregotsBlessing", "MasterMend", "WasteNot", "WasteNot2", "Veneration",
+    "Innovation", "GreatStrides", "FinalAppraisal", "Observe",
+]
+st = {
+    "step": 1,
+    "durability": case["recipe"]["max_durability"],
+    "progress": 0,
+    "quality": 0,
+    "cp": case["crafter"]["max_cp"],
+    "condition": "Normal",
+    "steady_hand_left": 0,
+    "steady_hand_charges": 0,
+    "material_miracle_left": 0,
+    "material_miracle_charges": 0,
+    "previous_action": None,
+    "buffs": {
+        "inner_quiet": 0, "waste_not": 0, "innovation": 0, "veneration": 0,
+        "great_strides": 0, "muscle_memory": 0, "manipulation": 0, "final_appraisal": 0,
+        "combo": "None", "expedience": False,
+        "trained_perfection_available": False, "trained_perfection_active": False,
+        "heart_and_soul_available": False, "heart_and_soul_active": False,
+        "quick_innovation_available": False, "careful_observation_charges": 0,
+    },
+}
+step_resp = rpc({"op": "step", "req_id": 2, "episode_id": "v4#0", "state": st, "legal_actions": legal})
+assert step_resp["ok"] is True and step_resp["action"] in legal, step_resp
+e0 = rpc({"op": "episode_end", "req_id": 3, "episode_id": "v4#0", "outcome": "stopped"})
+assert e0["ok"] is True
+s1 = rpc({"op": "episode_start", "req_id": 4, "episode_id": "v4#1", "case": case, "episode_seed": 202})
+assert s1["ok"] is True and s1["prepare_wall_ms"] == 0.0, s1
+sh = rpc({"op": "shutdown"})
+assert sh["ok"] is True
+proc.stdin.close()
+assert proc.wait(timeout=10) == 0
+print(f"    PASS: legacy cz-v4.1 action={step_resp['action']} iters={step_resp['iterations']} prep0={s0['prepare_wall_ms']}ms")
+PYLEGACY
+  fi
+fi

@@ -238,7 +238,9 @@ class CorePoolAllocator:
 # -----------------------------------------------------------------------------
 
 
-def estimate_craftzero_case_ram_gib(ssh_charges: int) -> float:
+def estimate_craftzero_case_ram_gib(ssh_charges: int, solver_id: str = "") -> float:
+    if not solver_id or "-v2-" in solver_id:
+        return 0.30
     if ssh_charges <= 0:
         return 0.7
     if ssh_charges == 1:
@@ -250,13 +252,17 @@ def estimate_craftzero_case_ram_gib(ssh_charges: int) -> float:
     return 4.8
 
 
-def estimate_craftzero_case_threads(ssh_charges: int, max_cores: int) -> int:
+def estimate_craftzero_case_threads(ssh_charges: int, max_cores: int, solver_id: str = "") -> int:
+    if not solver_id or "-v2-" in solver_id:
+        return 1
     if ssh_charges >= 3:
         return max(1, min(4, max_cores))
     return max(1, min(2, max_cores))
 
 
-def estimate_craftzero_oracle_prep_sec(ssh_charges: int) -> float:
+def estimate_craftzero_oracle_prep_sec(ssh_charges: int, solver_id: str = "") -> float:
+    if not solver_id or "-v2-" in solver_id:
+        return 0.1
     return {0: 2.5, 1: 10.0, 2: 22.0, 3: 30.0, 4: 36.0, 5: 43.0}.get(ssh_charges, 49.0)
 
 
@@ -375,9 +381,14 @@ class ContentHasher:
                     if cand.is_file():
                         weights_path = cand
             elif "craftzero" in exe_s:
-                cand = self.base_dir / "solvers/craftzero/weights/exit44_soup.safetensors"
-                if cand.is_file():
-                    weights_path = cand
+                for rel in (
+                    "solvers/craftzero/weights/craftzero-v2-1230.safetensors",
+                    "solvers/craftzero/weights/exit44_soup.safetensors",
+                ):
+                    cand = self.base_dir / rel
+                    if cand.is_file():
+                        weights_path = cand
+                        break
             elif "ruri-g1-onnx" in exe_s:
                 for cand in (
                     self.base_dir / "solvers/ruri-craft/weights",

@@ -1412,7 +1412,7 @@ REPRESENTATIVE_EXPERT_SOLVERS: tuple[str, ...] = (
     "icexiv-sh-det-50ms",
     "icexiv-puct-20ms",
     "sirencraft-2ply",
-    "craftzero-192",
+    "craftzero-v2-512",
     "artisan-expert",
 )
 
@@ -2094,7 +2094,7 @@ def generate_markdown_report(
         timed_missions,
     )
     top_p1_items: list[str] = []
-    for sid in ("icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl", "sirencraft-2ply", "craftzero-192", "artisan-expert"):
+    for sid in ("icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl", "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "artisan-expert"):
         r1 = p1_index_top.get((primary_profile, sid))
         if r1 is None:
             continue

@@ -48,7 +48,8 @@ RECIPE_INDEX: dict[str, int] = {rid: idx for idx, rid in enumerate(ALL_IDS)}
 RECIPE_BY_ID: dict[str, dict[str, Any]] = {r["id"]: r for r in ALL_RECIPES}
 
 COMMUNITY_SOLVERS: tuple[str, ...] = (
-    "craftzero-192",
+    "craftzero-v2-512",
+    "craftzero-v2-0",
     "sirencraft-2ply",
     "icexiv-puct-20ms",
     "icexiv-sh-det-50ms",
@@ -61,7 +62,8 @@ COMMUNITY_SOLVERS: tuple[str, ...] = (
 )
 
 WATERWAY200_SOLVERS: tuple[str, ...] = (
-    "craftzero-192",
+    "craftzero-v2-512",
+    "craftzero-v2-0",
     "sirencraft-2ply",
     "icexiv-puct-20ms",
     "icexiv-sh-det-50ms",
@@ -118,8 +120,7 @@ def build_solver_catalog(
     raphael_memory_limit_mib: int | None = None,
 ) -> dict[str, SolverSpec]:
     raphael_threads = max(1, min(4, max_cores))
-    # All 45 non-cosmic recipes have ssh=0; 2T halves core occupancy while 1T MCTS stays full speed
-    craftzero_threads = max(1, min(2, max_cores))
+    craftzero_v2_weights = qpath("solvers/craftzero/weights/craftzero-v2-1230.safetensors")
     craftimizer_macro_threads = max(1, min(4, max_cores))
     craftimizer_step_threads = max(1, min(2, max_cores))
 
@@ -338,18 +339,35 @@ def build_solver_catalog(
             n_shards=8,
             shard_workers=8,
         ),
-        # Wave D: CraftZero 192 (threads controlled via bench-runner hello.threads)
+        # Wave A: CraftZero v2 Pure Net (sims=0, Mode::Pure, 1T, ~20 MiB RSS)
         SolverSpec(
-            solver_id="craftzero-192",
-            solver_label="CraftZero (ResNet-MLP+Gumbel 192)",
-            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192",
+            solver_id="craftzero-v2-0",
+            solver_label="CraftZero v2 (Pure Net)",
+            solver_cmd=(
+                f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} "
+                f"--sims 0 --weights {craftzero_v2_weights}"
+            ),
+            wave="A",
+            budget_ms=5000,
+            threads=1,
+            prepare_timeout_ms=30000,
+            step_timeout_grace_ms=5000,
+        ),
+        # Wave D: CraftZero v2 512 (v8-tablefree-default, 1T, ~30-150 MiB RSS)
+        SolverSpec(
+            solver_id="craftzero-v2-512",
+            solver_label="CraftZero v2 (Table-Free Gumbel 512)",
+            solver_cmd=(
+                f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} "
+                f"--sims 512 --weights {craftzero_v2_weights}"
+            ),
             wave="D",
             budget_ms=5000,
-            threads=craftzero_threads,
-            prepare_timeout_ms=120000,
+            threads=1,
+            prepare_timeout_ms=60000,
             step_timeout_grace_ms=10000,
-            n_shards=3,
-            shard_workers=3,
+            n_shards=12,
+            shard_workers=12,
         ),
     ]
     return {s.solver_id: s for s in specs}
@@ -908,8 +926,8 @@ def _scale_wave_jobs(
         return conc, scaled
 
     if wave_code == "D":
-        # CraftZero peak RSS is ~3.25 GiB per shard; reserve ~5.5 GiB headroom per shard
-        by_ram = max(1, int(max_ram_gib // 5.5))
+        # Table-free CraftZero v2 peak RSS is <0.30 GiB per 1T shard
+        by_ram = max(1, int(max_ram_gib // 0.40))
         scaled = []
         for j in jobs:
             by_cpu = max(1, max_cores // max(1, j.spec.threads))
@@ -970,7 +988,6 @@ def build_suite_waves(
                 )
 
         fast_jobs: list[PlannedJob] = []
-        cz_jobs: list[PlannedJob] = []
         for om in orb_models:
             for sid in WATERWAY200_SOLVERS:
                 jkey = f"{sid}__{om}"
@@ -986,16 +1003,11 @@ def build_suite_waves(
                     n_shards=1,
                     shard_workers=1,
                 )
-                if sid == "craftzero-192":
-                    cz_jobs.append(job)
-                else:
-                    fast_jobs.append(job)
+                fast_jobs.append(job)
 
         w1_conc = max(1, min(6, len(fast_jobs) or 1, max(1, max_cores // 2)))
-        w2_conc = 2 if (len(cz_jobs) >= 2 and max_cores >= 8 and max_ram_gib >= 10.0) else 1
         waves = [
-            ("Wave W1: Waterway 200ep Low-RAM Top Solvers (dataset + community)", w1_conc, fast_jobs),
-            ("Wave W2: Waterway 200ep CraftZero 192 (dataset + community)", w2_conc, cz_jobs),
+            ("Wave W1: Waterway 200ep Top Solvers (dataset + community)", w1_conc, fast_jobs),
         ]
         return out_dir, shard_dir, log_dir, waves
     else:
@@ -1036,7 +1048,7 @@ def build_suite_waves(
         ("C1", "Wave C1: Sharded Low-RAM Search Pair 1"),
         ("C2", "Wave C2: Sharded Low-RAM Search Pair 2"),
         ("C3", "Wave C3: Sharded Medium-RAM Search Pair"),
-        ("D", "Wave D: CraftZero 192"),
+        ("D", "Wave D: CraftZero v2 512"),
     ]
     waves: list[tuple[str, int, list[PlannedJob]]] = []
     for code, title in wave_defs:
@@ -1054,15 +1066,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--suite",
         choices=("main", "community", "waterway200"),
         default="main",
-        help="Benchmark suite to run: main (21 solvers, dataset orbs -> results/final), "
-        "community (10 core solvers, community orbs -> results/sensitivity_community), "
-        "waterway200 (top 7 solvers x 200ep on dt_7_55_aqueduct_5star, dataset + community -> results/waterway_200ep).",
+        help="Benchmark suite to run: main (22 solvers, dataset orbs -> results/final), "
+        "community (11 core solvers, community orbs -> results/sensitivity_community), "
+        "waterway200 (top 8 solvers x 200ep on dt_7_55_aqueduct_5star, dataset + community -> results/waterway_200ep).",
     )
     parser.add_argument(
         "--only",
         type=str,
         default=None,
-        help="Comma-separated solver IDs to run selectively (e.g. craftzero-192,icexiv-puct-20ms; "
+        help="Comma-separated solver IDs to run selectively (e.g. craftzero-v2-512,craftzero-v2-0,icexiv-puct-20ms; "
         "in waterway200 also accepts <solver_id>__dataset or <solver_id>__community).",
     )
     parser.add_argument(

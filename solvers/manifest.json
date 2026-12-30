@@ -47,11 +47,11 @@
       "id": "craftzero",
       "url": "https://github.com/Loskh/CraftZero",
       "path": "solvers/craftzero/repo",
-      "commit": "eed6694b764cfe85555805c29412af09a916f96e",
+      "commit": "5c765e00ba6a7f8df4e6d91c105fae7f67fe75b9",
       "branch": "main",
-      "license": "AGPL-3.0 (vendored raphael crates: Apache-2.0)",
+      "license": "MIT (vendored raphael crates: Apache-2.0)",
       "adapter": "adapters/craftzero",
-      "coupling": "Rust Cargo path dependency on craftzero-{core,nn,search} (compile-time static link)"
+      "coupling": "Rust Cargo path dependency on craftzero-{core,nn,search} (compile-time static link, v8-tablefree-default)"
     },
     {
       "id": "raphael-rs",
@@ -189,12 +189,12 @@
       "license": "MIT"
     },
     {
-      "id": "craftzero-exit44-soup",
+      "id": "craftzero-v2-1230",
       "solver": "craftzero",
-      "path": "solvers/craftzero/weights/exit44_soup.safetensors",
-      "url": "https://github.com/Loskh/CraftZero/releases/download/v1.1.0/exit44_soup.safetensors",
-      "sha256": "98a499591031e8ea509fdd6dde1a6556e2fc12c9879144ad5c4a2ec7b8c7a918",
-      "size_bytes": 15060383,
+      "path": "solvers/craftzero/weights/craftzero-v2-1230.safetensors",
+      "url": "https://huggingface.co/Loskh/CraftZero/resolve/main/craftzero-v2-1230.safetensors",
+      "sha256": "85d39c1248aabb06b3ed2070ac28c2e38992fde944228744ec11b7f2340b602d",
+      "size_bytes": 9435621,
       "license": "CC-BY-NC-SA-4.0"
     },
     {

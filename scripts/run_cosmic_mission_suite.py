@@ -125,7 +125,7 @@ def build_cosmic_solver_catalog(
     raphael_memory_limit_mib: int | None = None,
 ) -> dict[str, SolverSpec]:
     raphael_threads = max(1, min(4, max_cores))
-    craftzero_threads = max(1, min(4, max_cores))
+    craftzero_v2_weights = qpath("solvers/craftzero/weights/craftzero-v2-1230.safetensors")
     craftimizer_macro_threads = max(1, min(4, max_cores))
     craftimizer_step_threads = max(1, min(2, max_cores))
     artisan_threads = max(1, min(4, max_cores))
@@ -288,17 +288,35 @@ def build_cosmic_solver_catalog(
             threads=craftimizer_step_threads,
             est_ram_gib=0.40,
         ),
-        # Wave D: High-RAM neural MCTS (~1.7-4.5 GiB peak RSS depending on ssh charges; threads set via hello.threads)
+        # Wave A: CraftZero v2 Pure Net (sims=0, Mode::Pure, 1T, ~20 MiB RSS)
         SolverSpec(
-            solver_id="craftzero-192",
-            solver_label="CraftZero (ResNet-MLP+Gumbel 192)",
-            solver_cmd=f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} --sims 192",
+            solver_id="craftzero-v2-0",
+            solver_label="CraftZero v2 (Pure Net)",
+            solver_cmd=(
+                f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} "
+                f"--sims 0 --weights {craftzero_v2_weights}"
+            ),
+            wave="A",
+            budget_ms=5000,
+            threads=1,
+            prepare_timeout_ms=30000,
+            step_timeout_grace_ms=5000,
+            est_ram_gib=0.20,
+        ),
+        # Wave D: CraftZero v2 512 (v8-tablefree-default, 1T, ~30-150 MiB RSS)
+        SolverSpec(
+            solver_id="craftzero-v2-512",
+            solver_label="CraftZero v2 (Table-Free Gumbel 512)",
+            solver_cmd=(
+                f"{qpath('adapters/craftzero/target/release/adapter-craftzero')} "
+                f"--sims 512 --weights {craftzero_v2_weights}"
+            ),
             wave="D",
             budget_ms=5000,
-            threads=craftzero_threads,
-            prepare_timeout_ms=120000,
+            threads=1,
+            prepare_timeout_ms=60000,
             step_timeout_grace_ms=10000,
-            est_ram_gib=3.5,
+            est_ram_gib=0.30,
         ),
     ]
     return {s.solver_id: s for s in specs}

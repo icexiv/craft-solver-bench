@@ -97,11 +97,13 @@ FALLBACK_COLORS = list(VIZ_THEME.FALLBACK_COLORS)
 PAIRED_COMPARE_LIST: list[tuple[str, str]] = [
     ("sirencraft-2ply", "icexiv-sh-det-50ms"),
     ("sirencraft-2ply", "icexiv-puct-20ms"),
-    ("sirencraft-2ply", "craftzero-192"),
-    ("icexiv-sh-det-50ms", "craftzero-192"),
-    ("icexiv-sh-det-20ms", "craftzero-192"),
-    ("icexiv-puct-20ms", "craftzero-192"),
-    ("icexiv-pure-rl", "craftzero-192"),
+    ("sirencraft-2ply", "craftzero-v2-512"),
+    ("icexiv-sh-det-50ms", "craftzero-v2-512"),
+    ("icexiv-sh-det-20ms", "craftzero-v2-512"),
+    ("icexiv-puct-20ms", "craftzero-v2-512"),
+    ("icexiv-pure-rl", "craftzero-v2-512"),
+    ("icexiv-pure-rl", "craftzero-v2-0"),
+    ("craftzero-v2-512", "craftzero-v2-0"),
     ("icexiv-sh-det-50ms", "icexiv-sh-det-20ms"),
     ("icexiv-sh-det-50ms", "icexiv-puct-20ms"),
     ("icexiv-sh-det-20ms", "icexiv-puct-20ms"),
@@ -458,6 +460,7 @@ WATERWAY_COMPARE_VARIANTS: list[str] = [
     "icexiv-puct-20ms",
     "icexiv-pure-rl",
     "sirencraft-2ply",
+    "craftzero-v2-0",
 ]
 
 
@@ -466,9 +469,9 @@ def compute_waterway_tests(
     by_id: dict[str, dict[str, Any]],
     alpha: float = 0.05,
 ) -> list[dict[str, Any]]:
-    """Test ALL 4 icexiv variants against CraftZero 192 on 200-ep Waterway with Holm-Bonferroni per orb mode."""
+    """Test head solvers against CraftZero v2 512 on 200-ep Waterway with Holm-Bonferroni per orb mode."""
     all_rows: list[dict[str, Any]] = []
-    ref_id = "craftzero-192"
+    ref_id = "craftzero-v2-512"
     if ref_id not in waterway:
         return all_rows
     ref_name = by_id[ref_id]["short"] if ref_id in by_id else ref_id
@@ -1892,7 +1895,7 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
 
     # --- Track 1: Normal ---
     t1_solvers = pick_by_ids(solvers, [
-        "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
+        "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
         "artisan-standard", "raphael-optimal", "craftimizer-step-50ms",
         "bestcraft-dp", "crafty", "advancedtouch", "teamcraft", "fco",
     ])
@@ -1954,7 +1957,7 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
             for idx_k, sid in enumerate(sids):
                 t1_x_offsets.setdefault(sid, {})[slot_i] = (idx_k - 0.5 * (k - 1)) * 16.0
 
-    hero_ids_fig1 = {"sirencraft-2ply", "craftzero-192", "icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl"}
+    hero_ids_fig1 = {"sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl"}
     rl1: list[dict[str, Any]] = []
     cut_pts: dict[str, tuple[float, float, str, str]] = {}
     for s, vals, brks, ys, is_cut in t1_series:
@@ -2020,7 +2023,7 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
 
     # --- Track 2: Expert (11 recipes, 4 stages) ---
     t2_solvers = pick_by_ids(solvers, [
-        "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
+        "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
         "artisan-expert", "raphael-optimal", "craftimizer-step-50ms",
         "ruri-cs-search", "bestcraft-dp", "ffxiv-python-craft",
     ])
@@ -2277,7 +2280,7 @@ def build_fig2_strip_matrix(recipes: list[dict[str, Any]], solvers: list[dict[st
         cy = cur_y + row_h / 2.0
         svg.rect(24.0, cur_y + 3.0, 4.0, row_h - 6.0, fill=fam_color_map[s["family"]], rx=1.5)
         svg.circle(label_x + 4.0, cy, 4.0, fill=s["color"])
-        svg.text(label_x + 14.0, cy + 4.0, s["short"], size=10.8, fill=C_TEXT, weight="bold" if s["family"] == 1 or s["id"] in ("craftzero-192", "sirencraft-2ply") else "normal")
+        svg.text(label_x + 14.0, cy + 4.0, s["short"], size=10.8, fill=C_TEXT, weight="bold" if s["family"] == 1 or s["id"] in ("craftzero-v2-512", "craftzero-v2-0", "sirencraft-2ply") else "normal")
 
         for ci, row in enumerate(s["per_recipe"]):
             cx = mat_x0 + ci * cell_w
@@ -2404,7 +2407,7 @@ def build_fig3_expert_triple(
     rmeta = summarize_run_meta(solvers)
     n_exp = sum(1 for r in recipes if r["is_expert"])
     rep = pick_by_ids(solvers, [
-        "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
+        "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
         "artisan-expert", "raphael-optimal", "craftimizer-step-50ms", "bestcraft-dp",
     ])
     zones4_meta = [
@@ -2414,7 +2417,7 @@ def build_fig3_expert_triple(
         ("7.x 损毁的水道高难", "7.55 损毁的水道高难", "#FFF1F2", "#FB7185", "#BE123C"),
     ]
 
-    W, H = 1520.0, 840.0
+    W, H = 1520.0, 900.0
     svg = SvgCanvas(W, H)
 
     svg.text(32, 36, "四大常规高难区拆解：完工率 vs 平均品质比 vs 最终达标率", size=20.5, weight="bold", fill=C_TEXT)
@@ -2436,7 +2439,7 @@ def build_fig3_expert_triple(
         lx += 34.0 + estimate_text_width(blbl, 10.8) + 20.0
 
     card_w = 474.0
-    card_h = 336.0
+    card_h = 366.0
     gap_x = 17.0
     gap_y = 20.0
     gx0 = 32.0
@@ -2455,9 +2458,9 @@ def build_fig3_expert_triple(
         svg.text(cx + 14.0, cy + 22.0, f"{zname} ({z_cnt} 道)", size=12.4, weight="bold", fill=hfg)
         svg.text(cx + card_w - 12.0, cy + 21.5, "完 / 品 / 达", size=9.6, fill=hfg, anchor="end", font=FONT_MONO)
 
-        lbl_w = 192.0
+        lbl_w = 178.0
         bar_x = cx + lbl_w
-        bar_w = 178.0
+        bar_w = 180.0
         val_x = cx + card_w - 10.0
         body_y = cy + 41.0
         row_step = 29.8 if len(rep) >= 9 else 33.5
@@ -2475,7 +2478,7 @@ def build_fig3_expert_triple(
             ]
             all_broken = bool(rows) and all(r["_effective_status"] == "broken" for r in rows)
             svg.circle(cx + 12.0, ry + 12.5, 3.5, fill=s["color"])
-            svg.text(cx + 21.0, ry + 16.0, s["compact"], size=9.4, weight="bold" if s["id"] in ("sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms") else "normal", fill=C_TEXT)
+            svg.text(cx + 21.0, ry + 16.0, s["compact"], size=9.4, weight="bold" if s["id"] in ("sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-sh-det-50ms") else "normal", fill=C_TEXT)
 
             if not rows:
                 svg.rect(bar_x, ry + 3.5, bar_w, 18.0, fill=C_UNSUP_BG, stroke=C_BORDER, stroke_width=0.7, rx=3.0)
@@ -2535,13 +2538,13 @@ def build_fig3_expert_triple(
             None,
         )
 
-    sh50_cz_exp = find_pair("expert", "icexiv-sh-det-50ms", "craftzero-192")
-    sh20_cz_exp = find_pair("expert", "icexiv-sh-det-20ms", "craftzero-192")
-    sh50_cz_all = find_pair("overall", "icexiv-sh-det-50ms", "craftzero-192")
+    sh50_cz_exp = find_pair("expert", "icexiv-sh-det-50ms", "craftzero-v2-512")
+    sh20_cz_exp = find_pair("expert", "icexiv-sh-det-20ms", "craftzero-v2-512")
+    sh50_cz_all = find_pair("overall", "icexiv-sh-det-50ms", "craftzero-v2-512")
     bullets: list[tuple[str, str, list[str]]] = []
 
-    if "craftzero-192" in by_id and "icexiv-sh-det-50ms" in by_id and "icexiv-sh-det-20ms" in by_id and "icexiv-puct-20ms" in by_id:
-        cz_s = by_id["craftzero-192"]["stats"]
+    if "craftzero-v2-512" in by_id and "icexiv-sh-det-50ms" in by_id and "icexiv-sh-det-20ms" in by_id and "icexiv-puct-20ms" in by_id:
+        cz_s = by_id["craftzero-v2-512"]["stats"]
         sh_s = by_id["icexiv-sh-det-50ms"]["stats"]
         sh2_s = by_id["icexiv-sh-det-20ms"]["stats"]
         ip_s = by_id["icexiv-puct-20ms"]["stats"]
@@ -2550,10 +2553,10 @@ def build_fig3_expert_triple(
             head_title = "1. 头部高难达标率与显著性检验"
         elif sh50_cz_exp and not sh50_cz_exp.get("significant_holm"):
             head_title = "1. 头部高难第一梯队（Holm 校正后统计接近）"
-        stat_line = f"三档高难均在 94.9%–96.1%，全集累计触顶 {rmeta['total_max_steps_hits']} 次。"
+        stat_line = f"全集累计触顶 {rmeta['total_max_steps_hits']} 次。"
         if sh50_cz_exp and sh20_cz_exp and sh50_cz_exp["diff_pp"] is not None:
             stat_line = (
-                f"SH-Det 50ms 高难 {fmt_diff_pp(sh50_cz_exp['diff_pp'])} (p_holm={sh50_cz_exp['p_holm']:.3f})，"
+                f"SH-Det 50ms 相对 CraftZero v2 512 高难 {fmt_diff_pp(sh50_cz_exp['diff_pp'])} (p_holm={sh50_cz_exp['p_holm']:.3f})，"
                 f"20ms {fmt_diff_pp(sh20_cz_exp['diff_pp'])} (p_holm={sh20_cz_exp['p_holm']:.3f})。"
             )
         sc_b = ""
@@ -2565,7 +2568,7 @@ def build_fig3_expert_triple(
             head_title,
             [
                 f"{sc_b}craft-rl-v1 SH-Det 50ms {sh_s['expert_target_success']*100:.1f}% / 20ms {sh2_s['expert_target_success']*100:.1f}%（{fmt_rss_short(sh_s['peak_rss_mib_max'])} / {fmt_rss_short(sh2_s['peak_rss_mib_max'])}）；",
-                f"craft-rl-v1 PUCT 20ms {ip_s['expert_target_success']*100:.1f}%（{fmt_rss_short(ip_s['peak_rss_mib_max'])}）；CraftZero 192 {cz_s['expert_target_success']*100:.1f}%（{fmt_rss_short(cz_s['peak_rss_mib_max'])}）；",
+                f"craft-rl-v1 PUCT 20ms {ip_s['expert_target_success']*100:.1f}%（{fmt_rss_short(ip_s['peak_rss_mib_max'])}）；CraftZero v2 512 {cz_s['expert_target_success']*100:.1f}%（{fmt_rss_short(cz_s['peak_rss_mib_max'])}）；",
                 stat_line,
             ],
         ))
@@ -2591,16 +2594,16 @@ def build_fig3_expert_triple(
             ],
         ))
 
-    if "icexiv-pure-rl" in by_id and "craftzero-192" in by_id:
+    if "icexiv-pure-rl" in by_id and "craftzero-v2-512" in by_id:
         pr_s = by_id["icexiv-pure-rl"]["stats"]
-        cz_s = by_id["craftzero-192"]["stats"]
+        cz_s = by_id["craftzero-v2-512"]["stats"]
         if pr_s["mean_utility"] is not None and cz_s["mean_utility"] is not None:
             bullets.append((
                 "#1D4ED8",
                 "4. 按品质规则综合得分（mean_utility，详见图 9）",
                 [
                     f"craft-rl-v1 Pure RL 全集 {pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%，",
-                    f"对比 CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
+                    f"对比 CraftZero v2 512（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
                 ],
             ))
 
@@ -2662,7 +2665,7 @@ def draw_11_milestone_backdrop(
 
 def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]], out: OutputPaths) -> None:
     rep = pick_by_ids(solvers, [
-        "craftzero-192", "raphael-optimal", "bestcraft-dp", "craftimizer-macro",
+        "craftzero-v2-512", "craftzero-v2-0", "raphael-optimal", "bestcraft-dp", "craftimizer-macro",
         "craftimizer-step-50ms", "sirencraft-2ply", "artisan-expert", "ruri-g1-onnx",
         "icexiv-puct-20ms", "icexiv-pure-rl",
     ])
@@ -2672,9 +2675,13 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
     svg = SvgCanvas(W, H)
 
     by_rep = {s["id"]: s for s in rep}
-    cz_rss_s = fmt_rss_short(by_rep["craftzero-192"]["stats"]["peak_rss_mib_max"]) if "craftzero-192" in by_rep else "GiB 级"
+    cz_rss_s = fmt_rss_short(by_rep["craftzero-v2-512"]["stats"]["peak_rss_mib_max"]) if "craftzero-v2-512" in by_rep else ""
     bc_rss_s = fmt_rss_short(by_rep["bestcraft-dp"]["stats"]["peak_rss_mib_max"]) if "bestcraft-dp" in by_rep else ""
-    rss_note = f"CraftZero 192 峰值 {cz_rss_s}" + (f"、BestCraft DP {bc_rss_s}" if bc_rss_s else "") + "，icexiv craft-rl-v1 系列全程低于 16 MiB"
+    rss_note = (
+        (f"BestCraft DP 峰值 {bc_rss_s}、" if bc_rss_s else "")
+        + (f"CraftZero v2 512 零表峰值 {cz_rss_s}，" if cz_rss_s else "")
+        + "icexiv craft-rl-v1 系列全程低于 16 MiB"
+    )
     svg.text(36, 38, f"系统资源对比（一）：{len(ZONE_DEFS)} 版本里程碑峰值内存占用 RSS（对数纵轴）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
@@ -2717,7 +2724,7 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
     y_16m = y_of(16.0)
     svg.line(x0, y_16m, x0 + plot_w, y_16m, stroke="#059669", stroke_width=1.3, dash="5,4", opacity=0.75)
 
-    hero_ids_res = {"sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-pure-rl"}
+    hero_ids_res = {"sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-pure-rl"}
     n = len(ZONE_DEFS)
     rlabels: list[dict[str, Any]] = []
     # Draw background curves first, then hero curves on top for clear visual hierarchy
@@ -2742,8 +2749,8 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
 
     svg.rect(x0 + 10.0, y_1g - 20.0, 146.0, 17.5, fill="#FFF1F2", opacity=0.96, stroke="#FCA5A5", stroke_width=1.0, rx=3.5)
     svg.text(x0 + 17.0, y_1g - 7.8, "1 GiB 内存线 (1024 MiB)", size=9.8, fill="#B91C1C", weight="bold")
-    svg.rect(x0 + 10.0, y_16m + 4.0, 126.0, 17.5, fill="#ECFDF5", opacity=0.96, stroke="#6EE7B7", stroke_width=1.0, rx=3.5)
-    svg.text(x0 + 17.0, y_16m + 16.0, "16 MiB 轻量级线", size=9.8, fill="#047857", weight="bold")
+    svg.rect(x0 + 10.0, y_16m - 20.0, 126.0, 17.5, fill="#ECFDF5", opacity=0.96, stroke="#6EE7B7", stroke_width=1.0, rx=3.5)
+    svg.text(x0 + 17.0, y_16m - 7.8, "16 MiB 轻量级线", size=9.8, fill="#047857", weight="bold")
 
     draw_right_direct_labels(svg, rlabels, x0 + plot_w, y0 + 10.0, y0 + plot_h - 10.0, min_gap=22.0, font_size=10.6)
     svg.text(36, H - 10.0, f"注：带 ★ 彩色底列为 4 大常规高难区间；右侧数值为全集 {len(recipes)} 道配方最高峰值 RSS，静态宏均按单配方独立进程隔离采集。", size=10.0, fill=C_MUTED)
@@ -2756,7 +2763,7 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
 
 def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]], out: OutputPaths) -> None:
     rep = pick_by_ids(solvers, [
-        "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-pure-rl",
+        "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-pure-rl",
         "artisan-expert", "craftimizer-step-50ms", "ruri-cs-search",
         "raphael-optimal", "bestcraft-dp", "craftimizer-macro",
     ])
@@ -2807,7 +2814,7 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
     y_gcd = y_lat(1250.0)
     svg.line(x0, y_gcd, x0 + plot_w, y_gcd, stroke="#BE123C", stroke_width=1.4, dash="6,4", opacity=0.82)
 
-    hero_ids_res = {"sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-pure-rl"}
+    hero_ids_res = {"sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-pure-rl"}
     ordered_fig5 = sorted(rep, key=lambda x: (1 if x["id"] in hero_ids_res else 0, -x["family"], -x["order"]))
     rl1: list[dict[str, Any]] = []
     for s in ordered_fig5:
@@ -3129,7 +3136,7 @@ def build_fig6_zone_heatmap(
 
         svg.rect(26.0, ry + 3.0, 3.8, row_h - 6.0, fill=fam_color_map[s["family"]], rx=1.5)
         svg.circle(40.0, ry + row_h / 2.0, 4.0, fill=s["color"])
-        svg.text(51.0, ry + row_h / 2.0 + 3.8, s["short"], size=10.4, fill=C_TEXT, weight="bold" if (s["family"] == 1 or s["id"] in ("craftzero-192", "sirencraft-2ply")) else "normal")
+        svg.text(51.0, ry + row_h / 2.0 + 3.8, s["short"], size=10.4, fill=C_TEXT, weight="bold" if (s["family"] == 1 or s["id"] in ("craftzero-v2-512", "craftzero-v2-0", "sirencraft-2ply")) else "normal")
 
         for ci, zd in enumerate(ordered_zones):
             cx = col_x(ci)
@@ -3490,7 +3497,7 @@ def build_fig7_multi_metric_pareto(recipes: list[dict[str, Any]], solvers: list[
     svg.text(dx_card, dy_top - 12.0, f"D. 头部高难求解器 {n_exp} 题步数分布（Min / P25–P75 / 中位 / Max）", size=13.2, weight="bold", fill=C_TEXT)
 
     d_order_pref = [
-        "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms",
+        "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms",
         "icexiv-pure-rl", "icexiv-heuristic-20ms", "artisan-expert",
         "raphael-optimal", "craftimizer-step-50ms", "ruri-cs-search",
     ]
@@ -3531,7 +3538,7 @@ def build_fig7_multi_metric_pareto(recipes: list[dict[str, Any]], solvers: list[
 
         svg.circle(dx_card + 6.0, cy, 3.8, fill=s["color"])
         cov_s = "" if dist["n"] == n_exp else f" ({dist['n']}/{n_exp})"
-        svg.text(dx_card + 15.0, cy + 3.6, f"{s['compact']}{cov_s}", size=9.2, weight="bold" if s["family"] == 1 or s["id"] in ("craftzero-192", "sirencraft-2ply") else "normal", fill=C_TEXT)
+        svg.text(dx_card + 15.0, cy + 3.6, f"{s['compact']}{cov_s}", size=9.2, weight="bold" if s["family"] == 1 or s["id"] in ("craftzero-v2-512", "craftzero-v2-0", "sirencraft-2ply") else "normal", fill=C_TEXT)
 
         x_min_p = xd_of(dist["min"])
         x_p25 = xd_of(dist["p25"])
@@ -3802,7 +3809,7 @@ def build_fig8_sensitivity_and_waterway(
                     anchor="end", font=FONT_MONO,
                 )
 
-        # Bottom summary box for waterway 200ep: ALL 4 icexiv variants vs CraftZero 192 with Holm-Bonferroni (m=4 per orb)
+        # Bottom summary box for waterway 200ep: head solvers vs CraftZero v2 512 with Holm-Bonferroni
         ww_tests = compute_waterway_tests(waterway, by_id)
 
         def _fmt_ww_family_line(orb_key: str) -> str | None:
@@ -3811,17 +3818,26 @@ def build_fig8_sensitivity_and_waterway(
                 return None
             parts = []
             for r in fam:
-                tag = r["solver_a_id"].replace("icexiv-", "").replace("sirencraft-2ply", "siren")
+                tag = (
+                    r["solver_a_id"]
+                    .replace("icexiv-sh-det-50ms", "sh50")
+                    .replace("icexiv-sh-det-20ms", "sh20")
+                    .replace("icexiv-puct-20ms", "puct20")
+                    .replace("icexiv-pure-rl", "pure")
+                    .replace("sirencraft-2ply", "siren")
+                    .replace("craftzero-v2-0", "cz0")
+                    .replace("icexiv-", "")
+                )
                 star = "*" if r["significant_holm"] else ""
                 parts.append(f"{tag} {r['diff_pp']:+.1f}pp(p={r['p_holm']:.3f}{star})")
-            return f"{orb_key} vs CZ192 (m={len(fam)}): " + " · ".join(parts)
+            return f"{orb_key} vs CZv2-512 (m={len(fam)}): " + " · ".join(parts)
 
         ww_line1 = _fmt_ww_family_line("dataset") or "200 局高精样本大幅收窄了单配方抽样误差。"
         cm_line = _fmt_ww_family_line("community")
         ww_line2 = f"{cm_line}；触顶 {total_ww_hits} 次。" if cm_line else f"全部 200 局对局累计触顶 max_steps 次数：{total_ww_hits}。"
         svg.rect(rx_card + 14.0, ry_card + rh_card - 72.0, rw_card - 28.0, 58.0, fill="#F8FAFC", stroke=C_BORDER, stroke_width=0.9, rx=5.0)
-        svg.text(rx_card + 20.0, ry_card + rh_card - 48.0, ww_line1, size=7.4, weight="bold", fill=C_TEXT)
-        svg.text(rx_card + 20.0, ry_card + rh_card - 25.0, ww_line2, size=7.3, fill=C_SUBTEXT)
+        svg.text(rx_card + 20.0, ry_card + rh_card - 48.0, ww_line1, size=7.1, weight="bold", fill=C_TEXT)
+        svg.text(rx_card + 20.0, ry_card + rh_card - 25.0, ww_line2, size=7.0, fill=C_SUBTEXT)
 
     n_nor_sens = sum(1 for r in recipes if not r["is_expert"])
     svg.text(32, H - 12.0, f"注：左侧 Artisan Standard 仅支持 {n_nor_sens} 道常规配方，故展示其常规达标率变化；右侧单题 200 局采用同一组 200 个配对域分离种子。", size=10.3, fill=C_MUTED)
@@ -3905,7 +3921,7 @@ def build_fig9_objective_scoring(
             svg.circle(ax_c + 16.0, cy, 3.6, fill=s["color"])
             svg.text(
                 ax_c + 25.0, cy + 3.6, f"{s['compact']}{suffix_lbl}",
-                size=9.3, weight="bold" if (s["family"] == 1 and s["id"] != "icexiv-heuristic-20ms") or s["id"] == "craftzero-192" else "normal",
+                size=9.3, weight="bold" if (s["family"] == 1 and s["id"] != "icexiv-heuristic-20ms") or s["id"] in ("craftzero-v2-512", "craftzero-v2-0") else "normal",
                 fill=C_TEXT,
             )
 
@@ -3927,7 +3943,7 @@ def build_fig9_objective_scoring(
 
     a1_ids = [
         "sirencraft-2ply", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms", "icexiv-pure-rl",
-        "craftzero-192", "artisan-standard", "icexiv-heuristic-20ms",
+        "craftzero-v2-512", "craftzero-v2-0", "artisan-standard", "icexiv-heuristic-20ms",
         "raphael-optimal", "craftimizer-macro", "craftimizer-step-50ms",
     ]
     a1_items = []
@@ -3941,7 +3957,7 @@ def build_fig9_objective_scoring(
 
     a2_ids = [
         "sirencraft-2ply", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms", "icexiv-pure-rl",
-        "craftzero-192", "icexiv-heuristic-20ms", "artisan-expert",
+        "craftzero-v2-512", "craftzero-v2-0", "icexiv-heuristic-20ms", "artisan-expert",
         "craftimizer-step-50ms", "raphael-optimal",
     ]
     a2_items = []
@@ -3959,11 +3975,11 @@ def build_fig9_objective_scoring(
 
     # Summary callout inside bottom of Panel A
     pr_s = by_id.get("icexiv-pure-rl", {}).get("stats")
-    cz_s = by_id.get("craftzero-192", {}).get("stats")
+    cz_s = by_id.get("craftzero-v2-512", {}).get("stats")
     if pr_s and cz_s and pr_s["mean_utility"] is not None and cz_s["mean_utility"] is not None:
         a_note = (
             f"规则综合得分对照：icexiv craft-rl-v1 Pure RL（全集 {pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%）"
-            f"；CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%，单阈值目标）。"
+            f"；CraftZero v2 512（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%，单阈值目标）。"
         )
         svg.rect(ax_c + 14.0, ay_c + ah_c - 42.0, aw_c - 28.0, 30.0, fill="#ECFDF5", stroke="#6EE7B7", stroke_width=0.9, rx=5.0)
         svg.text(ax_c + 24.0, ay_c + ah_c - 23.0, a_note, size=9.4, weight="bold", fill="#047857")
@@ -4000,7 +4016,7 @@ def build_fig9_objective_scoring(
 
     b_ids = [
         "sirencraft-2ply", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-pure-rl",
-        "craftzero-192", "artisan-expert", "icexiv-heuristic-20ms",
+        "craftzero-v2-512", "craftzero-v2-0", "artisan-expert", "icexiv-heuristic-20ms",
         "artisan-standard", "craftimizer-step-50ms", "raphael-optimal",
     ]
     b_solvers = [s for s in pick_by_ids(solvers, b_ids) if s["stats"]["collectable_supported"] > 0]
@@ -4020,7 +4036,7 @@ def build_fig9_objective_scoring(
         svg.circle(bx_c + 16.0, cy, 3.6, fill=s["color"])
         svg.text(
             bx_c + 25.0, cy + 3.6, f"{s['compact']}{cov_suf}",
-            size=9.2, weight="bold" if (s["family"] == 1 and s["id"] != "icexiv-heuristic-20ms") or s["id"] == "craftzero-192" else "normal",
+            size=9.2, weight="bold" if (s["family"] == 1 and s["id"] != "icexiv-heuristic-20ms") or s["id"] in ("craftzero-v2-512", "craftzero-v2-0") else "normal",
             fill=C_TEXT,
         )
 
@@ -4064,7 +4080,7 @@ def build_fig9_objective_scoring(
     c_y0 = cy_c + 72.0
     c_solvers = pick_by_ids(solvers, [
         "sirencraft-2ply", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms", "icexiv-pure-rl",
-        "craftzero-192", "icexiv-heuristic-20ms", "artisan-standard", "artisan-expert",
+        "craftzero-v2-512", "craftzero-v2-0", "icexiv-heuristic-20ms", "artisan-standard", "artisan-expert",
         "raphael-optimal", "craftimizer-step-50ms",
     ])
     svg.text(cx_c + 16.0, cy_c + 26.0, f"C. {n_cat_obj} 类品质目标分项表现（{len(c_solvers)} 核心求解器）", size=13.2, weight="bold", fill=C_TEXT)
@@ -4081,7 +4097,7 @@ def build_fig9_objective_scoring(
         svg.circle(cx_c + 16.0, cy, 3.6, fill=s["color"])
         svg.text(
             cx_c + 25.0, cy + 3.6, s["compact"],
-            size=9.3, weight="bold" if (s["family"] == 1 and s["id"] != "icexiv-heuristic-20ms") or s["id"] == "craftzero-192" else "normal",
+            size=9.3, weight="bold" if (s["family"] == 1 and s["id"] != "icexiv-heuristic-20ms") or s["id"] in ("craftzero-v2-512", "craftzero-v2-0") else "normal",
             fill=C_TEXT,
         )
         st = s["stats"]
@@ -4407,11 +4423,12 @@ def write_report(
     puct20 = by_id.get("icexiv-puct-20ms", {}).get("stats")
     pure_rl = by_id.get("icexiv-pure-rl", {}).get("stats")
     sc2 = by_id.get("sirencraft-2ply", {}).get("stats")
-    cz = by_id.get("craftzero-192", {}).get("stats")
+    cz = by_id.get("craftzero-v2-512", {}).get("stats")
+    cz0 = by_id.get("craftzero-v2-0", {}).get("stats")
     ro = by_id.get("raphael-optimal", {}).get("stats")
     bc = by_id.get("bestcraft-dp", {}).get("stats")
-    p_sh50_cz_all = _top_pair("overall", "icexiv-sh-det-50ms", "craftzero-192")
-    p_sh50_cz_exp = _top_pair("expert", "icexiv-sh-det-50ms", "craftzero-192")
+    p_sh50_cz_all = _top_pair("overall", "icexiv-sh-det-50ms", "craftzero-v2-512")
+    p_sh50_cz_exp = _top_pair("expert", "icexiv-sh-det-50ms", "craftzero-v2-512")
     p_sc_sh50_all = _top_pair("overall", "sirencraft-2ply", "icexiv-sh-det-50ms")
     p_sc_sh50_exp = _top_pair("expert", "sirencraft-2ply", "icexiv-sh-det-50ms")
 
@@ -4419,28 +4436,36 @@ def write_report(
         cz_cmp_clause = ""
         if p_sh50_cz_all and p_sh50_cz_exp:
             cz_cmp_clause = (
-                f"（`SH-Det 50ms` 相对 `CraftZero 192` 全集 {fmt_diff_pp(p_sh50_cz_all['diff_pp'])} `p_holm={p_sh50_cz_all['p_holm']:.4f}`、"
+                f"（`SH-Det 50ms` 相对 `CraftZero v2 512` 全集 {fmt_diff_pp(p_sh50_cz_all['diff_pp'])} `p_holm={p_sh50_cz_all['p_holm']:.4f}`、"
                 f"高难 {fmt_diff_pp(p_sh50_cz_exp['diff_pp'])} `p_holm={p_sh50_cz_exp['p_holm']:.4f}`）"
             )
         sc_clause = ""
         if sc2:
             sc_exp_sig = f"（相对 `SH-Det 50ms` 高难 {fmt_diff_pp(p_sc_sh50_exp['diff_pp'])}，`p_holm={p_sc_sh50_exp['p_holm']:.4f}`，{p_sc_sh50_exp['verdict_holm']}）" if p_sc_sh50_exp else ""
             sc_clause = f"`SirenCraft 2-ply` 全集 **{md_pct(sc2['target_success_rate'])}** / 高难 **{md_pct(sc2['expert_target_success'])}**{sc_exp_sig}；"
+        cz0_clause = (
+            f"，纯网 `CraftZero v2 Pure Net` 为全集 **{md_pct(cz0['target_success_rate'])}** / 高难 **{md_pct(cz0['expert_target_success'])}**"
+            if cz0 else ""
+        )
         lines.append(
-            f"- **全集与高难达标率分层**：在全部 {n_total} 道互异配方（{n_normal} 常规 + {n_expert} 高难）上，{sc_clause}`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **{md_pct(sh50['target_success_rate'])} / {md_pct(sh20['target_success_rate'])} / {md_pct(puct20['target_success_rate'])}**（高难 **{md_pct(sh50['expert_target_success'])} / {md_pct(sh20['expert_target_success'])} / {md_pct(puct20['expert_target_success'])}**），`CraftZero 192` 为全集 **{md_pct(cz['target_success_rate'])}** / 高难 **{md_pct(cz['expert_target_success'])}**{cz_cmp_clause}。"
+            f"- **全集与高难达标率分层**：在全部 {n_total} 道互异配方（{n_normal} 常规 + {n_expert} 高难）上，{sc_clause}`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **{md_pct(sh50['target_success_rate'])} / {md_pct(sh20['target_success_rate'])} / {md_pct(puct20['target_success_rate'])}**（高难 **{md_pct(sh50['expert_target_success'])} / {md_pct(sh20['expert_target_success'])} / {md_pct(puct20['expert_target_success'])}**），`CraftZero v2 512` 为全集 **{md_pct(cz['target_success_rate'])}** / 高难 **{md_pct(cz['expert_target_success'])}**{cz_cmp_clause}{cz0_clause}。"
         )
     if pure_rl and sh50 and cz and ro:
         sc_res = (
             f"；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **{fmt_ms_short(sc2['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(sc2['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(sc2['expert_cpu_per_episode_ms'], '/局')}**"
             if sc2 else ""
         )
+        cz0_res = (
+            f"；纯网 `CraftZero v2 Pure Net` 单步延迟 **{fmt_ms_short(cz0['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(cz0['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(cz0['expert_cpu_per_episode_ms'], '/局')}**"
+            if cz0 else ""
+        )
         lines.append(
-            f"- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **{fmt_ms_short(pure_rl['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pure_rl['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(pure_rl['expert_cpu_per_episode_ms'], '/局')}**，高难达标率 **{md_pct(pure_rl['expert_target_success'])}**；叠加 20–50ms 在线搜索后内存保持在 **{fmt_rss_short(sh20['peak_rss_mib_max'])}–{fmt_rss_short(sh50['peak_rss_mib_max'])}**{sc_res}；`CraftZero 192` 峰值内存 **{fmt_rss_short(cz['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(cz['expert_cpu_per_episode_ms'], '/局')}**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **{fmt_rss_short(ro['peak_rss_mib_max'])}**。"
+            f"- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **{fmt_ms_short(pure_rl['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pure_rl['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(pure_rl['expert_cpu_per_episode_ms'], '/局')}**，高难达标率 **{md_pct(pure_rl['expert_target_success'])}**；叠加 20–50ms 在线搜索后内存保持在 **{fmt_rss_short(sh20['peak_rss_mib_max'])}–{fmt_rss_short(sh50['peak_rss_mib_max'])}**{sc_res}；`CraftZero v2 512`（无表模式）峰值内存 **{fmt_rss_short(cz['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(cz['expert_cpu_per_episode_ms'], '/局')}**{cz0_res}；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **{fmt_rss_short(ro['peak_rss_mib_max'])}**。"
         )
     if pure_rl and cz:
         sc_util = f"、`SirenCraft 2-ply` 为 **{md_pct(sc2['mean_utility'])}**" if sc2 else ""
         lines.append(
-            f"- **真实品质规则得分（`mean_utility`）与球色敏感性**：按游戏内真实 HQ 概率与收藏品阶梯得分计算，`icexiv` 四档位于 **{md_pct(pure_rl['mean_utility'])}–{md_pct(sh50['mean_utility'])}**{sc_util}，`CraftZero 192` 为 **{md_pct(cz['mean_utility'])}**；将 6.x/7.x 球色权重由 `cn_live_755` 校准口径切换至社区权重（`community`）后，{len(sens_rows)} 个对照求解器的整体排序保持稳定，7.55 水道 200 局对照见第 6 节。"
+            f"- **真实品质规则得分（`mean_utility`）与球色敏感性**：按游戏内真实 HQ 概率与收藏品阶梯得分计算，`icexiv` 四档位于 **{md_pct(pure_rl['mean_utility'])}–{md_pct(sh50['mean_utility'])}**{sc_util}，`CraftZero v2 512` 为 **{md_pct(cz['mean_utility'])}**；将 6.x/7.x 球色权重由 `cn_live_755` 校准口径切换至社区权重（`community`）后，{len(sens_rows)} 个对照求解器的整体排序保持稳定，7.55 水道 200 局对照见第 6 节。"
         )
     if bc:
         lines.append(
@@ -4455,11 +4480,11 @@ def write_report(
     lines.append("- **状态球物理模型（11 态可观测）**：统一模拟器按 FF14 客户端可观测的 11 种状态球运行（常规 4 球 + 高难 7 球含 `Robust` 强韧，`Robust -> Sturdy` 100% 确定性转移、`GoodOmen -> Good` 100% 确定性转移，无隐状态假设）；所有适配器均直接接收真实可观测球色。默认 `dataset` 口径在 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重，第 6 节另提供 `community` 社区标准权重敏感性对照（同样保留 11 态可观测 `Robust`）。")
     lines.append(f"- **三态支持分类与聚合分母**：区分 **`supported`**（有效支持）、**`broken`**（0 进展失效，如返回不含进展动作的宏）与 **`unsupported`**（明确上报不支持）。`broken` 配方单独列出计数与清单；达标率/完工率在 `supported == true` 子集上计算，`mean_steps`、`expert_mean_steps` 及单位 CPU 核时在排除 `broken` 与全超时配方的有效子集上计算；`peak_rss_mib_max` 与 `total_cpu_core_ms` 在 `supported == true` 子集上聚合（排除拒绝不支持配方时的进程开销，因此部分覆盖求解器可能与原始 `runner` 全 {n_total} 题汇总略有差异）。")
     lines.append("- **CPU 核时单位说明**：在线求解器（`step`）按每局消耗统计（`ms/局` 或 `s/局` = `cpu_core_ms_per_recipe / episodes_run`）；静态宏求解器（`macro`）每配方仅求解一次宏并复用至全部对局，按单次求宏消耗统计（`ms/宏` 或 `s/宏` = `cpu_core_ms_per_recipe`），表格与图表均显式区分 `/局` 与 `/宏`（摊销至单局的均值另记录在 `overall_summary.csv` 的 `mean_cpu_amortized_per_episode_ms` 列）。")
-    lines.append(f"- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B={BOOTSTRAP_B}`，`seed={BOOTSTRAP_SEED}`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对头部在线求解器（4 档 `icexiv` 与 `SirenCraft 2-ply`）统一对比 `CraftZero 192` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m={len(WATERWAY_COMPARE_VARIANTS)}`），不以 Wilson 区间是否重叠推论显著性。")
+    lines.append(f"- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B={BOOTSTRAP_B}`，`seed={BOOTSTRAP_SEED}`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对头部在线求解器统一对比 `CraftZero v2 512` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m={len(WATERWAY_COMPARE_VARIANTS)}`），不以 Wilson 区间是否重叠推论显著性。")
     lines.append("- **各求解器评测配置与约束透明披露**：")
     lines.append(f"  - **属性档位与动作触发范围（`era_bis`）**：38 动作协议完整启用，但在 `era_bis` 同期档位下全部 {n_total} 道非宇宙常规与高难配方均设 `specialist=false`、`splendorous_good_bonus=false` 且玩家等级与配方等级同级，因此 4 个技能（`HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye`）以及宇宙任务限定技能（`MaterialMiracle`、`StellarSteadyHand`）不在此 45 题单炉基准中触发；宇宙探索全部任务与限定技能独立归属宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`）。")
-    lines.append("  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`SirenCraft 2-ply`（`extrant/SirenCraft` 锁定 `07ef816`，纯 C# / .NET 10，权重 `expert.net` 394,248 B）采用官方默认单线程 2 层 Expectimax（`depth=2`、`width=6`、`Inner=2`、80% 剪枝，多档收藏品/HQ 启用分层阶梯估值）；`CraftZero 192` 采用 `--sims 192`（启用适配器 LRU 缓存，高难 200 局配 2 线程、常规 30 局配 4 线程，服务端默认 `512` 模拟，评测以 `192` 控制批量总时长并开放 `max_steps=250`，目标函数为单阈值 `target_quality`）；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。")
-    lines.append("  - **训练分布范围差异**：`icexiv craft-rl-v1` 与 `SirenCraft`（`expert.net`）权重训练均覆盖全版本多等级/多属性配方；`CraftZero`（`exit44_soup`）权重主要针对 7.x Lv100 配方训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。\n")
+    lines.append("  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`SirenCraft 2-ply`（`extrant/SirenCraft` 锁定 `07ef816`，纯 C# / .NET 10，权重 `expert.net` 394,248 B）采用官方默认单线程 2 层 Expectimax（`depth=2`、`width=6`、`Inner=2`、80% 剪枝，多档收藏品/HQ 启用分层阶梯估值）；`CraftZero v2`（`Loskh/CraftZero` 锁定 `5c765e0`，权重 `craftzero-v2-1230.safetensors`，`cz-policy-v2` 128 维纯 MDP 编码）采用单线程无表配置，分 `CraftZero v2 512`（官方默认 `v8-tablefree-default`，`--sims 512`，200k 节点确定性无表接管，`esc_soft` + `horizon_gate`）与 `CraftZero v2 Pure Net`（`--sims 0`，严格对齐上游 `Mode::Pure` 纯网络合法动作 argmax），均开放 `max_steps=250`，目标函数为单阈值 `target_quality`；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。")
+    lines.append("  - **训练分布范围差异**：`icexiv craft-rl-v1`、`SirenCraft`（`expert.net`）与 `CraftZero v2`（`craftzero-v2-1230.safetensors`，V2 多版本 + 合成配方训练集覆盖 Lv50–100）均面向跨版本多属性场景训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。\n")
 
     # --- Section 2 ---
     lines.append("## 2. 总体表现总榜\n")
@@ -4518,22 +4543,24 @@ def write_report(
     def _pair(scope_key: str, id_a: str, id_b: str) -> dict[str, Any] | None:
         return next((p for p in paired_stats if p["scope"] == scope_key and p["solver_a_id"] == id_a and p["solver_b_id"] == id_b), None)
 
-    sh50_cz_e = _pair("expert", "icexiv-sh-det-50ms", "craftzero-192")
-    sh20_cz_e = _pair("expert", "icexiv-sh-det-20ms", "craftzero-192")
-    ip_cz_e = _pair("expert", "icexiv-puct-20ms", "craftzero-192")
-    pr_cz_e = _pair("expert", "icexiv-pure-rl", "craftzero-192")
-    sh50_cz_o = _pair("overall", "icexiv-sh-det-50ms", "craftzero-192")
-    sh20_cz_o = _pair("overall", "icexiv-sh-det-20ms", "craftzero-192")
-    ip_cz_o = _pair("overall", "icexiv-puct-20ms", "craftzero-192")
-    pr_cz_o = _pair("overall", "icexiv-pure-rl", "craftzero-192")
+    sh50_cz_e = _pair("expert", "icexiv-sh-det-50ms", "craftzero-v2-512")
+    sh20_cz_e = _pair("expert", "icexiv-sh-det-20ms", "craftzero-v2-512")
+    ip_cz_e = _pair("expert", "icexiv-puct-20ms", "craftzero-v2-512")
+    pr_cz_e = _pair("expert", "icexiv-pure-rl", "craftzero-v2-512")
+    sh50_cz_o = _pair("overall", "icexiv-sh-det-50ms", "craftzero-v2-512")
+    sh20_cz_o = _pair("overall", "icexiv-sh-det-20ms", "craftzero-v2-512")
+    ip_cz_o = _pair("overall", "icexiv-puct-20ms", "craftzero-v2-512")
+    pr_cz_o = _pair("overall", "icexiv-pure-rl", "craftzero-v2-512")
+    pr_cz0_e = _pair("expert", "icexiv-pure-rl", "craftzero-v2-0")
+    pr_cz0_o = _pair("overall", "icexiv-pure-rl", "craftzero-v2-0")
     sh50_pr_e = _pair("expert", "icexiv-sh-det-50ms", "icexiv-pure-rl")
     sh50_pr_o = _pair("overall", "icexiv-sh-det-50ms", "icexiv-pure-rl")
 
     if (
         sh50_cz_e and sh20_cz_e and ip_cz_e and sh50_cz_o and sh20_cz_o and ip_cz_o
-        and all(k in by_id for k in ("craftzero-192", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms"))
+        and all(k in by_id for k in ("craftzero-v2-512", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms"))
     ):
-        cz_s = by_id["craftzero-192"]["stats"]
+        cz_s = by_id["craftzero-v2-512"]["stats"]
         sh_s = by_id["icexiv-sh-det-50ms"]["stats"]
         sh2_s = by_id["icexiv-sh-det-20ms"]["stats"]
         ip_s = by_id["icexiv-puct-20ms"]["stats"]
@@ -4543,14 +4570,14 @@ def write_report(
             sc_s = by_id["sirencraft-2ply"]["stats"]
             sc_sh_e = _pair("expert", "sirencraft-2ply", "icexiv-sh-det-50ms")
             sc_sh_o = _pair("overall", "sirencraft-2ply", "icexiv-sh-det-50ms")
-            sc_cz_e = _pair("expert", "sirencraft-2ply", "craftzero-192")
+            sc_cz_e = _pair("expert", "sirencraft-2ply", "craftzero-v2-512")
             sc_lead = f"`SirenCraft 2-ply` **{sc_s['target_success_rate']*100:.1f}% / {sc_s['expert_target_success']*100:.1f}%**、"
             sc_stat = ""
             if sc_sh_o and sc_sh_e and sc_cz_e:
                 sc_stat = (
                     f"`SirenCraft 2-ply` 相对 `SH-Det 50ms` 全集差值 **{fmt_diff_pp(sc_sh_o['diff_pp'])}**（`p_holm={sc_sh_o['p_holm']:.4f}`，{sc_sh_o['verdict_holm']}）、"
                     f"高难差值 **{fmt_diff_pp(sc_sh_e['diff_pp'])}**（95% CI `[{sc_sh_e['ci_lo_pp']:+.2f}, {sc_sh_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sc_sh_e['p_holm']:.4f}`，{sc_sh_e['verdict_holm']}），"
-                    f"相对 `CraftZero 192` 高难差值 **{fmt_diff_pp(sc_cz_e['diff_pp'])}**（`p_holm={sc_cz_e['p_holm']:.4f}`，{sc_cz_e['verdict_holm']}）；"
+                    f"相对 `CraftZero v2 512` 高难差值 **{fmt_diff_pp(sc_cz_e['diff_pp'])}**（`p_holm={sc_cz_e['p_holm']:.4f}`，{sc_cz_e['verdict_holm']}）；"
                 )
             sc_res_tail = f"`SirenCraft 2-ply` **{fmt_rss_short(sc_s['peak_rss_mib_max'])} / {fmt_ms_short(sc_s['expert_cpu_per_episode_ms'], '/局')}**、"
         else:
@@ -4567,16 +4594,23 @@ def write_report(
         else:
             icexiv_inner = "三档 `icexiv` 搜索之间两两统计不可分辨。"
         lines.append(
-            f"1. **头部实测结果与统计检验**：在 `max_steps={rmeta['max_steps_str']}` 下，各主要在线搜索配置的全集 {n_total} 题 / 高难 {n_expert} 题达标率分别为：{sc_lead}`icexiv craft-rl-v1 (SH-Det 50ms)` **{sh_s['target_success_rate']*100:.1f}% / {sh_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (SH-Det 20ms)` **{sh2_s['target_success_rate']*100:.1f}% / {sh2_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (PUCT 20ms)` **{ip_s['target_success_rate']*100:.1f}% / {ip_s['expert_target_success']*100:.1f}%**、`CraftZero 192` **{cz_s['target_success_rate']*100:.1f}% / {cz_s['expert_target_success']*100:.1f}%**。"
-            f"{sc_stat}全集 {n_total} 题配对自助法（Holm-Bonferroni 校正）下，三档 `icexiv` 搜索相对 `CraftZero 192` 差值分别为 **{fmt_diff_pp(sh50_cz_o['diff_pp'])}**（`p_holm={sh50_cz_o['p_holm']:.4f}`，{sh50_cz_o['verdict_holm']}）、**{fmt_diff_pp(sh20_cz_o['diff_pp'])}**（`p_holm={sh20_cz_o['p_holm']:.4f}`，{sh20_cz_o['verdict_holm']}）与 **{fmt_diff_pp(ip_cz_o['diff_pp'])}**（`p_holm={ip_cz_o['p_holm']:.4f}`，{ip_cz_o['verdict_holm']}）；"
+            f"1. **头部实测结果与统计检验**：在 `max_steps={rmeta['max_steps_str']}` 下，各主要在线搜索配置的全集 {n_total} 题 / 高难 {n_expert} 题达标率分别为：{sc_lead}`icexiv craft-rl-v1 (SH-Det 50ms)` **{sh_s['target_success_rate']*100:.1f}% / {sh_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (SH-Det 20ms)` **{sh2_s['target_success_rate']*100:.1f}% / {sh2_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (PUCT 20ms)` **{ip_s['target_success_rate']*100:.1f}% / {ip_s['expert_target_success']*100:.1f}%**、`CraftZero v2 512` **{cz_s['target_success_rate']*100:.1f}% / {cz_s['expert_target_success']*100:.1f}%**。"
+            f"{sc_stat}全集 {n_total} 题配对自助法（Holm-Bonferroni 校正）下，三档 `icexiv` 搜索相对 `CraftZero v2 512` 差值分别为 **{fmt_diff_pp(sh50_cz_o['diff_pp'])}**（`p_holm={sh50_cz_o['p_holm']:.4f}`，{sh50_cz_o['verdict_holm']}）、**{fmt_diff_pp(sh20_cz_o['diff_pp'])}**（`p_holm={sh20_cz_o['p_holm']:.4f}`，{sh20_cz_o['verdict_holm']}）与 **{fmt_diff_pp(ip_cz_o['diff_pp'])}**（`p_holm={ip_cz_o['p_holm']:.4f}`，{ip_cz_o['verdict_holm']}）；"
             f"高难 {n_expert} 题上分别为 `SH-Det 50ms` **{fmt_diff_pp(sh50_cz_e['diff_pp'])}**（95% CI `[{sh50_cz_e['ci_lo_pp']:+.2f}, {sh50_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh50_cz_e['p_holm']:.4f}`，{sh50_cz_e['verdict_holm']}）、`SH-Det 20ms` **{fmt_diff_pp(sh20_cz_e['diff_pp'])}**（95% CI `[{sh20_cz_e['ci_lo_pp']:+.2f}, {sh20_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh20_cz_e['p_holm']:.4f}`，{sh20_cz_e['verdict_holm']}）与 `PUCT 20ms` **{fmt_diff_pp(ip_cz_e['diff_pp'])}**（95% CI `[{ip_cz_e['ci_lo_pp']:+.2f}, {ip_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={ip_cz_e['p_holm']:.4f}`，{ip_cz_e['verdict_holm']}）；{icexiv_inner}"
-            f"各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：{sc_res_tail}`SH-Det 50ms` **{fmt_rss_short(sh_s['peak_rss_mib_max'])} / {fmt_ms_short(sh_s['expert_cpu_per_episode_ms'], '/局')}**、`SH-Det 20ms` **{fmt_rss_short(sh2_s['peak_rss_mib_max'])} / {fmt_ms_short(sh2_s['expert_cpu_per_episode_ms'], '/局')}**、`PUCT 20ms` **{fmt_rss_short(ip_s['peak_rss_mib_max'])} / {fmt_ms_short(ip_s['expert_cpu_per_episode_ms'], '/局')}**、`CraftZero 192` **{fmt_rss_short(cz_s['peak_rss_mib_max'])} / {fmt_ms_short(cz_s['expert_cpu_per_episode_ms'], '/局')}**。"
+            f"各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：{sc_res_tail}`SH-Det 50ms` **{fmt_rss_short(sh_s['peak_rss_mib_max'])} / {fmt_ms_short(sh_s['expert_cpu_per_episode_ms'], '/局')}**、`SH-Det 20ms` **{fmt_rss_short(sh2_s['peak_rss_mib_max'])} / {fmt_ms_short(sh2_s['expert_cpu_per_episode_ms'], '/局')}**、`PUCT 20ms` **{fmt_rss_short(ip_s['peak_rss_mib_max'])} / {fmt_ms_short(ip_s['expert_cpu_per_episode_ms'], '/局')}**、`CraftZero v2 512` **{fmt_rss_short(cz_s['peak_rss_mib_max'])} / {fmt_ms_short(cz_s['expert_cpu_per_episode_ms'], '/局')}**。"
         )
     if "icexiv-pure-rl" in by_id:
         pr = by_id["icexiv-pure-rl"]["stats"]
         extra_pr = ""
+        if "craftzero-v2-0" in by_id and pr_cz0_o and pr_cz0_e:
+            cz0_st = by_id["craftzero-v2-0"]["stats"]
+            extra_pr += (
+                f"；同期纯网 `CraftZero v2 Pure Net` 单步延迟 **{fmt_ms_short(cz0_st['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(cz0_st['peak_rss_mib_max'])}**、"
+                f"全集达标率 **{md_pct(cz0_st['target_success_rate'])}**、高难 **{md_pct(cz0_st['expert_target_success'])}**"
+                f"（`icexiv Pure RL` 相对其全集差值 {fmt_diff_pp(pr_cz0_o['diff_pp'])} `p_holm={pr_cz0_o['p_holm']:.4f}`，高难差值 {fmt_diff_pp(pr_cz0_e['diff_pp'])} `p_holm={pr_cz0_e['p_holm']:.4f}`）"
+            )
         if pr_cz_o and pr_cz_e:
-            extra_pr += f"；与 `CraftZero 192` 对比，全集差值 {fmt_diff_pp(pr_cz_o['diff_pp'])}（`p_holm={pr_cz_o['p_holm']:.4f}`，{pr_cz_o['verdict_holm']}），高难差值 {fmt_diff_pp(pr_cz_e['diff_pp'])}（`p_holm={pr_cz_e['p_holm']:.4f}`，{pr_cz_e['verdict_holm']}）"
+            extra_pr += f"；与 `CraftZero v2 512` 对比，全集差值 {fmt_diff_pp(pr_cz_o['diff_pp'])}（`p_holm={pr_cz_o['p_holm']:.4f}`，{pr_cz_o['verdict_holm']}），高难差值 {fmt_diff_pp(pr_cz_e['diff_pp'])}（`p_holm={pr_cz_e['p_holm']:.4f}`，{pr_cz_e['verdict_holm']}）"
         if sh50_pr_e and sh50_pr_o:
             extra_pr += f"；叠加树搜索后 `SH-Det 50ms` 相对 `Pure RL` 全集差值 **{fmt_diff_pp(sh50_pr_o['diff_pp'])}**（`p_holm={sh50_pr_o['p_holm']:.4f}`）、高难差值 **{fmt_diff_pp(sh50_pr_e['diff_pp'])}**（`p_holm={sh50_pr_e['p_holm']:.4f}`）"
         lines.append(
@@ -4615,7 +4649,7 @@ def write_report(
         lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     obj_ids = [
         "sirencraft-2ply", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms", "icexiv-puct-20ms", "icexiv-pure-rl",
-        "craftzero-192", "artisan-standard", "icexiv-heuristic-20ms", "artisan-expert",
+        "craftzero-v2-512", "craftzero-v2-0", "artisan-standard", "icexiv-heuristic-20ms", "artisan-expert",
         "raphael-optimal", "craftimizer-step-50ms",
     ]
     for s in pick_by_ids(solvers, obj_ids):
@@ -4645,9 +4679,9 @@ def write_report(
                 f"{_cell(st['hard_target_success'], st['hard_supported'], n_hard)} |"
             )
     lines.append("")
-    if "icexiv-pure-rl" in by_id and "craftzero-192" in by_id:
+    if "icexiv-pure-rl" in by_id and "craftzero-v2-512" in by_id:
         pr_st = by_id["icexiv-pure-rl"]["stats"]
-        cz_st = by_id["craftzero-192"]["stats"]
+        cz_st = by_id["craftzero-v2-512"]["stats"]
         ast_s = by_id.get("artisan-standard", {}).get("stats")
         ro_s = by_id.get("raphael-optimal", {}).get("stats")
         extra_u = ""
@@ -4658,7 +4692,7 @@ def write_report(
                 f"在该口径下体现了非满品高 HQ 概率及保底档位的得分贡献"
             )
         lines.append(
-            f"- 按真实品质规则得分，`icexiv craft-rl-v1 (Pure RL)` 为全集 **{md_pct(pr_st['mean_utility'])}** / 高难 **{md_pct(pr_st['expert_utility'])}**，`CraftZero 192` 为全集 **{md_pct(cz_st['mean_utility'])}** / 高难 **{md_pct(cz_st['expert_utility'])}**{extra_u}。\n"
+            f"- 按真实品质规则得分，`icexiv craft-rl-v1 (Pure RL)` 为全集 **{md_pct(pr_st['mean_utility'])}** / 高难 **{md_pct(pr_st['expert_utility'])}**，`CraftZero v2 512` 为全集 **{md_pct(cz_st['mean_utility'])}** / 高难 **{md_pct(cz_st['expert_utility'])}**{extra_u}。\n"
         )
 
     # --- Section 4: 11-Zone Table ---
@@ -4759,7 +4793,7 @@ def write_report(
             ww_tests = compute_waterway_tests(waterway, by_id)
             if ww_tests:
                 m_orb = sum(1 for wt in ww_tests if wt["orb"] == "dataset") or len(ww_tests)
-                lines.append(f"全量配对统计检验（对比基准 `CraftZero 192`，按球色口径分别执行 `m={m_orb}` 组 Holm-Bonferroni 校正；基于逐局结果执行精确配对 McNemar 检验与配对自助法 95% CI）：\n")
+                lines.append(f"全量配对统计检验（对比基准 `CraftZero v2 512`，按球色口径分别执行 `m={m_orb}` 组 Holm-Bonferroni 校正；基于逐局结果执行精确配对 McNemar 检验与配对自助法 95% CI）：\n")
                 lines.append("| 球色口径 | 对比组 (A vs B) | 差值 (A−B) | 配对差值 95% CI | 分歧局 (仅A/仅B) | 原始 McNemar p | Holm 校正 p | 校正后判定 (α=0.05) |")
                 lines.append("| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
                 for wt in ww_tests:
@@ -4828,7 +4862,7 @@ def write_report(
     lines.append("1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前 11 态可观测球色，**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人工/宏操作延迟。")
     lines.append("2. **球色权重来源与敏感性对照**：默认 `dataset` 口径中 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重；第 6 节已提供切换为社区标准权重（`community`）的完整对照，两套口径均完整保留 11 态可观测 `Robust -> Sturdy` 规则。")
     lines.append("3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、[docs/reports/cosmic-mission.md](cosmic-mission.md)）。")
-    lines.append(f"4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 {n_expert} 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 {n_normal} 道常规配方一并观察。\n")
+    lines.append(f"4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero v2` 与 `SirenCraft` 亦面向跨版本多属性训练；综合评估跨版本与泛化表现应结合全部 {n_expert} 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 {n_normal} 道常规配方一并观察。\n")
 
     # --- Section 9: Figures & Artifacts ---
     lines.append("## 9. 图表与数据文件\n")
@@ -4878,7 +4912,7 @@ def write_dashboard(
     n_total = len(recipes)
     n_expert = sum(1 for r in recipes if r["is_expert"])
     default_ids = {
-        "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
+        "sirencraft-2ply", "craftzero-v2-512", "craftzero-v2-0", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
         "artisan-expert", "artisan-standard", "raphael-optimal",
         "craftimizer-step-50ms", "bestcraft-dp", "advancedtouch",
     }
@@ -5563,10 +5597,10 @@ def write_mobile_report(
     by_id = {s["id"]: s for s in solvers}
 
     cards_html_parts: list[str] = []
-    sh_cz_all = next((p for p in paired_stats if p["scope"] == "overall" and p["solver_a_id"] == "icexiv-sh-det-50ms" and p["solver_b_id"] == "craftzero-192"), None)
-    sh_cz_exp = next((p for p in paired_stats if p["scope"] == "expert" and p["solver_a_id"] == "icexiv-sh-det-50ms" and p["solver_b_id"] == "craftzero-192"), None)
-    if "craftzero-192" in by_id and "icexiv-sh-det-50ms" in by_id and "icexiv-sh-det-20ms" in by_id and "icexiv-puct-20ms" in by_id:
-        cz = by_id["craftzero-192"]["stats"]
+    sh_cz_all = next((p for p in paired_stats if p["scope"] == "overall" and p["solver_a_id"] == "icexiv-sh-det-50ms" and p["solver_b_id"] == "craftzero-v2-512"), None)
+    sh_cz_exp = next((p for p in paired_stats if p["scope"] == "expert" and p["solver_a_id"] == "icexiv-sh-det-50ms" and p["solver_b_id"] == "craftzero-v2-512"), None)
+    if "craftzero-v2-512" in by_id and "icexiv-sh-det-50ms" in by_id and "icexiv-sh-det-20ms" in by_id and "icexiv-puct-20ms" in by_id:
+        cz = by_id["craftzero-v2-512"]["stats"]
         sh = by_id["icexiv-sh-det-50ms"]["stats"]
         sh2 = by_id["icexiv-sh-det-20ms"]["stats"]
         ip = by_id["icexiv-puct-20ms"]["stats"]
@@ -5574,9 +5608,9 @@ def write_mobile_report(
         ci_s = f"[{sh_cz_exp['ci_lo_pp']:+.2f}, {sh_cz_exp['ci_hi_pp']:+.2f}]pp" if (sh_cz_exp and sh_cz_exp["ci_lo_pp"] is not None) else ""
         cards_html_parts.append(
             f'<div class="kpi-card">'
-            f'<div class="kpi-tag" style="color:#2563EB">全集与高难榜首（全集 {xml_escape(verdict_s)}）</div>'
+            f'<div class="kpi-tag" style="color:#2563EB">头部对比（全集 {xml_escape(verdict_s)}）</div>'
             f'<div class="kpi-val">{sh["target_success_rate"]*100:.1f}% / {sh["expert_target_success"]*100:.1f}%</div>'
-            f'<div class="kpi-title">icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero 192</div>'
+            f'<div class="kpi-title">icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero v2 512</div>'
             f'<div class="kpi-desc">{n_expert} 道高难 {sh["expert_target_success"]*100:.1f}% vs {cz["expert_target_success"]*100:.1f}%（{fmt_diff_pp(sh_cz_exp["diff_pp"] if sh_cz_exp else None)}，95% CI {ci_s}）；SH-Det 20ms {sh2["expert_target_success"]*100:.1f}% / PUCT {ip["expert_target_success"]*100:.1f}%</div>'
             f'</div>'
         )

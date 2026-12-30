@@ -4,7 +4,7 @@
 name = "adapter-craftzero"
 version = "0.1.0"
 edition = "2024"
-license = "AGPL-3.0-or-later"
+license = "MIT"
 
 [[bin]]
 name = "adapter-craftzero"
@@ -15,7 +15,7 @@ anyhow = "1.0"
 clap = { version = "4", features = ["derive"] }
 craftzero-core = { path = "../../solvers/craftzero/repo/inference/crates/craftzero-core" }
 craftzero-nn = { path = "../../solvers/craftzero/repo/inference/crates/craftzero-nn" }
-craftzero-search = { path = "../../solvers/craftzero/repo/inference/crates/craftzero-search" }
+craftzero-search = { path = "../../solvers/craftzero/repo/inference/crates/craftzero-search", features = ["v8-tablefree-default"] }
 libc = "0.2"
 rand = "0.9"
 rayon = "1.11"

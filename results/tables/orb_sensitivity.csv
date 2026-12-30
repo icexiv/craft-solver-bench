@@ -11,8 +11,10 @@ orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,expert,11,59.59,59.5
 orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,overall,45,85.46,88.91,3.46,0.99,6.61,社区更高（显著）,,,
 orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,expert,11,96.23,96.32,0.09,0.00,0.27,无显著差异,,,
 orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,overall,45,97.89,98.95,1.06,0.24,2.15,社区更高（显著）,,,
-orb_sensitivity,craftzero-192,CraftZero 192,expert,11,88.45,88.95,0.50,-0.32,1.50,无显著差异,,,
-orb_sensitivity,craftzero-192,CraftZero 192,overall,45,95.47,96.49,1.01,0.22,1.98,社区更高（显著）,,,
+orb_sensitivity,craftzero-v2-512,CraftZero v2 512,expert,11,95.59,95.55,-0.05,-0.14,0.00,无显著差异,,,
+orb_sensitivity,craftzero-v2-512,CraftZero v2 512,overall,45,98.70,98.91,0.21,-0.02,0.58,无显著差异,,,
+orb_sensitivity,craftzero-v2-0,CraftZero v2 Pure Net,expert,11,94.45,94.36,-0.09,-0.27,0.00,无显著差异,,,
+orb_sensitivity,craftzero-v2-0,CraftZero v2 Pure Net,overall,45,98.13,98.62,0.50,0.03,1.09,社区更高（显著）,,,
 orb_sensitivity,artisan-expert,Artisan Expert,expert,5,45.20,42.50,-2.70,-5.40,-1.10,校准更高（显著）,,,
 orb_sensitivity,artisan-expert,Artisan Expert,overall,5,45.20,42.50,-2.70,-5.40,-1.10,校准更高（显著）,,,
 orb_sensitivity,artisan-standard,Artisan Standard,overall,34,91.37,98.53,7.16,2.55,13.04,社区更高（显著）,,,
@@ -20,8 +22,10 @@ orb_sensitivity,raphael-optimal,Raphael-RS Optimal,expert,11,0.00,0.00,0.00,0.00
 orb_sensitivity,raphael-optimal,Raphael-RS Optimal,overall,45,62.30,64.81,2.52,0.67,4.74,社区更高（显著）,,,
 waterway_200ep,artisan-expert,Artisan Expert,dt_7_55_aqueduct_5star:dataset,200,29.00,,,23.15,35.64,Wilson 95% CI (comp=99.5%),60.45,,0
 waterway_200ep,artisan-expert,Artisan Expert,dt_7_55_aqueduct_5star:community,200,,21.00,,15.93,27.16,Wilson 95% CI (comp=99.0%),,60.19,0
-waterway_200ep,craftzero-192,CraftZero 192,dt_7_55_aqueduct_5star:dataset,200,96.50,,,92.95,98.29,Wilson 95% CI (comp=100.0%),63.60,,0
-waterway_200ep,craftzero-192,CraftZero 192,dt_7_55_aqueduct_5star:community,200,,95.00,,91.04,97.26,Wilson 95% CI (comp=100.0%),,64.54,0
+waterway_200ep,craftzero-v2-0,CraftZero v2 Pure Net,dt_7_55_aqueduct_5star:dataset,200,98.50,,,95.68,99.49,Wilson 95% CI (comp=100.0%),59.31,,0
+waterway_200ep,craftzero-v2-0,CraftZero v2 Pure Net,dt_7_55_aqueduct_5star:community,200,,97.50,,94.28,98.93,Wilson 95% CI (comp=100.0%),,60.83,0
+waterway_200ep,craftzero-v2-512,CraftZero v2 512,dt_7_55_aqueduct_5star:dataset,200,99.00,,,96.43,99.73,Wilson 95% CI (comp=100.0%),60.22,,0
+waterway_200ep,craftzero-v2-512,CraftZero v2 512,dt_7_55_aqueduct_5star:community,200,,98.50,,95.68,99.49,Wilson 95% CI (comp=100.0%),,62.20,0
 waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:dataset,200,96.00,,,92.31,97.96,Wilson 95% CI (comp=99.5%),63.34,,0
 waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:community,200,,95.00,,91.04,97.26,Wilson 95% CI (comp=100.0%),,65.95,0
 waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),63.85,,0

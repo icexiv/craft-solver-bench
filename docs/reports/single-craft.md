@@ -1,37 +1,38 @@
 # FF14 2.0–7.55 常规单炉求解器评测报告
 
-> 生成时间：2026-12-30 15:39 ｜ 数据集：`dataset/recipes_2x_to_7x.json`（45 道互异非宇宙配方：2.0 ARR → 7.55 DT）｜ 求解器：**21** 个 ｜ 步数上限：`max_steps=250` ｜ 局数：`30 普通 / 200 高难`
+> 生成时间：2026-12-31 02:28 ｜ 数据集：`dataset/recipes_2x_to_7x.json`（45 道互异非宇宙配方：2.0 ARR → 7.55 DT）｜ 求解器：**22** 个 ｜ 步数上限：`max_steps=250` ｜ 局数：`30 普通 / 200 高难`
 
 ## 核心发现与结论梳理
 
-- **全集与高难达标率分层**：在全部 45 道互异配方（34 常规 + 11 高难）上，`SirenCraft 2-ply` 全集 **97.9%** / 高难 **96.2%**（相对 `SH-Det 50ms` 高难 +3.2pp，`p_holm=0.0055`，显著（前者更高））；`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **97.6% / 97.5% / 97.2%**（高难 **93.0% / 92.9% / 91.7%**），`CraftZero 192` 为全集 **95.5%** / 高难 **88.5%**（`SH-Det 50ms` 相对 `CraftZero 192` 全集 +2.1pp `p_holm=0.0055`、高难 +4.6pp `p_holm=0.0055`）。
-- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03ms**、峰值内存 **5.4 MiB**、高难单局 CPU **2.3ms/局**，高难达标率 **86.0%**；叠加 20–50ms 在线搜索后内存保持在 **7.9 MiB–9.9 MiB**；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **0.47ms**、峰值内存 **111.5 MiB**、高难单局 CPU **30ms/局**；`CraftZero 192` 峰值内存 **878.3 MiB**、高难单局 CPU **913ms/局**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
-- **真实品质规则得分（`mean_utility`）与球色敏感性**：按游戏内真实 HQ 概率与收藏品阶梯得分计算，`icexiv` 四档位于 **96.9%–98.4%**、`SirenCraft 2-ply` 为 **98.7%**，`CraftZero 192` 为 **96.3%**；将 6.x/7.x 球色权重由 `cn_live_755` 校准口径切换至社区权重（`community`）后，10 个对照求解器的整体排序保持稳定，7.55 水道 200 局对照见第 6 节。
+- **全集与高难达标率分层**：在全部 45 道互异配方（34 常规 + 11 高难）上，`SirenCraft 2-ply` 全集 **97.9%** / 高难 **96.2%**（相对 `SH-Det 50ms` 高难 +3.2pp，`p_holm=0.0065`，显著（前者更高））；`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **97.6% / 97.5% / 97.2%**（高难 **93.0% / 92.9% / 91.7%**），`CraftZero v2 512` 为全集 **98.7%** / 高难 **95.6%**（`SH-Det 50ms` 相对 `CraftZero v2 512` 全集 -1.1pp `p_holm=0.0065`、高难 -2.5pp `p_holm=0.0065`），纯网 `CraftZero v2 Pure Net` 为全集 **98.1%** / 高难 **94.5%**。
+- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03ms**、峰值内存 **5.4 MiB**、高难单局 CPU **2.3ms/局**，高难达标率 **86.0%**；叠加 20–50ms 在线搜索后内存保持在 **7.9 MiB–9.9 MiB**；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **0.47ms**、峰值内存 **111.5 MiB**、高难单局 CPU **30ms/局**；`CraftZero v2 512`（无表模式）峰值内存 **112.7 MiB**、高难单局 CPU **2.20s/局**；纯网 `CraftZero v2 Pure Net` 单步延迟 **4.0ms**、峰值内存 **15.2 MiB**、高难单局 CPU **176ms/局**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
+- **真实品质规则得分（`mean_utility`）与球色敏感性**：按游戏内真实 HQ 概率与收藏品阶梯得分计算，`icexiv` 四档位于 **96.9%–98.4%**、`SirenCraft 2-ply` 为 **98.7%**，`CraftZero v2 512` 为 **98.8%**；将 6.x/7.x 球色权重由 `cn_live_755` 校准口径切换至社区权重（`community`）后，11 个对照求解器的整体排序保持稳定，7.55 水道 200 局对照见第 6 节。
 - **覆盖范围、静默失效与赛道边界**：`BestCraft DP` 在 4 道 7.x 配方上输出 0 进展宏（已显式标为 `broken` 并与正常支持分离）；`Artisan Standard / Expert` 分别面向常规与 Lv90+ 高难；FCO / Teamcraft / AdvTouch 等历史宏求解器存在明确版本上限。涉及共享限定技能充能池与跨炉策略的 7.21–7.51 宇宙探索任务另见独立报告 [宇宙探索任务评测报告](cosmic-mission.md)。
 
 ## 1. 评测方法与统计口径
 
 - **配方集（45 道）**：包含 **34 道常规与秘籍配方**和 **11 道专家高难配方**，每道配方参数互异（7.55 水道取 1 道代表配方 `dt_7_55_aqueduct_5star`，裁衣/锻铁/炼金三职业数值完全相同）；另对水道单独执行 200 局高精对照（见第 6 节）。
-- **统一局数与步数上限**：全部 21 个求解器统一执行 **30 局常规 / 200 局高难**，单局步数上限为 **`max_steps = 250`**（仅作防死循环护栏）。本次全集累计触顶 `max_steps_hits = 0` 次，各求解器触顶明细见第 2 节总表。
+- **统一局数与步数上限**：全部 22 个求解器统一执行 **30 局常规 / 200 局高难**，单局步数上限为 **`max_steps = 250`**（仅作防死循环护栏）。本次全集累计触顶 `max_steps_hits = 0` 次，各求解器触顶明细见第 2 节总表。
 - **随机种子隔离**：采用 `sha256_domain_separated_v2` 域分离派生环境与求解器种子，默认公开跑分使用固定公开 salt（`"ICEXIVV2"`）以保证跨求解器同随机流可复现（仅作协议层防无意耦合，对抗盲测需在 CLI 传入 `--random-env-salt` 或私有 `--env-salt`）。
 - **状态球物理模型（11 态可观测）**：统一模拟器按 FF14 客户端可观测的 11 种状态球运行（常规 4 球 + 高难 7 球含 `Robust` 强韧，`Robust -> Sturdy` 100% 确定性转移、`GoodOmen -> Good` 100% 确定性转移，无隐状态假设）；所有适配器均直接接收真实可观测球色。默认 `dataset` 口径在 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重，第 6 节另提供 `community` 社区标准权重敏感性对照（同样保留 11 态可观测 `Robust`）。
 - **三态支持分类与聚合分母**：区分 **`supported`**（有效支持）、**`broken`**（0 进展失效，如返回不含进展动作的宏）与 **`unsupported`**（明确上报不支持）。`broken` 配方单独列出计数与清单；达标率/完工率在 `supported == true` 子集上计算，`mean_steps`、`expert_mean_steps` 及单位 CPU 核时在排除 `broken` 与全超时配方的有效子集上计算；`peak_rss_mib_max` 与 `total_cpu_core_ms` 在 `supported == true` 子集上聚合（排除拒绝不支持配方时的进程开销，因此部分覆盖求解器可能与原始 `runner` 全 45 题汇总略有差异）。
 - **CPU 核时单位说明**：在线求解器（`step`）按每局消耗统计（`ms/局` 或 `s/局` = `cpu_core_ms_per_recipe / episodes_run`）；静态宏求解器（`macro`）每配方仅求解一次宏并复用至全部对局，按单次求宏消耗统计（`ms/宏` 或 `s/宏` = `cpu_core_ms_per_recipe`），表格与图表均显式区分 `/局` 与 `/宏`（摊销至单局的均值另记录在 `overall_summary.csv` 的 `mean_cpu_amortized_per_episode_ms` 列）。
-- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B=4000`，`seed=20261227`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对头部在线求解器（4 档 `icexiv` 与 `SirenCraft 2-ply`）统一对比 `CraftZero 192` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m=5`），不以 Wilson 区间是否重叠推论显著性。
+- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B=4000`，`seed=20261227`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对头部在线求解器统一对比 `CraftZero v2 512` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m=6`），不以 Wilson 区间是否重叠推论显著性。
 - **各求解器评测配置与约束透明披露**：
   - **属性档位与动作触发范围（`era_bis`）**：38 动作协议完整启用，但在 `era_bis` 同期档位下全部 45 道非宇宙常规与高难配方均设 `specialist=false`、`splendorous_good_bonus=false` 且玩家等级与配方等级同级，因此 4 个技能（`HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye`）以及宇宙任务限定技能（`MaterialMiracle`、`StellarSteadyHand`）不在此 45 题单炉基准中触发；宇宙探索全部任务与限定技能独立归属宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`）。
-  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`SirenCraft 2-ply`（`extrant/SirenCraft` 锁定 `07ef816`，纯 C# / .NET 10，权重 `expert.net` 394,248 B）采用官方默认单线程 2 层 Expectimax（`depth=2`、`width=6`、`Inner=2`、80% 剪枝，多档收藏品/HQ 启用分层阶梯估值）；`CraftZero 192` 采用 `--sims 192`（启用适配器 LRU 缓存，高难 200 局配 2 线程、常规 30 局配 4 线程，服务端默认 `512` 模拟，评测以 `192` 控制批量总时长并开放 `max_steps=250`，目标函数为单阈值 `target_quality`）；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。
-  - **训练分布范围差异**：`icexiv craft-rl-v1` 与 `SirenCraft`（`expert.net`）权重训练均覆盖全版本多等级/多属性配方；`CraftZero`（`exit44_soup`）权重主要针对 7.x Lv100 配方训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。
+  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`SirenCraft 2-ply`（`extrant/SirenCraft` 锁定 `07ef816`，纯 C# / .NET 10，权重 `expert.net` 394,248 B）采用官方默认单线程 2 层 Expectimax（`depth=2`、`width=6`、`Inner=2`、80% 剪枝，多档收藏品/HQ 启用分层阶梯估值）；`CraftZero v2`（`Loskh/CraftZero` 锁定 `5c765e0`，权重 `craftzero-v2-1230.safetensors`，`cz-policy-v2` 128 维纯 MDP 编码）采用单线程无表配置，分 `CraftZero v2 512`（官方默认 `v8-tablefree-default`，`--sims 512`，200k 节点确定性无表接管，`esc_soft` + `horizon_gate`）与 `CraftZero v2 Pure Net`（`--sims 0`，严格对齐上游 `Mode::Pure` 纯网络合法动作 argmax），均开放 `max_steps=250`，目标函数为单阈值 `target_quality`；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。
+  - **训练分布范围差异**：`icexiv craft-rl-v1`、`SirenCraft`（`expert.net`）与 `CraftZero v2`（`craftzero-v2-1230.safetensors`，V2 多版本 + 合成配方训练集覆盖 Lv50–100）均面向跨版本多属性场景训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。
 
 ## 2. 总体表现总榜
 
 | 求解器 | 分组 | 模式 | 有效 / 失效 / 不支持 | 全集完工率 | 全集达标率 (95% CI) | 规则得分 | 平均品质比 | 高难达标率 (11题, 95% CI) | 高难均步数 | 触顶次数 | 均值延迟 | 单局/单宏 CPU | 峰值 RSS |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **SirenCraft 2-ply** | 现代随机与神经求解器 | `step` | 45 / 0 / 0 | 99.4% | **97.9%** [96.5, 99.0]% | 98.7% | 98.5% | **96.2%** [92.9, 98.5]% | 43.7 | 0 | 0.47ms | 14ms/局 | 111.5 MiB |
+| **CraftZero v2 512** | 现代随机与神经求解器 | `step` | 45 / 0 / 0 | 100.0% | **98.7%** [97.4, 99.7]% | 98.8% | 99.3% | **95.6%** [90.9, 98.9]% | 44.8 | 0 | 30ms | 982ms/局 | 112.7 MiB |
+| **CraftZero v2 Pure Net** | 现代随机与神经求解器 | `step` | 45 / 0 / 0 | 99.9% | **98.1%** [96.6, 99.3]% | 98.6% | 99.3% | **94.5%** [89.3, 98.1]% | 44.2 | 0 | 4.0ms | 102ms/局 | 15.2 MiB |
 | **icexiv craft-rl-v1 (SH-Det 50ms)** | icexiv-craft 全系 | `step` | 45 / 0 / 0 | 99.9% | **97.6%** [95.7, 99.0]% | 98.4% | 98.9% | **93.0%** [87.0, 97.5]% | 45.0 | 0 | 31ms | 926ms/局 | 9.9 MiB |
 | **icexiv craft-rl-v1 (SH-Det 20ms)** | icexiv-craft 全系 | `step` | 45 / 0 / 0 | 100.0% | **97.5%** [95.6, 99.0]% | 98.3% | 98.9% | **92.9%** [86.5, 97.7]% | 45.0 | 0 | 12ms | 372ms/局 | 7.9 MiB |
 | **icexiv craft-rl-v1 (PUCT 20ms)** | icexiv-craft 全系 | `step` | 45 / 0 / 0 | 99.8% | **97.2%** [95.0, 98.8]% | 98.0% | 98.7% | **91.7%** [84.6, 97.0]% | 44.4 | 0 | 7.3ms | 204ms/局 | 7.8 MiB |
-| **CraftZero 192** | 现代随机与神经求解器 | `step` | 45 / 0 / 0 | 100.0% | **95.5%** [92.3, 97.8]% | 96.3% | 98.2% | **88.5%** [77.6, 95.7]% | 42.3 | 0 | 17ms | 638ms/局 | 878.3 MiB |
 | **icexiv craft-rl-v1 (Pure RL)** | icexiv-craft 全系 | `step` | 45 / 0 / 0 | 99.9% | **94.3%** [91.5, 96.7]% | 96.9% | 98.6% | **86.0%** [78.8, 92.4]% | 44.2 | 0 | 0.03ms | 1.1ms/局 | 5.4 MiB |
 | **icexiv Heuristic 20ms** | icexiv-craft 全系 | `step` | 45 / 0 / 0 | 100.0% | **85.5%** [78.4, 91.5]% | 91.5% | 97.9% | **59.6%** [43.0, 74.5]% | 37.9 | 0 | 20ms | 493ms/局 | 23.8 MiB |
 | **Craftimizer Step 50ms** | 现代随机与神经求解器 | `step` | 45 / 0 / 0 | 92.4% | **49.3%** [37.1, 61.4]% | 63.5% | 80.0% | **0.5%** [0.1, 1.1]% | 26.6 | 0 | 60ms | 2.12s/局 | 171.4 MiB |
@@ -51,37 +52,41 @@
 
 ## 3. 头部求解器统计显著性检验（Paired Bootstrap, B=4000）
 
-按配方配对重采样计算差值（A − B，单位 pp）及未校正名义 95% 置信区间（保留 2 位小数），并按范围（高难 11 组 / 全集 11 组）执行 Holm-Bonferroni 多重比较校正；校正后未达 0.05 或名义区间跨 0 均不应按小数点差做硬排序。
+按配方配对重采样计算差值（A − B，单位 pp）及未校正名义 95% 置信区间（保留 2 位小数），并按范围（高难 13 组 / 全集 13 组）执行 Holm-Bonferroni 多重比较校正；校正后未达 0.05 或名义区间跨 0 均不应按小数点差做硬排序。
 
 | 范围 | 对比组 (A vs B) | 配对题数 | A 均值 | B 均值 | 差值 (A−B) | 名义 95% CI (pp) | 胜 / 平 / 负 | Holm 校正 p | 校正后判定 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| 高难 (11 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (SH-Det 50ms) | 11 | 96.2% | 93.0% | +3.2pp | [+0.91, +5.91] | 9 / 1 / 1 | 0.0055 | **显著（前者更高）** |
-| 高难 (11 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (PUCT 20ms) | 11 | 96.2% | 91.7% | +4.5pp | [+1.45, +8.41] | 9 / 2 / 0 | 0.0055 | **显著（前者更高）** |
-| 高难 (11 题) | SirenCraft 2-ply vs CraftZero 192 | 11 | 96.2% | 88.5% | +7.8pp | [+2.77, +15.14] | 11 / 0 / 0 | 0.0055 | **显著（前者更高）** |
-| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero 192 | 11 | 93.0% | 88.5% | +4.6pp | [+1.77, +9.36] | 11 / 0 / 0 | 0.0055 | **显著（前者更高）** |
-| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs CraftZero 192 | 11 | 92.9% | 88.5% | +4.4pp | [+1.86, +8.64] | 11 / 0 / 0 | 0.0055 | **显著（前者更高）** |
-| 高难 (11 题) | icexiv craft-rl-v1 (PUCT 20ms) vs CraftZero 192 | 11 | 91.7% | 88.5% | +3.2pp | [+1.05, +6.91] | 9 / 1 / 1 | 0.0055 | **显著（前者更高）** |
-| 高难 (11 题) | icexiv craft-rl-v1 (Pure RL) vs CraftZero 192 | 11 | 86.0% | 88.5% | -2.4pp | [-6.36, +2.32] | 3 / 1 / 7 | 0.5569 | 统计不可分辨 |
+| 高难 (11 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (SH-Det 50ms) | 11 | 96.2% | 93.0% | +3.2pp | [+0.91, +5.91] | 9 / 1 / 1 | 0.0065 | **显著（前者更高）** |
+| 高难 (11 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (PUCT 20ms) | 11 | 96.2% | 91.7% | +4.5pp | [+1.45, +8.41] | 9 / 2 / 0 | 0.0065 | **显著（前者更高）** |
+| 高难 (11 题) | SirenCraft 2-ply vs CraftZero v2 512 | 11 | 96.2% | 95.6% | +0.6pp | [-0.41, +2.00] | 3 / 4 / 4 | 0.6478 | 统计不可分辨 |
+| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero v2 512 | 11 | 93.0% | 95.6% | -2.5pp | [-4.18, -1.14] | 0 / 1 / 10 | 0.0065 | **显著（后者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs CraftZero v2 512 | 11 | 92.9% | 95.6% | -2.7pp | [-4.68, -1.14] | 1 / 1 / 9 | 0.0065 | **显著（后者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (PUCT 20ms) vs CraftZero v2 512 | 11 | 91.7% | 95.6% | -3.9pp | [-6.50, -1.73] | 0 / 1 / 10 | 0.0065 | **显著（后者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (Pure RL) vs CraftZero v2 512 | 11 | 86.0% | 95.6% | -9.5pp | [-13.41, -5.82] | 0 / 0 / 11 | 0.0065 | **显著（后者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (Pure RL) vs CraftZero v2 Pure Net | 11 | 86.0% | 94.5% | -8.4pp | [-11.86, -5.05] | 0 / 1 / 10 | 0.0065 | **显著（后者更高）** |
+| 高难 (11 题) | CraftZero v2 512 vs CraftZero v2 Pure Net | 11 | 95.6% | 94.5% | +1.1pp | [+0.45, +1.82] | 9 / 0 / 2 | 0.0080 | **显著（前者更高）** |
 | 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (SH-Det 20ms) | 11 | 93.0% | 92.9% | +0.2pp | [-0.45, +0.91] | 4 / 4 / 3 | 0.6853 | 统计不可分辨 |
-| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 11 | 93.0% | 91.7% | +1.4pp | [+0.41, +2.59] | 8 / 1 / 2 | 0.0075 | **显著（前者更高）** |
-| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 11 | 92.9% | 91.7% | +1.2pp | [+0.41, +2.00] | 8 / 2 / 1 | 0.0060 | **显著（前者更高）** |
-| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (Pure RL) | 11 | 93.0% | 86.0% | +7.0pp | [+4.14, +9.86] | 10 / 1 / 0 | 0.0055 | **显著（前者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 11 | 93.0% | 91.7% | +1.4pp | [+0.41, +2.59] | 8 / 1 / 2 | 0.0080 | **显著（前者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 11 | 92.9% | 91.7% | +1.2pp | [+0.41, +2.00] | 8 / 2 / 1 | 0.0075 | **显著（前者更高）** |
+| 高难 (11 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (Pure RL) | 11 | 93.0% | 86.0% | +7.0pp | [+4.14, +9.86] | 10 / 1 / 0 | 0.0065 | **显著（前者更高）** |
 | 全集 (45 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (SH-Det 50ms) | 45 | 97.9% | 97.6% | +0.3pp | [-0.56, +1.35] | 10 / 30 / 5 | 0.9728 | 统计不可分辨 |
-| 全集 (45 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (PUCT 20ms) | 45 | 97.9% | 97.2% | +0.7pp | [-0.29, +2.04] | 11 / 29 / 5 | 0.6878 | 统计不可分辨 |
-| 全集 (45 题) | SirenCraft 2-ply vs CraftZero 192 | 45 | 97.9% | 95.5% | +2.4pp | [+0.69, +4.77] | 15 / 27 / 3 | 0.0210 | **显著（前者更高）** |
-| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero 192 | 45 | 97.6% | 95.5% | +2.1pp | [+0.86, +3.74] | 17 / 28 / 0 | 0.0055 | **显著（前者更高）** |
-| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs CraftZero 192 | 45 | 97.5% | 95.5% | +2.0pp | [+0.76, +3.64] | 17 / 27 / 1 | 0.0080 | **显著（前者更高）** |
-| 全集 (45 题) | icexiv craft-rl-v1 (PUCT 20ms) vs CraftZero 192 | 45 | 97.2% | 95.5% | +1.7pp | [+0.59, +3.12] | 15 / 28 / 2 | 0.0055 | **显著（前者更高）** |
-| 全集 (45 题) | icexiv craft-rl-v1 (Pure RL) vs CraftZero 192 | 45 | 94.3% | 95.5% | -1.2pp | [-2.80, +0.54] | 6 / 25 / 14 | 0.6878 | 统计不可分辨 |
+| 全集 (45 题) | SirenCraft 2-ply vs icexiv craft-rl-v1 (PUCT 20ms) | 45 | 97.9% | 97.2% | +0.7pp | [-0.29, +2.04] | 11 / 29 / 5 | 0.5819 | 统计不可分辨 |
+| 全集 (45 题) | SirenCraft 2-ply vs CraftZero v2 512 | 45 | 97.9% | 98.7% | -0.8pp | [-1.72, -0.03] | 3 / 31 / 11 | 0.2189 | 名义显著（校正后不显著） |
+| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs CraftZero v2 512 | 45 | 97.6% | 98.7% | -1.1pp | [-1.91, -0.52] | 0 / 31 / 14 | 0.0065 | **显著（后者更高）** |
+| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs CraftZero v2 512 | 45 | 97.5% | 98.7% | -1.2pp | [-1.88, -0.56] | 1 / 30 / 14 | 0.0065 | **显著（后者更高）** |
+| 全集 (45 题) | icexiv craft-rl-v1 (PUCT 20ms) vs CraftZero v2 512 | 45 | 97.2% | 98.7% | -1.5pp | [-2.49, -0.76] | 0 / 30 / 15 | 0.0065 | **显著（后者更高）** |
+| 全集 (45 题) | icexiv craft-rl-v1 (Pure RL) vs CraftZero v2 512 | 45 | 94.3% | 98.7% | -4.4pp | [-6.27, -2.71] | 0 / 24 / 21 | 0.0065 | **显著（后者更高）** |
+| 全集 (45 题) | icexiv craft-rl-v1 (Pure RL) vs CraftZero v2 Pure Net | 45 | 94.3% | 98.1% | -3.8pp | [-5.53, -2.31] | 0 / 25 / 20 | 0.0065 | **显著（后者更高）** |
+| 全集 (45 题) | CraftZero v2 512 vs CraftZero v2 Pure Net | 45 | 98.7% | 98.1% | +0.6pp | [+0.22, +1.01] | 12 / 31 / 2 | 0.0065 | **显著（前者更高）** |
 | 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (SH-Det 20ms) | 45 | 97.6% | 97.5% | +0.0pp | [-0.63, +0.61] | 7 / 33 / 5 | 0.9728 | 统计不可分辨 |
 | 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 45 | 97.6% | 97.2% | +0.4pp | [+0.03, +0.84] | 10 / 32 / 3 | 0.2189 | 名义显著（校正后不显著） |
-| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 45 | 97.5% | 97.2% | +0.4pp | [-0.06, +0.84] | 10 / 32 / 3 | 0.4749 | 统计不可分辨 |
-| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (Pure RL) | 45 | 97.6% | 94.3% | +3.3pp | [+1.90, +4.80] | 18 / 27 / 0 | 0.0055 | **显著（前者更高）** |
+| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 20ms) vs icexiv craft-rl-v1 (PUCT 20ms) | 45 | 97.5% | 97.2% | +0.4pp | [-0.06, +0.84] | 10 / 32 / 3 | 0.3799 | 统计不可分辨 |
+| 全集 (45 题) | icexiv craft-rl-v1 (SH-Det 50ms) vs icexiv craft-rl-v1 (Pure RL) | 45 | 97.6% | 94.3% | +3.3pp | [+1.90, +4.80] | 18 / 27 / 0 | 0.0065 | **显著（前者更高）** |
 
 ### 核心实测结论
 
-1. **头部实测结果与统计检验**：在 `max_steps=250` 下，各主要在线搜索配置的全集 45 题 / 高难 11 题达标率分别为：`SirenCraft 2-ply` **97.9% / 96.2%**、`icexiv craft-rl-v1 (SH-Det 50ms)` **97.6% / 93.0%**、`icexiv craft-rl-v1 (SH-Det 20ms)` **97.5% / 92.9%**、`icexiv craft-rl-v1 (PUCT 20ms)` **97.2% / 91.7%**、`CraftZero 192` **95.5% / 88.5%**。`SirenCraft 2-ply` 相对 `SH-Det 50ms` 全集差值 **+0.3pp**（`p_holm=0.9728`，统计不可分辨）、高难差值 **+3.2pp**（95% CI `[+0.91, +5.91]pp`，`p_holm=0.0055`，显著（前者更高）），相对 `CraftZero 192` 高难差值 **+7.8pp**（`p_holm=0.0055`，显著（前者更高））；全集 45 题配对自助法（Holm-Bonferroni 校正）下，三档 `icexiv` 搜索相对 `CraftZero 192` 差值分别为 **+2.1pp**（`p_holm=0.0055`，显著（前者更高））、**+2.0pp**（`p_holm=0.0080`，显著（前者更高））与 **+1.7pp**（`p_holm=0.0055`，显著（前者更高））；高难 11 题上分别为 `SH-Det 50ms` **+4.6pp**（95% CI `[+1.77, +9.36]pp`，`p_holm=0.0055`，显著（前者更高））、`SH-Det 20ms` **+4.4pp**（95% CI `[+1.86, +8.64]pp`，`p_holm=0.0055`，显著（前者更高））与 `PUCT 20ms` **+3.2pp**（95% CI `[+1.05, +6.91]pp`，`p_holm=0.0055`，显著（前者更高））；`SH-Det 50ms` 与 `20ms` 统计不可分辨（`p_holm=0.6853`），二者在高难上相对 `PUCT 20ms` 差值分别为 **+1.4pp**（`p_holm=0.0075`）与 **+1.2pp**（`p_holm=0.0060`）。各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：`SirenCraft 2-ply` **111.5 MiB / 30ms/局**、`SH-Det 50ms` **9.9 MiB / 1.97s/局**、`SH-Det 20ms` **7.9 MiB / 788ms/局**、`PUCT 20ms` **7.8 MiB / 412ms/局**、`CraftZero 192` **878.3 MiB / 913ms/局**。
-2. **零搜索纯策略网络**：`icexiv craft-rl-v1 (Pure RL)` 单步延迟 **0.03ms**、峰值内存 **5.4 MiB**、高难单局 CPU **2.3ms/局**，全集达标率 **94.3%**、11 道高难达标率 **86.0%**（95% CI [78.8, 92.4]%）；与 `CraftZero 192` 对比，全集差值 -1.2pp（`p_holm=0.6878`，统计不可分辨），高难差值 -2.4pp（`p_holm=0.5569`，统计不可分辨）；叠加树搜索后 `SH-Det 50ms` 相对 `Pure RL` 全集差值 **+3.3pp**（`p_holm=0.0055`）、高难差值 **+7.0pp**（`p_holm=0.0055`）。
+1. **头部实测结果与统计检验**：在 `max_steps=250` 下，各主要在线搜索配置的全集 45 题 / 高难 11 题达标率分别为：`SirenCraft 2-ply` **97.9% / 96.2%**、`icexiv craft-rl-v1 (SH-Det 50ms)` **97.6% / 93.0%**、`icexiv craft-rl-v1 (SH-Det 20ms)` **97.5% / 92.9%**、`icexiv craft-rl-v1 (PUCT 20ms)` **97.2% / 91.7%**、`CraftZero v2 512` **98.7% / 95.6%**。`SirenCraft 2-ply` 相对 `SH-Det 50ms` 全集差值 **+0.3pp**（`p_holm=0.9728`，统计不可分辨）、高难差值 **+3.2pp**（95% CI `[+0.91, +5.91]pp`，`p_holm=0.0065`，显著（前者更高）），相对 `CraftZero v2 512` 高难差值 **+0.6pp**（`p_holm=0.6478`，统计不可分辨）；全集 45 题配对自助法（Holm-Bonferroni 校正）下，三档 `icexiv` 搜索相对 `CraftZero v2 512` 差值分别为 **-1.1pp**（`p_holm=0.0065`，显著（后者更高））、**-1.2pp**（`p_holm=0.0065`，显著（后者更高））与 **-1.5pp**（`p_holm=0.0065`，显著（后者更高））；高难 11 题上分别为 `SH-Det 50ms` **-2.5pp**（95% CI `[-4.18, -1.14]pp`，`p_holm=0.0065`，显著（后者更高））、`SH-Det 20ms` **-2.7pp**（95% CI `[-4.68, -1.14]pp`，`p_holm=0.0065`，显著（后者更高））与 `PUCT 20ms` **-3.9pp**（95% CI `[-6.50, -1.73]pp`，`p_holm=0.0065`，显著（后者更高））；`SH-Det 50ms` 与 `20ms` 统计不可分辨（`p_holm=0.6853`），二者在高难上相对 `PUCT 20ms` 差值分别为 **+1.4pp**（`p_holm=0.0080`）与 **+1.2pp**（`p_holm=0.0075`）。各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：`SirenCraft 2-ply` **111.5 MiB / 30ms/局**、`SH-Det 50ms` **9.9 MiB / 1.97s/局**、`SH-Det 20ms` **7.9 MiB / 788ms/局**、`PUCT 20ms` **7.8 MiB / 412ms/局**、`CraftZero v2 512` **112.7 MiB / 2.20s/局**。
+2. **零搜索纯策略网络**：`icexiv craft-rl-v1 (Pure RL)` 单步延迟 **0.03ms**、峰值内存 **5.4 MiB**、高难单局 CPU **2.3ms/局**，全集达标率 **94.3%**、11 道高难达标率 **86.0%**（95% CI [78.8, 92.4]%）；同期纯网 `CraftZero v2 Pure Net` 单步延迟 **4.0ms**、峰值内存 **15.2 MiB**、全集达标率 **98.1%**、高难 **94.5%**（`icexiv Pure RL` 相对其全集差值 -3.8pp `p_holm=0.0065`，高难差值 -8.4pp `p_holm=0.0065`）；与 `CraftZero v2 512` 对比，全集差值 -4.4pp（`p_holm=0.0065`，显著（后者更高）），高难差值 -9.5pp（`p_holm=0.0065`，显著（后者更高））；叠加树搜索后 `SH-Det 50ms` 相对 `Pure RL` 全集差值 **+3.3pp**（`p_holm=0.0065`）、高难差值 **+7.0pp**（`p_holm=0.0065`）。
 3. **静态宏与确定性重规划在高难的实测表现**：`Raphael-RS Optimal`（峰值 304.1 MiB，常规 34 题确定性求解）高难达标率为 **0.0%**；`Craftimizer Step 50ms`（2 线程 / 50ms / 60 步上限，树内不含随机分支与非 100% 技能）高难达标率为 **0.5%**；两者在 7.55 水道上均表现为高完工率与 0.0% 硬门槛达标率。
 4. **Artisan 双引擎覆盖范围**：`Artisan Standard` 覆盖 34 道常规配方（达标率 **91.4%**，规则得分 **98.7%**）；`Artisan Expert` 覆盖 Lv90+ 的 5 道高难（达标率 **45.2%**，规则得分 **50.2%**，7.55 水道 **29.0%**）。
 
@@ -96,14 +101,15 @@
 | **icexiv craft-rl-v1 (SH-Det 20ms)** | 97.5% | **98.3%** | 93.8% | 97.9% / 99.5% / 98.8% | 99.8% | 98.8% | 86.1% |
 | **icexiv craft-rl-v1 (PUCT 20ms)** | 97.2% | **98.0%** | 92.8% | 97.5% / 99.5% / 98.7% | 99.7% | 98.7% | 84.0% |
 | **icexiv craft-rl-v1 (Pure RL)** | 94.3% | **96.9%** | 89.2% | 92.4% / 97.9% / 95.6% | 99.5% | 95.6% | 81.7% |
-| **CraftZero 192** | 95.5% | **96.3%** | 89.1% | 96.4% / 97.8% / 97.1% | 98.4% | 97.1% | 78.2% |
+| **CraftZero v2 512** | 98.7% | **98.8%** | 95.8% | 99.0% / 99.5% / 99.3% | 99.8% | 99.3% | 90.5% |
+| **CraftZero v2 Pure Net** | 98.1% | **98.6%** | 95.1% | 98.4% / 99.5% / 99.0% | 99.8% | 99.0% | 89.2% |
 | **Artisan Standard** | 91.4% | **98.7%** | — | 100.0% / 100.0% / 100.0% (3/11) | 98.5% | 100.0% (3/11) | 100.0% (1/4) |
 | **icexiv Heuristic 20ms** | 85.5% | **91.5%** | 69.2% | 80.4% / 97.9% / 90.3% | 98.7% | 90.3% | 40.3% |
 | **Artisan Expert** | 45.2% | **50.2%** | 50.2% | 80.0% / 100.0% / 92.6% (2/11) | — | 92.6% (2/11) | 22.0% (3/4) |
 | **Raphael-RS Optimal** | 62.3% | **75.8%** | 8.7% | 26.7% / 47.1% / 35.8% | 97.2% | 35.8% | 25.0% |
 | **Craftimizer Step 50ms** | 49.3% | **63.5%** | 14.8% | 16.6% / 57.1% / 36.4% | 80.2% | 36.4% | 12.5% |
 
-- 按真实品质规则得分，`icexiv craft-rl-v1 (Pure RL)` 为全集 **96.9%** / 高难 **89.2%**，`CraftZero 192` 为全集 **96.3%** / 高难 **89.1%**；`Artisan Standard`（`91.4% → 98.7%`）与 `Raphael-RS Optimal`（`62.3% → 75.8%`）在该口径下体现了非满品高 HQ 概率及保底档位的得分贡献。
+- 按真实品质规则得分，`icexiv craft-rl-v1 (Pure RL)` 为全集 **96.9%** / 高难 **89.2%**，`CraftZero v2 512` 为全集 **98.8%** / 高难 **95.8%**；`Artisan Standard`（`91.4% → 98.7%`）与 `Raphael-RS Optimal`（`62.3% → 75.8%`）在该口径下体现了非满品高 HQ 概率及保底档位的得分贡献。
 
 ## 4. 按版本与高难区间目标达标率（10 分区）
 
@@ -117,7 +123,8 @@
 | icexiv craft-rl-v1 (Pure RL) | 99.3% | 100.0% | 100.0% | 100.0% | 89.2% | 85.5% | 95.0% | 81.2% | 91.2% | 97.5% |
 | icexiv Heuristic 20ms | 98.0% | 100.0% | 100.0% | 100.0% | 77.8% | 65.2% | 93.3% | 46.0% | 80.0% | 42.5% |
 | SirenCraft 2-ply | 100.0% | 100.0% | 99.3% | 100.0% | 98.7% | 98.3% | 97.2% | 92.2% | 95.8% | 98.5% |
-| CraftZero 192 | 94.7% | 100.0% | 100.0% | 100.0% | 95.7% | 93.2% | 96.7% | 77.5% | 96.2% | 96.5% |
+| CraftZero v2 512 | 100.0% | 100.0% | 100.0% | 100.0% | 98.3% | 98.5% | 99.4% | 90.5% | 99.2% | 99.0% |
+| CraftZero v2 Pure Net | 100.0% | 100.0% | 100.0% | 100.0% | 98.0% | 96.5% | 98.3% | 89.2% | 98.3% | 98.5% |
 | Artisan Expert | — | — | — | — | — | — | — | 49.2% | — | 29.0% |
 | Artisan Standard | 100.0% | 100.0% | 100.0% | 100.0% | — | — | 91.7% | — | 69.6% | — |
 | Craftimizer Step 50ms | 69.3% | 87.2% | 97.3% | 94.2% | 1.2% | 0.5% | 37.8% | 0.2% | 31.7% | 0.0% |
@@ -143,6 +150,7 @@
 | icexiv craft-rl-v1 (PUCT 20ms) | `step` | 单步(ms) | 7.3ms | 208.6 ms | 204ms/局 | 412ms/局 | 1045.8 s | 7.8 MiB | 7.5 MiB | 1 | 0 / 0 / 0 |
 | icexiv craft-rl-v1 (SH-Det 20ms) | `step` | 单步(ms) | 12ms | 381.2 ms | 372ms/局 | 788ms/局 | 1976.5 s | 7.9 MiB | 7.6 MiB | 1 | 0 / 0 / 0 |
 | icexiv craft-rl-v1 (SH-Det 50ms) | `step` | 单步(ms) | 31ms | 945.6 ms | 926ms/局 | 1.97s/局 | 4925.8 s | 9.9 MiB | 9.5 MiB | 1 | 0 / 0 / 0 |
+| CraftZero v2 Pure Net | `step` | 单步(ms) | 4.0ms | 103.4 ms | 102ms/局 | 176ms/局 | 467.0 s | 15.2 MiB | 13.7 MiB | 1 | 0 / 0 / 0 |
 | Crafty MCTS | `macro` | 整宏(ms) | 798ms | — | 2.17s/宏 | — | 73.7 s | 22.0 MiB | 16.1 MiB | 5 | 0 / 0 / 0 |
 | icexiv Heuristic 20ms | `step` | 单步(ms) | 20ms | 502.2 ms | 493ms/局 | 753ms/局 | 2074.2 s | 23.8 MiB | 17.2 MiB | 1 | 0 / 0 / 0 |
 | AdvancedTouch (<=6.4) | `macro` | 整宏(ms) | 494ms | — | 409ms/宏 | 648ms/宏 | 13.9 s | 29.2 MiB | 28.5 MiB | 6 | 630 / 0 / 0 |
@@ -152,28 +160,29 @@
 | FCO (<=5.21) | `macro` | 整宏(ms) | 192ms | — | 210ms/宏 | — | 4.2 s | 85.6 MiB | 76.8 MiB | 13 | 330 / 0 / 0 |
 | Artisan Expert | `step` | 单步(ms) | 0.74ms | 44.7 ms | 100ms/局 | 100ms/局 | 100.5 s | 108.5 MiB | 106.9 MiB | 14 | 1 / 0 / 0 |
 | SirenCraft 2-ply | `step` | 单步(ms) | 0.47ms | 14.2 ms | 14ms/局 | 30ms/局 | 75.3 s | 111.5 MiB | 102.7 MiB | 10 | 0 / 0 / 0 |
+| CraftZero v2 512 | `step` | 单步(ms) | 30ms | 990.1 ms | 982ms/局 | 2.20s/局 | 5438.1 s | 112.7 MiB | 52.7 MiB | 1 | 0 / 0 / 0 |
 | RURI C# Search | `step` | 单步(ms) | 128ms | 1806.2 ms | 1.86s/局 | — | 2231.6 s | 150.9 MiB | 140.2 MiB | 12 | 0 / 2200 / 0 |
 | Artisan Standard | `step` | 单步(ms) | 2.3ms | 51.3 ms | 47ms/局 | — | 48.2 s | 162.8 MiB | 122.0 MiB | 15 | 0 / 0 / 0 |
 | Craftimizer Step 50ms | `step` | 单步(ms) | 60ms | 1414.2 ms | 2.12s/局 | 2.73s/局 | 7971.1 s | 171.4 MiB | 146.1 MiB | 21 | 0 / 0 / 0 |
 | Raphael-RS Backload | `macro` | 整宏(ms) | 1.23s | — | 2.79s/宏 | 2.40s/宏 | 125.5 s | 206.3 MiB | 74.1 MiB | 6 | 0 / 0 / 0 |
 | Craftimizer Macro | `macro` | 整宏(ms) | 1.98s | — | 5.96s/宏 | 10.97s/宏 | 268.3 s | 234.3 MiB | 108.3 MiB | 44 | 0 / 1 / 0 |
 | Raphael-RS Optimal | `macro` | 整宏(ms) | 1.81s | — | 4.07s/宏 | 2.58s/宏 | 183.1 s | 304.1 MiB | 103.4 MiB | 6 | 0 / 0 / 0 |
-| CraftZero 192 | `step` | 单步(ms) | 17ms | 490.6 ms | 638ms/局 | 913ms/局 | 2568.9 s | 878.3 MiB | 295.2 MiB | 5 | 0 / 0 / 0 |
 | BestCraft DP | `macro` | 整宏(ms) | 5.41s | — | 4.42s/宏 | 654ms/宏 | 240.8 s | 976.9 MiB | 363.1 MiB | 1 | 0 / 5 / 0 |
 
 ## 6. 球色权重敏感性对照与 7.55 水道 200 局高精测试
 
 ### 6.1 球色权重敏感性：`dataset`（`cn_live_755` 校准权重）vs `community`（社区标准权重）
 
-两套口径均完整保留 11 态可观测 `Robust`（强韧，`Robust -> Sturdy` 100%）。下表检验将 6.x/7.x 常规及 `flag=1523` 配方的 `cn_live_755` 校准权重替换为社区标准权重后，10 个核心求解器在全集与高难上的达标率变化（Δ = 社区 − 校准；所列 95% CI 为未做多重比较校正的名义区间，保留 2 位小数）。
+两套口径均完整保留 11 态可观测 `Robust`（强韧，`Robust -> Sturdy` 100%）。下表检验将 6.x/7.x 常规及 `flag=1523` 配方的 `cn_live_755` 校准权重替换为社区标准权重后，11 个核心求解器在全集与高难上的达标率变化（Δ = 社区 − 校准；所列 95% CI 为未做多重比较校正的名义区间，保留 2 位小数）。
 
 | 求解器 | 高难 dataset | 高难 community | 高难 Δ (pp) | 高难名义 95% CI | 高难判定 | 全集 dataset | 全集 community | 全集 Δ (pp) | 全集名义 95% CI |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **SirenCraft 2-ply** | 96.2% | 96.3% | +0.1pp | [+0.00, +0.27] | 无显著差异 | 97.9% | 99.0% | +1.1pp | [+0.24, +2.15] |
+| **CraftZero v2 512** | 95.6% | 95.5% | -0.0pp | [-0.14, +0.00] | 无显著差异 | 98.7% | 98.9% | +0.2pp | [-0.02, +0.58] |
+| **CraftZero v2 Pure Net** | 94.5% | 94.4% | -0.1pp | [-0.27, +0.00] | 无显著差异 | 98.1% | 98.6% | +0.5pp | [+0.03, +1.09] |
 | **icexiv craft-rl-v1 (SH-Det 50ms)** | 93.0% | 92.9% | -0.1pp | [-0.95, +0.77] | 无显著差异 | 97.6% | 98.3% | +0.7pp | [+0.04, +1.51] |
 | **icexiv craft-rl-v1 (SH-Det 20ms)** | 92.9% | 92.6% | -0.3pp | [-0.86, +0.32] | 无显著差异 | 97.5% | 98.1% | +0.6pp | [+0.02, +1.36] |
 | **icexiv craft-rl-v1 (PUCT 20ms)** | 91.7% | 92.3% | +0.6pp | [-0.14, +1.68] | 无显著差异 | 97.2% | 98.0% | +0.9pp | [+0.24, +1.67] |
-| **CraftZero 192** | 88.5% | 89.0% | +0.5pp | [-0.32, +1.50] | 无显著差异 | 95.5% | 96.5% | +1.0pp | [+0.22, +1.98] |
 | **icexiv craft-rl-v1 (Pure RL)** | 86.0% | 85.7% | -0.3pp | [-0.95, +0.00] | 无显著差异 | 94.3% | 96.1% | +1.8pp | [+0.52, +3.33] |
 | **icexiv Heuristic 20ms** | 59.6% | 59.5% | -0.1pp | [-3.09, +2.41] | 无显著差异 | 85.5% | 88.9% | +3.5pp | [+0.99, +6.61] |
 | **Artisan Expert** | 45.2% | 42.5% | -2.7pp | [-5.40, -1.10] | 校准更高（显著） | 45.2% | 42.5% | -2.7pp | [-5.40, -1.10] |
@@ -182,32 +191,35 @@
 
 ### 6.2 7.55 损毁的水道（`dt_7_55_aqueduct_5star`）200 局高精对照
 
-对 7 个高难求解器配置在 `dt_7_55_aqueduct_5star` 上分别按 `dataset`（`cn_live_755` 权重）与 `community`（社区标准权重）各跑同一组 200 个配对域分离种子（均含 11 态可观测 `Robust -> Sturdy`）；单求解器区间为 Wilson 95% CI。
+对 8 个高难求解器配置在 `dt_7_55_aqueduct_5star` 上分别按 `dataset`（`cn_live_755` 权重）与 `community`（社区标准权重）各跑同一组 200 个配对域分离种子（均含 11 态可观测 `Robust -> Sturdy`）；单求解器区间为 Wilson 95% CI。
 
 | 求解器 | dataset 达标率 (Wilson 95% CI) | dataset 完工 / 均步数 | community 达标率 (Wilson 95% CI) | community 完工 / 均步数 | 触顶次数 |
 | :--- | :---: | :---: | :---: | :---: | :---: |
+| **CraftZero v2 512** | **99.0%** [96.4, 99.7]% | 100.0% / 60.2 步 | **98.5%** [95.7, 99.5]% | 100.0% / 62.2 步 | 0 |
+| **CraftZero v2 Pure Net** | **98.5%** [95.7, 99.5]% | 100.0% / 59.3 步 | **97.5%** [94.3, 98.9]% | 100.0% / 60.8 步 | 0 |
 | **SirenCraft 2-ply** | **98.5%** [95.7, 99.5]% | 98.5% / 59.7 步 | **99.5%** [97.2, 99.9]% | 99.5% / 60.7 步 | 0 |
 | **icexiv craft-rl-v1 (Pure RL)** | **97.5%** [94.3, 98.9]% | 100.0% / 63.9 步 | **94.0%** [89.8, 96.5]% | 100.0% / 65.9 步 | 0 |
 | **icexiv craft-rl-v1 (SH-Det 20ms)** | **97.5%** [94.3, 98.9]% | 100.0% / 64.5 步 | **97.5%** [94.3, 98.9]% | 100.0% / 68.4 步 | 0 |
 | **icexiv craft-rl-v1 (SH-Det 50ms)** | **97.5%** [94.3, 98.9]% | 100.0% / 65.2 步 | **97.0%** [93.6, 98.6]% | 100.0% / 67.8 步 | 0 |
-| **CraftZero 192** | **96.5%** [93.0, 98.3]% | 100.0% / 63.6 步 | **95.0%** [91.0, 97.3]% | 100.0% / 64.5 步 | 0 |
 | **icexiv craft-rl-v1 (PUCT 20ms)** | **96.0%** [92.3, 98.0]% | 99.5% / 63.3 步 | **95.0%** [91.0, 97.3]% | 100.0% / 66.0 步 | 0 |
 | **Artisan Expert** | **29.0%** [23.2, 35.6]% | 99.5% / 60.4 步 | **21.0%** [15.9, 27.2]% | 99.0% / 60.2 步 | 0 |
 
-全量配对统计检验（对比基准 `CraftZero 192`，按球色口径分别执行 `m=5` 组 Holm-Bonferroni 校正；基于逐局结果执行精确配对 McNemar 检验与配对自助法 95% CI）：
+全量配对统计检验（对比基准 `CraftZero v2 512`，按球色口径分别执行 `m=6` 组 Holm-Bonferroni 校正；基于逐局结果执行精确配对 McNemar 检验与配对自助法 95% CI）：
 
 | 球色口径 | 对比组 (A vs B) | 差值 (A−B) | 配对差值 95% CI | 分歧局 (仅A/仅B) | 原始 McNemar p | Holm 校正 p | 校正后判定 (α=0.05) |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `dataset` | icexiv craft-rl-v1 (SH-Det 50ms) (97.5%) vs CraftZero 192 (96.5%) | +1.0pp | [-1.50, +3.50]pp | 4 / 2 | 0.6875 | 1.0000 | 未达 0.05 显著 |
-| `dataset` | icexiv craft-rl-v1 (SH-Det 20ms) (97.5%) vs CraftZero 192 (96.5%) | +1.0pp | [-1.50, +3.50]pp | 4 / 2 | 0.6875 | 1.0000 | 未达 0.05 显著 |
-| `dataset` | icexiv craft-rl-v1 (PUCT 20ms) (96.0%) vs CraftZero 192 (96.5%) | -0.5pp | [-3.50, +2.50]pp | 4 / 5 | 1.0000 | 1.0000 | 未达 0.05 显著 |
-| `dataset` | icexiv craft-rl-v1 (Pure RL) (97.5%) vs CraftZero 192 (96.5%) | +1.0pp | [-2.00, +4.00]pp | 5 / 3 | 0.7266 | 1.0000 | 未达 0.05 显著 |
-| `dataset` | SirenCraft 2-ply (98.5%) vs CraftZero 192 (96.5%) | +2.0pp | [-0.50, +5.00]pp | 6 / 2 | 0.2891 | 1.0000 | 未达 0.05 显著 |
-| `community` | icexiv craft-rl-v1 (SH-Det 50ms) (97.0%) vs CraftZero 192 (95.0%) | +2.0pp | [-0.50, +5.00]pp | 6 / 2 | 0.2891 | 0.8672 | 未达 0.05 显著 |
-| `community` | icexiv craft-rl-v1 (SH-Det 20ms) (97.5%) vs CraftZero 192 (95.0%) | +2.5pp | [+0.00, +5.50]pp | 6 / 1 | 0.1250 | 0.5000 | 未达 0.05 显著 |
-| `community` | icexiv craft-rl-v1 (PUCT 20ms) (95.0%) vs CraftZero 192 (95.0%) | +0.0pp | [-3.00, +3.00]pp | 5 / 5 | 1.0000 | 1.0000 | 未达 0.05 显著 |
-| `community` | icexiv craft-rl-v1 (Pure RL) (94.0%) vs CraftZero 192 (95.0%) | -1.0pp | [-4.50, +2.50]pp | 6 / 8 | 0.7905 | 1.0000 | 未达 0.05 显著 |
-| `community` | SirenCraft 2-ply (99.5%) vs CraftZero 192 (95.0%) | +4.5pp | [+2.00, +7.50]pp | 9 / 0 | 0.0039 | 0.0195 | **显著（前者更高）** |
+| `dataset` | icexiv craft-rl-v1 (SH-Det 50ms) (97.5%) vs CraftZero v2 512 (99.0%) | -1.5pp | [-3.50, +0.00]pp | 0 / 3 | 0.2500 | 1.0000 | 未达 0.05 显著 |
+| `dataset` | icexiv craft-rl-v1 (SH-Det 20ms) (97.5%) vs CraftZero v2 512 (99.0%) | -1.5pp | [-3.50, +0.00]pp | 0 / 3 | 0.2500 | 1.0000 | 未达 0.05 显著 |
+| `dataset` | icexiv craft-rl-v1 (PUCT 20ms) (96.0%) vs CraftZero v2 512 (99.0%) | -3.0pp | [-5.50, -1.00]pp | 0 / 6 | 0.0312 | 0.1875 | 名义显著（校正后不显著） |
+| `dataset` | icexiv craft-rl-v1 (Pure RL) (97.5%) vs CraftZero v2 512 (99.0%) | -1.5pp | [-3.50, +0.00]pp | 0 / 3 | 0.2500 | 1.0000 | 未达 0.05 显著 |
+| `dataset` | SirenCraft 2-ply (98.5%) vs CraftZero v2 512 (99.0%) | -0.5pp | [-2.50, +1.00]pp | 1 / 2 | 1.0000 | 1.0000 | 未达 0.05 显著 |
+| `dataset` | CraftZero v2 Pure Net (98.5%) vs CraftZero v2 512 (99.0%) | -0.5pp | [-1.50, +0.00]pp | 0 / 1 | 1.0000 | 1.0000 | 未达 0.05 显著 |
+| `community` | icexiv craft-rl-v1 (SH-Det 50ms) (97.0%) vs CraftZero v2 512 (98.5%) | -1.5pp | [-4.00, +0.50]pp | 1 / 4 | 0.3750 | 1.0000 | 未达 0.05 显著 |
+| `community` | icexiv craft-rl-v1 (SH-Det 20ms) (97.5%) vs CraftZero v2 512 (98.5%) | -1.0pp | [-3.00, +1.00]pp | 1 / 3 | 0.6250 | 1.0000 | 未达 0.05 显著 |
+| `community` | icexiv craft-rl-v1 (PUCT 20ms) (95.0%) vs CraftZero v2 512 (98.5%) | -3.5pp | [-6.50, -1.00]pp | 0 / 7 | 0.0156 | 0.0781 | 名义显著（校正后不显著） |
+| `community` | icexiv craft-rl-v1 (Pure RL) (94.0%) vs CraftZero v2 512 (98.5%) | -4.5pp | [-8.00, -1.50]pp | 1 / 10 | 0.0117 | 0.0703 | 名义显著（校正后不显著） |
+| `community` | SirenCraft 2-ply (99.5%) vs CraftZero v2 512 (98.5%) | +1.0pp | [+0.00, +2.50]pp | 2 / 0 | 0.5000 | 1.0000 | 未达 0.05 显著 |
+| `community` | CraftZero v2 Pure Net (97.5%) vs CraftZero v2 512 (98.5%) | -1.0pp | [-2.50, +0.00]pp | 0 / 2 | 0.5000 | 1.0000 | 未达 0.05 显著 |
 
 ## 7. 版本断崖、静默失效与动作集边界清单
 
@@ -244,7 +256,7 @@
 1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前 11 态可观测球色，**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人工/宏操作延迟。
 2. **球色权重来源与敏感性对照**：默认 `dataset` 口径中 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重；第 6 节已提供切换为社区标准权重（`community`）的完整对照，两套口径均完整保留 11 态可观测 `Robust -> Sturdy` 规则。
 3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、[docs/reports/cosmic-mission.md](cosmic-mission.md)）。
-4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 11 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 34 道常规配方一并观察。
+4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero v2` 与 `SirenCraft` 亦面向跨版本多属性训练；综合评估跨版本与泛化表现应结合全部 11 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 34 道常规配方一并观察。
 
 ## 9. 图表与数据文件
 
@@ -256,9 +268,9 @@
 
 ![图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，分段双比例 80%–100% 放大，右侧为该轨全集均值）](../../viz/charts/fig1_hero_timeline_target_success.png)
 
-### 图 2：全量 21 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）
+### 图 2：全量 22 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）
 
-![图 2：全量 21 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）](../../viz/charts/fig2_all_solvers_faceted_timeline.png)
+![图 2：全量 22 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）](../../viz/charts/fig2_all_solvers_faceted_timeline.png)
 
 ### 图 3：四大常规高难区完工率、平均品质比与最终达标率对比
 
@@ -272,9 +284,9 @@
 
 ![图 5：10 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）](../../viz/charts/fig5_latency_and_cpu_timeline.png)
 
-### 图 6：全量 21 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 4 宇宙独立单指标列）
+### 图 6：全量 22 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 4 宇宙独立单指标列）
 
-![图 6：全量 21 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 4 宇宙独立单指标列）](../../viz/charts/fig6_zone_heatmap.png)
+![图 6：全量 22 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 4 宇宙独立单指标列）](../../viz/charts/fig6_zone_heatmap.png)
 
 ### 图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 11 题步数分布
 

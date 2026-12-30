@@ -64,7 +64,8 @@ CJK_FONT_CANDIDATES: tuple[str, ...] = (
 # Same solver ALWAYS keeps the exact same color in both single-craft & cosmic charts:
 #   - icexiv family   : deep-to-sky blue gradient (#1D4ED8 -> #93C5FD)
 #   - SirenCraft 2-ply: emerald green (#16A34A)
-#   - CraftZero 192   : deep teal (#0D9488)
+#   - CraftZero v2 512     : deep teal (#0D9488) solid
+#   - CraftZero v2 Pure Net: dark pine teal (#115E59) dashed (high contrast on white)
 #   - Artisan family  : warm amber (#D97706 / #F59E0B)
 #   - Raphael-RS      : soft violet (#7C3AED / #A78BFA)
 #   - Craftimizer     : coral rose (#E11D48 / #FB7185)
@@ -133,20 +134,30 @@ SOLVER_PALETTE: dict[str, dict[str, Any]] = {
         "full_label": "SirenCraft (2-ply Expectimax)",
         "compact": "SirenCraft 2-ply",
         "family": 2,
-        "order": 19,
+        "order": 18,
         "color": "#16A34A",
         "dash": "",
         "width": 2.9,
     },
-    "craftzero-192": {
-        "label": "CraftZero 192",
-        "full_label": "CraftZero 192",
-        "compact": "CraftZero 192",
+    "craftzero-v2-512": {
+        "label": "CraftZero v2 512",
+        "full_label": "CraftZero v2 512",
+        "compact": "CraftZero v2 512",
         "family": 2,
-        "order": 20,
+        "order": 19,
         "color": "#0D9488",
         "dash": "",
         "width": 2.9,
+    },
+    "craftzero-v2-0": {
+        "label": "CraftZero v2 Pure Net",
+        "full_label": "CraftZero v2 (Pure Net)",
+        "compact": "CraftZero v2 Pure",
+        "family": 2,
+        "order": 20,
+        "color": "#115E59",
+        "dash": "6,3",
+        "width": 2.4,
     },
     "artisan-expert": {
         "label": "Artisan Expert",

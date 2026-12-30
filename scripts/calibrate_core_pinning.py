@@ -6,7 +6,7 @@ Compares isolated single-core / single-slot execution on CCD0 vs CCD1 vs full 12
 concurrent load on `dt_7_55_aqueduct_5star` (or a chosen recipe) across representative solvers:
   - icexiv-sh-det-50ms (1T timed search)
   - craftimizer-step-50ms (2T .NET timed search)
-  - craftzero-192 (fixed 192-sim neural MCTS)
+  - craftzero-v2-512 (fixed 512-sim table-free neural MCTS)
 
 Gate thresholds:
   - |drift(step_ms_p50)| < 2.0%
@@ -146,8 +146,8 @@ def parse_args() -> argparse.Namespace:
     )
     ap.add_argument(
         "--solvers",
-        default="icexiv-sh-det-50ms,craftimizer-step-50ms,craftzero-192",
-        help="Comma-separated probe solvers (default: icexiv-sh-det-50ms,craftimizer-step-50ms,craftzero-192).",
+        default="icexiv-sh-det-50ms,craftimizer-step-50ms,craftzero-v2-512",
+        help="Comma-separated probe solvers (default: icexiv-sh-det-50ms,craftimizer-step-50ms,craftzero-v2-512).",
     )
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help=f"Output JSON path (default: {DEFAULT_OUT}).")
     return ap.parse_args()
@@ -212,8 +212,8 @@ def main() -> int:
         # Phase C: pack all available managed cores across both CCDs concurrently with same-type slots
         phase_c_slots: list[list[int]] = []
         tmp_pool = CorePoolAllocator(max_cores=args.max_cores, topo=topo)
-        # Cap CraftZero concurrent slots to 4 during calibration to stay well within 14 GiB RAM
-        max_slots = 4 if sid.startswith("craftzero") else (pool.capacity // req_t)
+        # Cap legacy table-mode CraftZero concurrent slots to 4 during calibration; table-free v2 is 1T/<0.3 GiB
+        max_slots = 4 if (sid.startswith("craftzero") and "-v2-" not in sid) else (pool.capacity // req_t)
         for _ in range(max(1, max_slots)):
             blk = tmp_pool.try_allocate(req_t)
             if blk is None:

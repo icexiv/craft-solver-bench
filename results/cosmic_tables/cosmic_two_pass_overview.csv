@@ -3,8 +3,9 @@ pen_fp_sp_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,100.00,100.00,1188.7,3/3
 pen_fp_sp_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,99.94,99.94,1185.2,3/3,16564.4,16564.4,100.00,9.20,icexiv-sh-det-50ms-native-v2,7/7,100.00,100.00,1162.2,97.62,2.38,3/3,16205.8,16205.8,100.00,9.76
 pen_fp_sp_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,99.94,99.94,1186.7,3/3,16430.9,16430.9,100.00,9.13,icexiv-sh-det-20ms-native-v2,7/7,100.00,100.00,1162.9,97.14,2.86,3/3,16271.1,16271.1,100.00,9.78
 pen_fp_sp_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,99.90,99.90,1187.1,3/3,16965.2,16965.2,100.00,9.40,icexiv-puct-20ms-native-v2,7/7,100.00,100.00,1162.1,98.10,1.90,3/3,16656.4,16656.4,100.00,9.89
+pen_fp_sp_175,craftzero-v2-512,CraftZero v2 512,step,7/7,99.90,99.90,1173.3,3/3,15074.6,15074.6,100.00,8.45,,,,,,,,,,,,
 pen_fp_sp_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,99.87,99.89,1190.6,3/3,16047.8,16047.8,100.00,8.95,icexiv-pure-rl-native-v2,7/7,99.05,99.05,1150.7,92.86,6.19,3/3,15855.6,15855.6,100.00,9.31
-pen_fp_sp_175,craftzero-192,CraftZero 192,step,7/7,96.86,96.89,1166.4,3/3,16218.9,15962.2,100.00,9.03,,,,,,,,,,,,
+pen_fp_sp_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,99.00,99.94,1178.5,3/3,15529.8,15529.8,100.00,8.68,,,,,,,,,,,,
 pen_fp_sp_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,92.37,94.13,1149.0,3/3,12491.9,12491.9,100.00,7.16,,,,,,,,,,,,
 pen_fp_sp_175,raphael-backload,Raphael-RS Backload,macro,7/7,43.64,51.57,741.5,3/3,12582.0,11915.3,100.00,7.67,,,,,,,,,,,,
 pen_fp_sp_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,42.83,49.37,718.8,3/3,11009.5,11009.5,99.96,7.33,,,,,,,,,,,,
@@ -13,12 +14,13 @@ pen_fp_sp_175,craftimizer-macro,Craftimizer Macro,macro,7/7,30.60,36.52,494.8,3/
 pen_fp_sp_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,8.56,8.56,85.6,3/3,85.7,85.7,0.00,0.15,,,,,,,,,,,,
 pen_fp_sp_175,artisan-expert,Artisan Expert,step,6/7,90.83,90.87,965.6,3/3,10679.0,10679.0,100.00,6.26,,,,,,,,,,,,
 pen_fp_sp_175,artisan-standard,Artisan Standard,step,1/7,21.78,54.89,1805.3,0/3,,,,,,,,,,,,,,,,
+pen_fp_sp_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,100.00,100.00,1175.2,3/3,14779.1,14779.1,100.00,8.31,,,,,,,,,,,,
 pen_fp_sp_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,100.00,100.00,1189.5,3/3,14268.7,14268.7,99.98,8.05,,,,,,,,,,,,
+pen_fp_sp_150,craftzero-v2-512,CraftZero v2 512,step,7/7,99.90,99.90,1173.7,3/3,14172.2,14172.2,100.00,8.00,,,,,,,,,,,,
 pen_fp_sp_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,99.56,99.60,1196.4,3/3,15895.5,15895.5,100.00,8.86,icexiv-puct-20ms-native-v2,7/7,99.52,99.52,1162.4,95.24,4.29,3/3,15277.3,15277.3,100.00,9.12
 pen_fp_sp_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,99.49,99.49,1191.7,3/3,15438.8,15438.8,100.00,8.64,icexiv-sh-det-20ms-native-v2,7/7,100.00,100.00,1164.0,95.71,4.29,3/3,14572.0,14572.0,100.00,8.94
 pen_fp_sp_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,99.48,99.71,1181.6,3/3,15516.1,15516.1,100.00,8.67,icexiv-sh-det-50ms-native-v2,7/7,100.00,100.00,1163.4,95.24,4.76,3/3,14740.4,14740.4,100.00,9.02
 pen_fp_sp_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,98.98,99.56,1198.8,3/3,14720.2,14720.2,100.00,8.28,icexiv-pure-rl-native-v2,7/7,99.52,99.52,1163.4,93.81,5.71,3/3,14312.9,14312.9,100.00,8.60
-pen_fp_sp_150,craftzero-192,CraftZero 192,step,7/7,96.29,96.30,1163.3,3/3,15162.2,14726.3,100.00,8.51,,,,,,,,,,,,
 pen_fp_sp_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,82.66,86.92,1082.7,3/3,11338.7,11338.7,100.00,6.59,,,,,,,,,,,,
 pen_fp_sp_150,raphael-backload,Raphael-RS Backload,macro,7/7,41.77,47.43,715.3,3/3,12170.7,11504.0,100.00,7.67,,,,,,,,,,,,
 pen_fp_sp_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,41.37,46.89,704.1,3/3,10415.5,10415.5,99.95,7.33,,,,,,,,,,,,
@@ -30,9 +32,10 @@ pen_fp_sp_150,artisan-standard,Artisan Standard,step,1/7,11.11,41.67,1736.0,0/3,
 pen_fp_ns_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,99.76,99.87,1193.6,3/3,16047.6,16047.6,100.00,8.94,icexiv-sh-det-20ms-native-v2,7/7,98.10,99.05,1155.5,93.81,4.29,3/3,15520.2,15520.2,100.00,9.44
 pen_fp_ns_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,99.60,99.62,1188.6,3/3,16776.0,16776.0,100.00,9.31,icexiv-puct-20ms-native-v2,7/7,98.10,98.57,1155.1,92.86,5.24,3/3,16398.2,16398.2,100.00,9.79
 pen_fp_ns_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,99.47,99.59,1174.9,3/3,16163.2,16163.2,100.00,9.01,icexiv-sh-det-50ms-native-v2,7/7,97.14,98.57,1148.3,92.86,4.29,3/3,15648.9,15648.9,100.00,9.49
+pen_fp_ns_175,craftzero-v2-512,CraftZero v2 512,step,7/7,99.43,99.43,1187.1,3/3,15190.2,15190.2,100.00,8.51,,,,,,,,,,,,
 pen_fp_ns_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,99.06,99.98,1194.9,3/3,17204.0,17204.0,100.00,9.52,,,,,,,,,,,,
+pen_fp_ns_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,97.96,98.05,1168.9,3/3,15641.5,15641.5,100.00,8.74,,,,,,,,,,,,
 pen_fp_ns_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,97.58,97.76,1164.9,3/3,15687.2,15687.2,100.00,8.78,icexiv-pure-rl-native-v2,7/7,95.24,96.19,1121.9,87.14,8.10,3/3,15174.7,15174.7,100.00,9.22
-pen_fp_ns_175,craftzero-192,CraftZero 192,step,7/7,96.37,96.49,1160.9,3/3,15402.7,15367.8,100.00,8.63,,,,,,,,,,,,
 pen_fp_ns_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,79.42,84.42,1063.9,3/3,12293.7,12293.7,100.00,7.10,,,,,,,,,,,,
 pen_fp_ns_175,raphael-backload,Raphael-RS Backload,macro,7/7,52.73,57.88,727.1,3/3,8936.3,8931.9,75.30,6.59,,,,,,,,,,,,
 pen_fp_ns_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,48.12,54.20,694.1,3/3,9382.5,9271.4,83.12,6.95,,,,,,,,,,,,
@@ -41,12 +44,13 @@ pen_fp_ns_175,craftimizer-macro,Craftimizer Macro,macro,7/7,30.58,34.32,476.2,3/
 pen_fp_ns_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,12.89,14.35,155.0,3/3,25.6,25.6,0.00,0.20,,,,,,,,,,,,
 pen_fp_ns_175,artisan-expert,Artisan Expert,step,6/7,80.69,81.40,894.4,3/3,10512.1,10512.1,97.49,6.17,,,,,,,,,,,,
 pen_fp_ns_175,artisan-standard,Artisan Standard,step,1/7,16.00,41.22,1681.3,0/3,,,,,,,,,,,,,,,,
+pen_fp_ns_150,craftzero-v2-512,CraftZero v2 512,step,7/7,99.10,99.10,1186.0,3/3,14540.7,14540.7,100.00,8.19,,,,,,,,,,,,
+pen_fp_ns_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,99.01,99.01,1178.7,3/3,14950.5,14950.5,100.00,8.40,,,,,,,,,,,,
 pen_fp_ns_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,98.28,98.44,1185.4,3/3,15074.5,15074.5,100.00,8.46,,,,,,,,,,,,
 pen_fp_ns_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,97.33,97.49,1169.1,3/3,14243.4,14243.4,100.00,8.04,icexiv-sh-det-50ms-native-v2,7/7,95.71,97.62,1146.1,88.57,7.14,3/3,13800.4,13800.4,100.00,8.59
 pen_fp_ns_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,96.45,97.58,1160.1,3/3,14211.5,14211.5,100.00,8.03,icexiv-sh-det-20ms-native-v2,7/7,93.81,96.19,1134.6,87.14,6.67,3/3,13683.1,13683.1,100.00,8.52
 pen_fp_ns_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,96.24,97.10,1166.8,3/3,14859.3,14859.3,100.00,8.35,icexiv-puct-20ms-native-v2,7/7,95.71,96.67,1141.8,88.57,7.14,3/3,14377.8,14377.8,100.00,8.83
 pen_fp_ns_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,95.24,97.30,1162.5,3/3,13998.1,13998.1,100.00,7.94,icexiv-pure-rl-native-v2,7/7,90.95,94.76,1129.7,83.33,7.62,3/3,13392.9,13392.9,100.00,8.38
-pen_fp_ns_150,craftzero-192,CraftZero 192,step,7/7,93.84,93.87,1138.8,3/3,14347.5,14332.1,100.00,8.09,,,,,,,,,,,,
 pen_fp_ns_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,71.40,77.71,998.1,3/3,10889.0,10889.0,100.00,6.39,,,,,,,,,,,,
 pen_fp_ns_150,raphael-backload,Raphael-RS Backload,macro,7/7,50.88,57.14,727.4,3/3,7436.5,7431.3,61.02,5.82,,,,,,,,,,,,
 pen_fp_ns_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,47.11,53.72,712.6,3/3,7965.1,7847.3,70.79,6.37,,,,,,,,,,,,
@@ -55,12 +59,13 @@ pen_fp_ns_150,craftimizer-macro,Craftimizer Macro,macro,7/7,29.96,33.11,480.2,3/
 pen_fp_ns_150,ruri-g1-onnx,RURI G1 ONNX,step,7/7,11.89,14.27,144.6,3/3,14.0,14.0,0.00,0.16,,,,,,,,,,,,
 pen_fp_ns_150,artisan-expert,Artisan Expert,step,6/7,69.05,69.72,775.4,3/3,10241.5,10241.5,98.98,6.04,,,,,,,,,,,,
 pen_fp_ns_150,artisan-standard,Artisan Standard,step,1/7,5.44,30.00,1592.0,0/3,,,,,,,,,,,,,,,,
+pen_no_sp_175,craftzero-v2-512,CraftZero v2 512,step,7/7,94.19,95.25,1143.5,3/3,12252.6,12252.6,99.33,7.09,,,,,,,,,,,,
 pen_no_sp_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,93.73,97.91,1167.6,3/3,14670.4,14670.4,99.99,8.26,,,,,,,,,,,,
 pen_no_sp_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,92.18,94.10,1152.5,3/3,14809.9,14809.9,99.89,8.34,icexiv-sh-det-50ms-native-v2,7/7,91.43,94.29,1121.4,83.33,8.10,3/3,14495.6,14495.6,100.00,8.82
 pen_no_sp_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,91.75,94.66,1138.5,3/3,15360.5,15360.5,99.88,8.65,icexiv-puct-20ms-native-v2,7/7,88.10,92.38,1102.7,81.43,6.67,3/3,14876.0,14876.0,100.00,9.04
+pen_no_sp_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,91.37,94.98,1145.1,3/3,12759.7,12759.7,99.37,7.34,,,,,,,,,,,,
 pen_no_sp_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,91.18,94.11,1158.4,3/3,14586.1,14586.1,100.00,8.24,icexiv-sh-det-20ms-native-v2,7/7,89.52,91.43,1091.3,81.43,8.10,3/3,14058.2,14058.2,100.00,8.69
 pen_no_sp_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,84.15,87.25,1090.7,3/3,14185.5,14185.5,100.00,8.02,icexiv-pure-rl-native-v2,7/7,84.29,86.19,1033.5,78.10,6.19,3/3,13696.9,13696.9,100.00,8.22
-pen_no_sp_175,craftzero-192,CraftZero 192,step,7/7,80.48,80.50,1033.1,3/3,12651.3,12557.3,99.99,7.30,,,,,,,,,,,,
 pen_no_sp_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,58.53,61.86,846.8,3/3,11256.7,11256.7,99.98,6.71,,,,,,,,,,,,
 pen_no_sp_175,raphael-backload,Raphael-RS Backload,macro,7/7,35.72,52.35,709.2,3/3,8492.6,8450.4,68.94,7.32,,,,,,,,,,,,
 pen_no_sp_175,craftimizer-step-50ms,Craftimizer Step 50ms,step,7/7,34.71,38.51,493.7,3/3,2135.5,2135.5,16.08,4.17,,,,,,,,,,,,
@@ -69,12 +74,13 @@ pen_no_sp_175,craftimizer-macro,Craftimizer Macro,macro,7/7,21.87,25.32,306.3,3/
 pen_no_sp_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,3.56,3.56,35.6,3/3,7.1,7.1,0.00,0.07,,,,,,,,,,,,
 pen_no_sp_175,artisan-expert,Artisan Expert,step,6/7,60.60,60.94,672.2,3/3,9835.7,9835.7,97.39,5.95,,,,,,,,,,,,
 pen_no_sp_175,artisan-standard,Artisan Standard,step,1/7,0.44,1.89,833.3,0/3,,,,,,,,,,,,,,,,
+pen_no_sp_150,craftzero-v2-512,CraftZero v2 512,step,7/7,91.94,92.06,1127.1,3/3,11378.9,11378.9,98.01,6.64,,,,,,,,,,,,
+pen_no_sp_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,91.38,92.09,1133.0,3/3,12222.5,12222.5,100.00,7.03,,,,,,,,,,,,
 pen_no_sp_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,89.49,93.25,1144.9,3/3,12120.6,12120.6,99.50,6.98,,,,,,,,,,,,
 pen_no_sp_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,86.93,89.62,1109.7,3/3,12549.3,12549.3,100.00,7.20,icexiv-sh-det-50ms-native-v2,7/7,83.33,86.19,1037.6,77.62,5.71,3/3,12144.0,12144.0,100.00,7.72
 pen_no_sp_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,85.39,89.99,1101.1,3/3,12350.3,12350.3,99.70,7.11,icexiv-sh-det-20ms-native-v2,7/7,79.05,82.38,1001.6,72.38,6.67,3/3,12112.2,12112.2,100.00,7.58
 pen_no_sp_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,85.21,86.85,1085.0,3/3,13060.9,13060.9,99.36,7.47,icexiv-puct-20ms-native-v2,7/7,80.95,85.71,1052.5,77.14,3.81,3/3,12489.3,12489.3,100.00,7.89
 pen_no_sp_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,80.45,88.68,1086.9,3/3,11933.3,11933.3,99.90,6.94,icexiv-pure-rl-native-v2,7/7,77.62,79.52,974.2,72.38,5.24,3/3,11686.1,11686.1,100.00,7.19
-pen_no_sp_150,craftzero-192,CraftZero 192,step,7/7,77.03,77.10,982.3,3/3,11253.2,11184.5,99.68,6.60,,,,,,,,,,,,
 pen_no_sp_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,52.53,54.81,776.0,3/3,9926.7,9926.7,99.82,6.11,,,,,,,,,,,,
 pen_no_sp_150,raphael-backload,Raphael-RS Backload,macro,7/7,33.79,50.11,695.2,3/3,5293.1,5233.5,35.90,5.22,,,,,,,,,,,,
 pen_no_sp_150,craftimizer-step-50ms,Craftimizer Step 50ms,step,7/7,31.32,34.69,456.8,3/3,925.8,925.8,0.62,3.13,,,,,,,,,,,,
@@ -83,12 +89,13 @@ pen_no_sp_150,craftimizer-macro,Craftimizer Macro,macro,7/7,20.13,21.84,266.6,3/
 pen_no_sp_150,ruri-g1-onnx,RURI G1 ONNX,step,7/7,1.92,1.92,31.7,3/3,0.0,0.0,0.00,0.00,,,,,,,,,,,,
 pen_no_sp_150,artisan-expert,Artisan Expert,step,6/7,53.23,53.66,586.8,3/3,9324.0,9324.0,94.90,5.66,,,,,,,,,,,,
 pen_no_sp_150,artisan-standard,Artisan Standard,step,1/7,0.44,1.44,768.0,0/3,,,,,,,,,,,,,,,,
+pen_no_ns_175,craftzero-v2-512,CraftZero v2 512,step,7/7,82.68,83.74,1050.4,3/3,11459.3,11459.3,98.11,6.70,,,,,,,,,,,,
+pen_no_ns_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,81.07,83.75,1041.5,3/3,11749.5,11749.5,99.90,6.82,,,,,,,,,,,,
 pen_no_ns_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,80.53,85.46,1092.5,3/3,13343.2,13343.2,99.28,7.62,,,,,,,,,,,,
 pen_no_ns_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,76.48,78.98,1027.1,3/3,13135.2,13135.2,99.67,7.53,icexiv-sh-det-50ms-native-v2,7/7,75.24,79.05,967.3,72.38,2.86,3/3,12666.0,12666.0,100.00,7.98
 pen_no_ns_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,75.42,78.80,1024.4,3/3,13871.6,13871.6,99.70,7.90,icexiv-puct-20ms-native-v2,7/7,76.19,77.14,928.8,72.38,3.81,3/3,13056.4,13056.4,100.00,8.17
 pen_no_ns_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,75.27,76.35,999.8,3/3,13079.5,13079.5,99.59,7.51,icexiv-sh-det-20ms-native-v2,7/7,76.67,77.14,933.6,71.90,4.76,3/3,12619.6,12619.6,100.00,7.94
 pen_no_ns_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,71.43,75.04,985.4,3/3,12767.0,12767.0,99.55,7.39,icexiv-pure-rl-native-v2,7/7,64.29,67.62,814.6,62.38,1.90,3/3,12115.4,12115.4,100.00,7.86
-pen_no_ns_175,craftzero-192,CraftZero 192,step,7/7,71.19,71.83,912.0,3/3,10677.2,10670.1,98.98,6.45,,,,,,,,,,,,
 pen_no_ns_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,46.65,47.15,663.9,3/3,10683.0,10683.0,99.61,6.60,,,,,,,,,,,,
 pen_no_ns_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,30.21,32.06,612.2,3/3,5218.9,5218.9,37.22,5.61,,,,,,,,,,,,
 pen_no_ns_175,raphael-backload,Raphael-RS Backload,macro,7/7,29.40,31.23,582.4,3/3,5156.0,5156.0,35.92,5.56,,,,,,,,,,,,
@@ -98,11 +105,12 @@ pen_no_ns_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,8.00,9.49,98.4,3/3,0.0,0.0,0.00
 pen_no_ns_175,artisan-expert,Artisan Expert,step,6/7,51.16,51.21,559.2,3/3,9668.9,9668.9,95.61,6.01,,,,,,,,,,,,
 pen_no_ns_175,artisan-standard,Artisan Standard,step,1/7,0.44,2.44,842.7,0/3,,,,,,,,,,,,,,,,
 pen_no_ns_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,78.71,82.65,1071.6,3/3,10432.8,10432.8,92.44,6.11,,,,,,,,,,,,
+pen_no_ns_150,craftzero-v2-512,CraftZero v2 512,step,7/7,78.70,78.97,1000.7,3/3,11165.7,11165.7,99.99,6.50,,,,,,,,,,,,
+pen_no_ns_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,77.03,80.71,1019.1,3/3,10982.5,10982.5,97.74,6.44,,,,,,,,,,,,
 pen_no_ns_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,71.48,74.46,981.7,3/3,10911.5,10911.5,99.36,6.45,icexiv-sh-det-50ms-native-v2,7/7,69.05,71.90,875.8,67.14,1.90,3/3,10489.0,10489.0,97.78,6.97
 pen_no_ns_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,71.26,72.42,943.6,3/3,11460.5,11460.5,99.91,6.75,icexiv-puct-20ms-native-v2,7/7,68.57,70.00,851.2,67.14,1.43,3/3,10917.4,10917.4,97.78,7.07
 pen_no_ns_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,70.55,71.75,935.6,3/3,10896.0,10896.0,99.80,6.46,icexiv-sh-det-20ms-native-v2,7/7,68.10,69.05,832.3,66.19,1.90,3/3,10344.3,10344.3,98.89,6.91
 pen_no_ns_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,65.39,68.42,919.5,3/3,10724.1,10724.1,98.48,6.44,icexiv-pure-rl-native-v2,7/7,63.81,65.71,793.9,62.86,0.95,3/3,9982.4,9982.4,98.89,6.76
-pen_no_ns_150,craftzero-192,CraftZero 192,step,7/7,64.48,65.41,857.3,3/3,9530.3,9523.0,98.10,5.83,,,,,,,,,,,,
 pen_no_ns_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,43.04,43.84,614.5,3/3,9426.7,9426.7,99.40,6.19,,,,,,,,,,,,
 pen_no_ns_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,29.41,30.99,611.7,3/3,4364.8,4364.8,33.33,5.33,,,,,,,,,,,,
 pen_no_ns_150,raphael-backload,Raphael-RS Backload,macro,7/7,28.85,29.75,558.6,3/3,4364.7,4364.7,33.33,5.33,,,,,,,,,,,,
@@ -112,11 +120,12 @@ pen_no_ns_150,ruri-g1-onnx,RURI G1 ONNX,step,7/7,4.43,5.89,59.9,3/3,20.9,20.9,0.
 pen_no_ns_150,artisan-expert,Artisan Expert,step,6/7,47.57,47.58,503.1,3/3,8401.8,8401.8,88.37,5.43,,,,,,,,,,,,
 pen_no_ns_150,artisan-standard,Artisan Standard,step,1/7,0.11,1.22,794.7,0/3,,,,,,,,,,,,,,,,
 unm_fp_sp_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,88.57,91.45,1133.0,3/3,12218.3,12218.3,99.60,7.05,,,,,,,,,,,,
+unm_fp_sp_175,craftzero-v2-512,CraftZero v2 512,step,7/7,85.41,85.69,1068.7,3/3,10548.7,10548.7,100.00,6.19,,,,,,,,,,,,
 unm_fp_sp_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,82.96,85.44,1079.0,3/3,12710.2,12710.2,100.00,7.31,icexiv-sh-det-50ms-native-v2,7/7,80.95,83.81,1012.1,74.76,6.19,3/3,12095.3,12095.3,100.00,7.72
+unm_fp_sp_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,81.65,82.58,1047.9,3/3,10625.4,10625.4,99.78,6.24,,,,,,,,,,,,
 unm_fp_sp_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,81.61,82.93,1055.0,3/3,13246.2,13246.2,99.97,7.59,icexiv-puct-20ms-native-v2,7/7,80.95,82.86,1015.4,75.24,5.71,3/3,12744.9,12744.9,100.00,7.89
 unm_fp_sp_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,80.35,83.39,1058.5,3/3,12644.7,12644.7,100.00,7.26,icexiv-sh-det-20ms-native-v2,7/7,80.95,83.33,1008.0,75.24,5.71,3/3,12121.1,12121.1,100.00,7.60
 unm_fp_sp_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,77.86,80.90,1042.8,3/3,11982.5,11982.5,99.94,6.97,icexiv-pure-rl-native-v2,7/7,73.33,75.24,900.4,70.48,2.86,3/3,11558.4,11558.4,100.00,7.14
-unm_fp_sp_175,craftzero-192,CraftZero 192,step,7/7,70.05,70.61,916.1,3/3,10379.2,10316.1,99.83,6.23,,,,,,,,,,,,
 unm_fp_sp_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,47.82,49.62,703.8,3/3,9978.4,9978.4,99.61,6.12,,,,,,,,,,,,
 unm_fp_sp_175,raphael-backload,Raphael-RS Backload,macro,7/7,33.08,40.14,625.5,3/3,4783.3,4435.1,36.99,4.99,,,,,,,,,,,,
 unm_fp_sp_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,31.52,35.24,605.4,3/3,4897.0,4274.6,38.59,5.35,,,,,,,,,,,,
@@ -125,12 +134,13 @@ unm_fp_sp_175,craftimizer-macro,Craftimizer Macro,macro,7/7,16.58,17.06,278.0,3/
 unm_fp_sp_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,1.27,1.27,37.5,3/3,0.0,0.0,0.00,0.00,,,,,,,,,,,,
 unm_fp_sp_175,artisan-expert,Artisan Expert,step,6/7,53.76,54.13,592.4,3/3,8788.1,8788.1,93.08,5.44,,,,,,,,,,,,
 unm_fp_sp_175,artisan-standard,Artisan Standard,step,1/7,0.44,0.89,769.3,0/3,,,,,,,,,,,,,,,,
+unm_fp_sp_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,82.24,83.89,1059.7,3/3,10201.4,10201.4,98.83,6.02,,,,,,,,,,,,
+unm_fp_sp_150,craftzero-v2-512,CraftZero v2 512,step,7/7,81.47,81.69,1034.3,3/3,9817.7,9817.7,97.81,5.84,,,,,,,,,,,,
 unm_fp_sp_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,80.07,83.54,1080.2,3/3,10415.0,10415.0,99.71,6.12,,,,,,,,,,,,
 unm_fp_sp_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,74.66,77.13,991.1,3/3,10360.4,10360.4,100.00,6.13,icexiv-sh-det-50ms-native-v2,7/7,70.48,72.38,871.5,68.10,2.38,3/3,10050.7,10050.7,98.89,6.66
 unm_fp_sp_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,74.02,75.90,974.0,3/3,10414.2,10414.2,99.62,6.15,icexiv-sh-det-20ms-native-v2,7/7,68.57,70.95,857.7,67.14,1.43,3/3,10100.2,10100.2,98.89,6.58
 unm_fp_sp_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,71.46,74.21,956.7,3/3,10849.9,10849.9,97.68,6.39,icexiv-puct-20ms-native-v2,7/7,70.48,71.43,887.7,68.10,2.38,3/3,10396.4,10396.4,100.00,6.79
 unm_fp_sp_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,69.24,72.93,951.8,3/3,9817.2,9817.2,99.08,5.94,icexiv-pure-rl-native-v2,7/7,64.76,65.71,780.5,63.33,1.43,3/3,9643.1,9643.1,98.89,6.23
-unm_fp_sp_150,craftzero-192,CraftZero 192,step,7/7,65.14,65.55,844.3,3/3,8920.8,8876.7,98.38,5.56,,,,,,,,,,,,
 unm_fp_sp_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,44.14,45.41,666.6,3/3,7846.5,7846.5,92.63,5.17,,,,,,,,,,,,
 unm_fp_sp_150,raphael-backload,Raphael-RS Backload,macro,7/7,31.78,36.43,606.5,3/3,3831.3,3574.6,33.33,4.67,,,,,,,,,,,,
 unm_fp_sp_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,30.76,33.20,589.1,3/3,3892.9,3641.5,32.69,4.98,,,,,,,,,,,,
@@ -140,11 +150,12 @@ unm_fp_sp_150,ruri-g1-onnx,RURI G1 ONNX,step,7/7,1.00,1.86,24.9,3/3,0.0,0.0,0.00
 unm_fp_sp_150,artisan-expert,Artisan Expert,step,6/7,48.82,48.84,520.7,3/3,7472.5,7472.5,84.10,4.81,,,,,,,,,,,,
 unm_fp_sp_150,artisan-standard,Artisan Standard,step,1/7,0.11,0.11,753.3,0/3,,,,,,,,,,,,,,,,
 unm_fp_ns_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,72.93,74.54,996.4,3/3,10980.4,10980.4,98.26,6.41,,,,,,,,,,,,
+unm_fp_ns_175,craftzero-v2-512,CraftZero v2 512,step,7/7,71.91,72.45,931.0,3/3,9240.0,9240.0,99.93,5.61,,,,,,,,,,,,
+unm_fp_ns_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,69.42,69.60,920.6,3/3,9109.1,9109.1,96.37,5.52,,,,,,,,,,,,
 unm_fp_ns_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,67.30,67.90,908.4,3/3,11103.8,11103.8,98.97,6.55,icexiv-sh-det-50ms-native-v2,7/7,64.76,65.24,783.5,63.81,0.95,3/3,10280.6,10280.6,96.67,6.81
 unm_fp_ns_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,67.15,68.11,904.0,3/3,11471.5,11471.5,100.00,6.80,icexiv-puct-20ms-native-v2,7/7,66.67,67.14,797.3,64.29,2.38,3/3,10759.8,10759.8,98.89,7.09
 unm_fp_ns_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,65.50,66.30,903.0,3/3,10930.3,10930.3,98.84,6.45,icexiv-sh-det-20ms-native-v2,7/7,60.48,60.95,739.5,60.00,0.48,3/3,10104.6,10104.6,96.67,6.74
 unm_fp_ns_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,62.89,64.93,860.4,3/3,10726.6,10726.6,99.43,6.44,icexiv-pure-rl-native-v2,7/7,61.43,61.43,713.0,60.48,0.95,3/3,9836.3,9836.3,96.67,6.72
-unm_fp_ns_175,craftzero-192,CraftZero 192,step,7/7,59.87,60.02,758.4,3/3,8779.0,8762.5,98.11,5.59,,,,,,,,,,,,
 unm_fp_ns_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,40.65,41.31,556.7,3/3,9237.8,9237.8,95.78,6.10,,,,,,,,,,,,
 unm_fp_ns_175,raphael-backload,Raphael-RS Backload,macro,7/7,28.71,28.81,495.0,3/3,2890.9,2890.9,26.16,4.69,,,,,,,,,,,,
 unm_fp_ns_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,28.32,29.04,477.6,3/3,2771.5,2771.5,23.31,4.92,,,,,,,,,,,,
@@ -154,11 +165,12 @@ unm_fp_ns_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,5.21,6.60,69.7,3/3,0.0,0.0,0.00
 unm_fp_ns_175,artisan-expert,Artisan Expert,step,6/7,47.39,47.39,503.3,3/3,7758.0,7758.0,84.63,5.22,,,,,,,,,,,,
 unm_fp_ns_175,artisan-standard,Artisan Standard,step,1/7,0.11,0.33,716.0,0/3,,,,,,,,,,,,,,,,
 unm_fp_ns_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,69.12,70.86,929.4,3/3,7665.5,7665.5,82.22,4.71,,,,,,,,,,,,
+unm_fp_ns_150,craftzero-v2-512,CraftZero v2 512,step,7/7,67.68,68.63,889.1,3/3,8735.3,8735.3,97.59,5.29,,,,,,,,,,,,
+unm_fp_ns_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,67.49,69.62,900.6,3/3,8795.1,8795.1,98.10,5.35,,,,,,,,,,,,
 unm_fp_ns_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,62.36,64.11,850.3,3/3,9086.9,9086.9,98.43,5.59,icexiv-puct-20ms-native-v2,7/7,60.00,60.00,707.0,59.05,0.95,3/3,8886.7,8886.7,97.78,6.10
 unm_fp_ns_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,62.31,63.33,835.3,3/3,8636.3,8636.3,96.32,5.32,icexiv-sh-det-50ms-native-v2,7/7,58.57,60.00,681.0,58.57,0.00,3/3,8187.7,8187.7,93.33,5.87
 unm_fp_ns_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,58.69,59.61,805.9,3/3,8691.8,8691.8,97.26,5.36,icexiv-sh-det-20ms-native-v2,7/7,58.57,59.05,675.4,58.57,0.00,3/3,8114.1,8114.1,92.22,5.79
 unm_fp_ns_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,58.48,59.26,779.6,3/3,8328.5,8328.5,90.60,5.29,icexiv-pure-rl-native-v2,7/7,57.14,58.10,670.3,55.71,1.43,3/3,7663.9,7663.9,88.89,5.63
-unm_fp_ns_150,craftzero-192,CraftZero 192,step,7/7,56.17,56.37,693.8,3/3,7429.8,7423.8,93.72,4.86,,,,,,,,,,,,
 unm_fp_ns_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,38.67,38.95,533.2,3/3,7167.9,7167.9,86.80,5.21,,,,,,,,,,,,
 unm_fp_ns_150,raphael-backload,Raphael-RS Backload,macro,7/7,28.63,28.70,474.7,3/3,2090.9,2090.9,18.09,4.39,,,,,,,,,,,,
 unm_fp_ns_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,27.63,28.02,452.7,3/3,1649.4,1649.4,10.07,4.16,,,,,,,,,,,,
@@ -169,10 +181,11 @@ unm_fp_ns_150,artisan-expert,Artisan Expert,step,6/7,44.75,44.75,468.4,3/3,6318.
 unm_fp_ns_150,artisan-standard,Artisan Standard,step,1/7,0.11,0.11,673.3,0/3,,,,,,,,,,,,,,,,
 unm_no_sp_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,59.25,60.21,805.4,3/3,6867.6,6867.6,84.12,4.36,,,,,,,,,,,,
 unm_no_sp_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,55.94,56.34,739.1,3/3,8612.2,8612.2,92.59,5.36,icexiv-sh-det-50ms-native-v2,7/7,50.95,51.43,575.6,50.48,0.48,3/3,8451.4,8451.4,94.44,6.01
+unm_no_sp_175,craftzero-v2-512,CraftZero v2 512,step,7/7,55.41,55.72,714.3,3/3,6305.5,6305.5,86.28,4.09,,,,,,,,,,,,
 unm_no_sp_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,54.84,55.41,720.8,3/3,8776.4,8776.4,94.92,5.47,icexiv-sh-det-20ms-native-v2,7/7,51.90,52.38,600.7,50.48,1.43,3/3,8303.9,8303.9,93.33,5.81
 unm_no_sp_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,53.93,54.72,728.8,3/3,9165.1,9165.1,92.92,5.69,icexiv-puct-20ms-native-v2,7/7,52.38,53.33,622.3,50.95,1.43,3/3,8526.2,8526.2,92.22,5.87
 unm_no_sp_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,51.94,52.88,692.6,3/3,7927.4,7927.4,85.93,5.20,icexiv-pure-rl-native-v2,7/7,48.10,49.05,554.5,46.67,1.43,3/3,7670.7,7670.7,88.89,5.40
-unm_no_sp_175,craftzero-192,CraftZero 192,step,7/7,42.24,42.29,511.0,3/3,6130.0,6085.4,79.45,4.47,,,,,,,,,,,,
+unm_no_sp_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,51.91,52.82,698.2,3/3,6240.3,6240.3,86.87,4.07,,,,,,,,,,,,
 unm_no_sp_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,34.98,35.60,471.8,3/3,6333.4,6333.4,73.56,5.31,,,,,,,,,,,,
 unm_no_sp_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,20.22,20.29,359.8,3/3,1242.9,1213.0,6.92,3.87,,,,,,,,,,,,
 unm_no_sp_175,raphael-backload,Raphael-RS Backload,macro,7/7,20.19,20.22,361.0,3/3,1248.3,1209.0,8.81,4.01,,,,,,,,,,,,
@@ -181,12 +194,13 @@ unm_no_sp_175,craftimizer-macro,Craftimizer Macro,macro,7/7,14.29,14.29,235.6,3/
 unm_no_sp_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,0.94,0.94,9.4,3/3,0.0,0.0,0.00,0.00,,,,,,,,,,,,
 unm_no_sp_175,artisan-expert,Artisan Expert,step,6/7,41.41,41.41,440.4,3/3,5540.3,5540.3,65.27,4.32,,,,,,,,,,,,
 unm_no_sp_175,artisan-standard,Artisan Standard,step,1/7,0.00,0.00,180.0,0/3,,,,,,,,,,,,,,,,
+unm_no_sp_150,craftzero-v2-512,CraftZero v2 512,step,7/7,52.84,53.14,684.2,3/3,5611.7,5611.7,79.29,3.72,,,,,,,,,,,,
+unm_no_sp_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,52.30,52.66,685.3,3/3,5674.7,5674.7,79.69,3.73,,,,,,,,,,,,
 unm_no_sp_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,51.60,52.87,700.2,3/3,4958.8,4958.8,64.63,3.23,,,,,,,,,,,,
 unm_no_sp_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,46.70,47.05,623.8,3/3,6792.7,6792.7,89.74,4.46,icexiv-puct-20ms-native-v2,7/7,47.14,47.14,534.2,45.24,1.90,3/3,6313.9,6313.9,85.56,4.80
 unm_no_sp_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,46.51,46.77,627.0,3/3,6204.4,6204.4,81.70,4.13,icexiv-sh-det-50ms-native-v2,7/7,47.62,48.10,536.8,47.14,0.48,3/3,6426.2,6426.2,87.78,4.94
 unm_no_sp_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,45.87,46.25,623.4,3/3,5787.1,5787.1,76.65,3.90,icexiv-sh-det-20ms-native-v2,7/7,44.76,45.24,503.9,43.81,0.95,3/3,6288.6,6288.6,87.78,4.84
 unm_no_sp_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,45.21,45.61,618.5,3/3,5601.3,5601.3,74.08,3.93,icexiv-pure-rl-native-v2,7/7,43.81,45.24,509.3,42.86,0.95,3/3,4988.4,4988.4,66.67,4.06
-unm_no_sp_150,craftzero-192,CraftZero 192,step,7/7,42.73,42.76,517.3,3/3,3918.5,3899.2,55.83,3.22,,,,,,,,,,,,
 unm_no_sp_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,31.49,31.51,442.1,3/3,3148.7,3148.7,34.53,3.59,,,,,,,,,,,,
 unm_no_sp_150,craftimizer-step-50ms,Craftimizer Step 50ms,step,7/7,16.34,16.97,261.9,3/3,310.0,310.0,0.00,3.29,,,,,,,,,,,,
 unm_no_sp_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,16.16,16.21,322.8,3/3,763.6,759.3,0.70,3.43,,,,,,,,,,,,
@@ -196,11 +210,12 @@ unm_no_sp_150,ruri-g1-onnx,RURI G1 ONNX,step,7/7,0.00,0.00,2.9,3/3,0.0,0.0,0.00,
 unm_no_sp_150,artisan-expert,Artisan Expert,step,6/7,38.55,38.55,418.9,3/3,2778.7,2778.7,29.09,2.90,,,,,,,,,,,,
 unm_no_sp_150,artisan-standard,Artisan Standard,step,1/7,0.00,0.00,126.7,0/3,,,,,,,,,,,,,,,,
 unm_no_ns_175,sirencraft-2ply,SirenCraft 2-ply,step,7/7,47.59,48.07,631.2,3/3,4995.8,4995.8,62.14,3.35,,,,,,,,,,,,
+unm_no_ns_175,craftzero-v2-512,CraftZero v2 512,step,7/7,45.91,46.47,592.1,3/3,4701.3,4701.3,70.38,3.22,,,,,,,,,,,,
+unm_no_ns_175,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,42.55,42.88,551.9,3/3,4402.9,4402.9,64.19,3.05,,,,,,,,,,,,
 unm_no_ns_175,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,41.48,41.50,536.4,3/3,6307.3,6307.3,78.65,4.32,icexiv-puct-20ms-native-v2,7/7,44.76,45.24,489.4,42.38,2.38,3/3,5872.0,5872.0,76.67,4.89
 unm_no_ns_175,icexiv-pure-rl,icexiv Pure RL,step,7/7,39.90,40.00,530.2,3/3,5987.0,5987.0,71.43,4.28,icexiv-pure-rl-native-v2,7/7,41.43,41.43,450.4,39.05,2.38,3/3,5160.2,5160.2,70.00,4.54
 unm_no_ns_175,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,39.63,39.68,528.9,3/3,6528.6,6528.6,81.70,4.35,icexiv-sh-det-50ms-native-v2,7/7,42.38,42.86,475.2,40.00,2.38,3/3,5734.3,5734.3,77.78,4.81
 unm_no_ns_175,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,39.06,39.11,510.3,3/3,5957.9,5957.9,75.86,4.12,icexiv-sh-det-20ms-native-v2,7/7,45.24,45.24,485.3,42.86,2.38,3/3,6169.0,6169.0,82.22,5.06
-unm_no_ns_175,craftzero-192,CraftZero 192,step,7/7,36.81,37.37,415.9,3/3,4420.9,4417.7,60.74,3.74,,,,,,,,,,,,
 unm_no_ns_175,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,30.86,30.96,403.6,3/3,4189.3,4189.3,49.01,4.63,,,,,,,,,,,,
 unm_no_ns_175,raphael-backload,Raphael-RS Backload,macro,7/7,22.98,28.57,359.0,3/3,589.8,589.8,0.00,4.15,,,,,,,,,,,,
 unm_no_ns_175,raphael-optimal,Raphael-RS Optimal,macro,7/7,22.38,24.78,357.4,3/3,555.6,555.6,0.00,3.71,,,,,,,,,,,,
@@ -210,11 +225,12 @@ unm_no_ns_175,ruri-g1-onnx,RURI G1 ONNX,step,7/7,1.00,1.86,25.7,3/3,0.0,0.0,0.00
 unm_no_ns_175,artisan-expert,Artisan Expert,step,6/7,37.00,37.00,412.6,3/3,3916.2,3916.2,42.95,3.90,,,,,,,,,,,,
 unm_no_ns_175,artisan-standard,Artisan Standard,step,1/7,0.00,0.00,133.3,0/3,,,,,,,,,,,,,,,,
 unm_no_ns_150,sirencraft-2ply,SirenCraft 2-ply,step,7/7,44.36,44.68,593.5,3/3,3182.2,3182.2,42.63,2.29,,,,,,,,,,,,
+unm_no_ns_150,craftzero-v2-512,CraftZero v2 512,step,7/7,43.47,43.87,558.1,3/3,3890.2,3890.2,58.81,2.75,,,,,,,,,,,,
+unm_no_ns_150,craftzero-v2-0,CraftZero v2 Pure Net,step,7/7,43.25,43.52,564.0,3/3,3823.6,3823.6,57.13,2.72,,,,,,,,,,,,
 unm_no_ns_150,icexiv-sh-det-50ms,icexiv SH-Det 50ms,step,7/7,35.86,35.99,496.0,3/3,4011.3,4011.3,59.73,2.98,icexiv-sh-det-50ms-native-v2,7/7,40.95,40.95,429.6,38.10,2.86,3/3,4284.4,4284.4,60.00,4.01
 unm_no_ns_150,icexiv-sh-det-20ms,icexiv SH-Det 20ms,step,7/7,35.11,35.19,485.4,3/3,3655.9,3655.9,50.82,2.73,icexiv-sh-det-20ms-native-v2,7/7,39.05,39.05,411.9,37.14,1.90,3/3,4210.8,4210.8,61.11,4.13
 unm_no_ns_150,icexiv-puct-20ms,icexiv PUCT 20ms,step,7/7,35.01,35.54,489.9,3/3,4290.6,4290.6,62.34,3.19,icexiv-puct-20ms-native-v2,7/7,39.52,39.52,420.4,37.62,1.90,3/3,4163.8,4163.8,56.67,4.02
 unm_no_ns_150,icexiv-pure-rl,icexiv Pure RL,step,7/7,33.72,33.77,456.2,3/3,3635.0,3635.0,49.99,2.91,icexiv-pure-rl-native-v2,7/7,39.05,39.05,408.7,36.19,2.86,3/3,3434.4,3434.4,44.44,3.52
-unm_no_ns_150,craftzero-192,CraftZero 192,step,7/7,33.63,33.73,392.5,3/3,2760.0,2759.4,40.10,2.62,,,,,,,,,,,,
 unm_no_ns_150,icexiv-heuristic-20ms,icexiv Heuristic 20ms,step,7/7,29.33,29.34,393.2,3/3,1991.8,1991.8,16.04,3.05,,,,,,,,,,,,
 unm_no_ns_150,raphael-backload,Raphael-RS Backload,macro,7/7,21.43,28.57,352.7,3/3,386.7,386.7,0.00,4.00,,,,,,,,,,,,
 unm_no_ns_150,raphael-optimal,Raphael-RS Optimal,macro,7/7,20.95,24.78,349.6,3/3,411.1,411.1,0.00,3.68,,,,,,,,,,,,

@@ -3,14 +3,16 @@ use std::path::Path;
 use std::sync::{Arc, Once, OnceLock};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use craftzero_core::{
-    Action, ScenarioOracle, SimContext, SimContextKey, SimState, SolveOptions, SolverDiskCache,
+    ALL_ACTIONS, Action, ScenarioOracle, SimContext, SimContextKey, SimState, SolveOptions,
+    SolverDiskCache, legal_action_mask,
 };
-use craftzero_nn::{NeuralBackend, SafetensorsMlp};
+use craftzero_nn::{NeuralBackend, NeuralEvaluator, SafetensorsMlp};
 use craftzero_search::{
-    HandoffConfig, SearchConfig, StochasticMCTS, StrictHandoffController, fixed_advice,
-    robust_dominated,
+    HandoffConfig, SearchConfig, SearchTuning, StochasticMCTS, StrictHandoffController,
+    TableFreeHandoffController, fixed_advice, oracle_without_tables, robust_dominated,
+    solve_table_free_opening_certificate,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -20,6 +22,12 @@ use crate::protocol::{
     HelloRequest, HelloResponse, StepRequest, StepResponse, all_canonical_action_names,
     build_sim_context, format_output_action, map_step_state,
 };
+
+const MIB: u64 = 1024 * 1024;
+const TABLE_FREE_SLOT_BYTES: u64 = 4 * MIB;
+const TABLE_FREE_CACHE_SLOTS: u64 = 8;
+/// Matches upstream `TABLE_FREE_OPENING_MIN_NODES` in `craftzero-search::session` and `craftzero-bench::study`.
+const TABLE_FREE_OPENING_MIN_NODES: u64 = 400_000;
 
 struct CachedScenario {
     ctx: SimContext,
@@ -119,9 +127,7 @@ impl<K: PartialEq, V> BudgetedLruCache<K, V> {
     }
 }
 
-/// Conservative pre-allocation byte estimate for a `ScenarioOracle`, incorporating
-/// `ssh_charges`, `is_expert`, `specialist`, `max_cp`, and `max_durability` to prevent
-/// dual-table OOM overlap on high-CP / specialist expert recipes.
+/// Conservative pre-allocation byte estimate for a legacy `ScenarioOracle` with Raphael tables.
 fn estimate_oracle_bytes(
     ssh_charges: u8,
     is_expert: bool,
@@ -129,11 +135,22 @@ fn estimate_oracle_bytes(
     max_cp: u16,
     max_durability: u16,
 ) -> u64 {
-    const MIB: u64 = 1024 * 1024;
     if is_expert && (specialist || max_cp >= 700) {
         match ssh_charges {
-            0 => if specialist && max_cp >= 700 { 2000 * MIB } else { 1800 * MIB },
-            1 => if specialist { 2600 * MIB } else { 2400 * MIB },
+            0 => {
+                if specialist && max_cp >= 700 {
+                    2000 * MIB
+                } else {
+                    1800 * MIB
+                }
+            }
+            1 => {
+                if specialist {
+                    2600 * MIB
+                } else {
+                    2400 * MIB
+                }
+            }
             2 => 2800 * MIB,
             3 => 3400 * MIB,
             4 => 4000 * MIB,
@@ -208,10 +225,34 @@ fn ensure_global_rayon_cap(threads: usize, force_threads: bool) {
     });
 }
 
+enum SessionHandoff {
+    Off,
+    Strict(Box<StrictHandoffController>),
+    TableFree(Box<TableFreeHandoffController>),
+}
+
+impl SessionHandoff {
+    fn reset(&mut self) {
+        match self {
+            Self::Off => {}
+            Self::Strict(c) => c.reset(),
+            Self::TableFree(c) => c.reset(),
+        }
+    }
+
+    fn advise(&mut self, state: &SimState, oracle: &ScenarioOracle) -> Option<Action> {
+        match self {
+            Self::Off => None,
+            Self::Strict(c) => c.advise(state, oracle),
+            Self::TableFree(c) => c.advise(state, oracle),
+        }
+    }
+}
+
 struct LiveSession {
     episode_id: String,
-    mcts: StochasticMCTS,
-    handoff: StrictHandoffController,
+    mcts: Option<StochasticMCTS>,
+    handoff: SessionHandoff,
     rng: StdRng,
     step_base: Option<i32>,
     last_state: Option<SimState>,
@@ -220,46 +261,79 @@ struct LiveSession {
 
 pub struct CraftZeroAdapter {
     backend: Arc<SafetensorsMlp>,
+    is_legacy_v4: bool,
     sims: usize,
     sims_from_cli: bool,
+    table_free: bool,
+    table_free_nodes: u64,
     threads: usize,
     force_threads: bool,
     base_seed: u64,
     step_penalty: f64,
     handoff_cfg: HandoffConfig,
     disk_cache: Option<SolverDiskCache>,
-    /// Memory-budgeted multi-slot LRU `ScenarioOracle` cache (defaults to 2560 MiB; 0 = single-slot).
+    /// Memory-budgeted LRU `ScenarioOracle` cache (8 slots in table-free mode; MiB-budgeted in table mode).
     oracle_cache: BudgetedLruCache<SimContextKey, CachedScenario>,
     live_session: Option<LiveSession>,
 }
 
 impl CraftZeroAdapter {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         weights_path: &Path,
         sims_cli: Option<usize>,
+        table_free_cli: Option<bool>,
+        table_free_nodes: u64,
         threads_cli: Option<usize>,
         force_threads: bool,
         oracle_cache_mib: u64,
         cache_dir: Option<&Path>,
     ) -> Result<Self> {
         let mlp = SafetensorsMlp::load(weights_path)?;
-        let step_penalty = mlp.model_info().step_penalty;
-        let disk_cache = cache_dir.map(|d| SolverDiskCache::new(d.to_path_buf(), 2048));
-        let default_threads = threads_cli.unwrap_or(4).max(1);
-        if force_threads {
+        let info = mlp.model_info();
+        let step_penalty = info.step_penalty;
+        let is_legacy_v4 = info.schema == "cz-v4.1";
+        // Auto-select table-free mode for cz-policy-v2 / cz-policy-v1; keep table mode for legacy cz-v4.1.
+        let table_free = table_free_cli.unwrap_or(!is_legacy_v4);
+        if is_legacy_v4 && table_free {
+            bail!(
+                "--table-free true is incompatible with legacy cz-v4.1 (encoder C requires Raphael tables)"
+            );
+        }
+        let default_sims = sims_cli.unwrap_or(if is_legacy_v4 { 192 } else { 512 });
+        let default_threads = threads_cli.unwrap_or(if table_free { 1 } else { 4 }).max(1);
+        let disk_cache = if table_free {
+            None
+        } else {
+            cache_dir.map(|d| SolverDiskCache::new(d.to_path_buf(), 2048))
+        };
+        let handoff_cfg = if is_legacy_v4 {
+            HandoffConfig::default()
+        } else {
+            HandoffConfig::for_serve()
+        };
+        if !table_free && force_threads {
             ensure_global_rayon_cap(default_threads, true);
         }
+        let cache_budget_bytes = if table_free {
+            TABLE_FREE_SLOT_BYTES.saturating_mul(TABLE_FREE_CACHE_SLOTS)
+        } else {
+            oracle_cache_mib.saturating_mul(MIB)
+        };
         Ok(Self {
             backend: Arc::new(mlp),
-            sims: sims_cli.unwrap_or(192).max(1),
+            is_legacy_v4,
+            sims: default_sims,
             sims_from_cli: sims_cli.is_some(),
+            table_free,
+            table_free_nodes,
             threads: default_threads,
             force_threads,
             base_seed: 42,
             step_penalty,
-            handoff_cfg: HandoffConfig::default(),
+            handoff_cfg,
             disk_cache,
-            oracle_cache: BudgetedLruCache::new(oracle_cache_mib.saturating_mul(1024 * 1024)),
+            oracle_cache: BudgetedLruCache::new(cache_budget_bytes),
             live_session: None,
         })
     }
@@ -267,9 +341,13 @@ impl CraftZeroAdapter {
     pub fn handle_hello(&mut self, req: HelloRequest) -> HelloResponse {
         if !self.sims_from_cli
             && let Some(ms) = req.max_sims
-            && ms >= 1
         {
+            let prev_sims = self.sims;
             self.sims = ms;
+            if prev_sims == 0 && self.sims > 0 {
+                // Cached scenarios prepared under sims=0 skipped opening certificates.
+                self.oracle_cache.clear();
+            }
         }
         if !self.force_threads
             && let Some(t) = req.threads
@@ -277,21 +355,27 @@ impl CraftZeroAdapter {
         {
             self.threads = t;
         }
-        ensure_global_rayon_cap(self.threads, self.force_threads);
+        if !self.table_free {
+            ensure_global_rayon_cap(self.threads, self.force_threads);
+        }
         if let Some(seed) = req.seed {
             self.base_seed = seed;
         }
 
         let info = self.backend.model_info();
+        let mode_suffix = if self.table_free { ", table-free" } else { "" };
         HelloResponse {
             ok: true,
             req_id: req.req_id,
             solver_id: "craftzero".to_string(),
-            solver_name: format!("CraftZero ({}, sims={})", info.model_name, self.sims),
+            solver_name: format!(
+                "CraftZero ({}, sims={}{mode_suffix})",
+                info.model_name, self.sims
+            ),
             mode: "step",
             device: "cpu",
             supported_actions: all_canonical_action_names(),
-            version: format!("1.1.0+{}", info.schema),
+            version: format!("2.0.0+{}", info.schema),
         }
     }
 
@@ -315,6 +399,41 @@ impl CraftZeroAdapter {
         let new_key = ctx.key();
         let prepare_wall_ms = if self.oracle_cache.get_and_promote(&new_key).is_some() {
             0.0
+        } else if self.table_free {
+            self.oracle_cache
+                .evict_before_alloc(TABLE_FREE_SLOT_BYTES, 0);
+            let t0 = Instant::now();
+            let oracle = match oracle_without_tables(ctx.clone(), self.step_penalty) {
+                Ok(o) => o,
+                Err(err) => {
+                    return EpisodeStartResponse {
+                        req_id: req.req_id,
+                        ok: true,
+                        supported: false,
+                        prepare_wall_ms: None,
+                        reason: Some(format!("oracle_init_failed: {err}")),
+                    };
+                }
+            };
+            // Pure-net mode (sims == 0) skips handoff and opening certificate search entirely.
+            let opening_route = if self.sims > 0 {
+                let opening_nodes = self.table_free_nodes.max(TABLE_FREE_OPENING_MIN_NODES);
+                solve_table_free_opening_certificate(&ctx, &oracle, opening_nodes)
+            } else {
+                None
+            };
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+            self.oracle_cache.insert(
+                new_key,
+                CachedScenario {
+                    ctx,
+                    oracle,
+                    opening_route,
+                },
+                TABLE_FREE_SLOT_BYTES,
+            );
+            (elapsed_ms * 1000.0).round() / 1000.0
         } else {
             ensure_global_rayon_cap(self.threads, self.force_threads);
             let est_new_bytes = estimate_oracle_bytes(
@@ -348,7 +467,11 @@ impl CraftZeroAdapter {
                     };
                 }
             };
-            let opening_route = compute_opening_certificate(&ctx, &oracle, &self.handoff_cfg);
+            let opening_route = if self.sims > 0 {
+                compute_opening_certificate(&ctx, &oracle, &self.handoff_cfg)
+            } else {
+                None
+            };
             let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
             let rss_after = read_self_rss_bytes();
             let actual_bytes = est_new_bytes.max(rss_after.saturating_sub(rss_before));
@@ -366,14 +489,39 @@ impl CraftZeroAdapter {
         };
 
         let scenario = self.oracle_cache.mru().unwrap();
-        let search_cfg = SearchConfig::for_serve(self.sims, self.step_penalty);
-        let mcts = StochasticMCTS::new(scenario.ctx.clone(), search_cfg);
-        let handoff = StrictHandoffController::new(
-            scenario.ctx.clone(),
-            self.handoff_cfg,
-            None,
-            scenario.opening_route.clone(),
-        );
+        let (mcts, handoff) = if self.sims == 0 {
+            (None, SessionHandoff::Off)
+        } else {
+            let mut search_cfg = SearchConfig::for_serve(self.sims, self.step_penalty);
+            if self.is_legacy_v4 {
+                // Keep legacy cz-v4.1 search behavior cleanly isolated from v8-tablefree-default.
+                search_cfg.tuning = SearchTuning::default();
+            } else if self.table_free {
+                search_cfg.tuning.table_free = true;
+                search_cfg.tuning.table_free_handoff_nodes = Some(self.table_free_nodes);
+            } else {
+                // cz-policy-v1/v2 with Raphael tables: keep horizon gate, co_root_passthrough, esc_soft.
+                search_cfg.tuning.table_free = false;
+                search_cfg.tuning.table_free_handoff_nodes = None;
+            }
+            let mcts = StochasticMCTS::new(scenario.ctx.clone(), search_cfg);
+            let handoff = if self.table_free {
+                SessionHandoff::TableFree(Box::new(TableFreeHandoffController::new(
+                    scenario.ctx.clone(),
+                    self.handoff_cfg,
+                    self.table_free_nodes,
+                    scenario.opening_route.clone(),
+                )))
+            } else {
+                SessionHandoff::Strict(Box::new(StrictHandoffController::new(
+                    scenario.ctx.clone(),
+                    self.handoff_cfg,
+                    None,
+                    scenario.opening_route.clone(),
+                )))
+            };
+            (Some(mcts), handoff)
+        };
         let seed = req.episode_seed.unwrap_or(self.base_seed);
 
         self.live_session = Some(LiveSession {
@@ -450,7 +598,9 @@ impl CraftZeroAdapter {
 
         // 1. Terminal check
         if sim_state.is_search_terminal(&scenario.ctx) {
-            session.mcts.reset();
+            if let Some(mcts) = session.mcts.as_mut() {
+                mcts.reset();
+            }
             session.handoff.reset();
             session.last_state = None;
             session.last_action = None;
@@ -464,62 +614,79 @@ impl CraftZeroAdapter {
             };
         }
 
-        // 2. O(1) fixed opener (TrainedEye) & deterministic post-target finish
-        let (chosen_action, iterations) =
-            if let Some((act, _origin)) = fixed_advice(&sim_state, &scenario.ctx, &scenario.oracle)
-            {
-                session.last_state = Some(sim_state);
-                session.last_action = Some(act);
-                (act, 0usize)
-            }
-            // 3. Track 3 strict lock-win MPC handoff (opening cert + mid-craft probe + compression)
-            else if let Some(act) = session.handoff.advise(&sim_state, &scenario.oracle) {
-                session.mcts.reset();
-                session.last_state = Some(sim_state);
-                session.last_action = Some(act);
-                (act, 0usize)
-            }
-            // 4. Gumbel Chance-Node MCTS with cross-step tree reuse
+        // Pure-net zero-search path (sims == 0, matching upstream `craftzero-bench` `Mode::Pure`):
+        // NeuralEvaluator + legal_action_mask argmax directly (no FinishSolver safe mask, no handoff).
+        let (chosen_action, iterations) = if self.sims == 0 {
+            let Some(act) =
+                select_pure_net_action(self.backend.as_ref(), &scenario.oracle, &sim_state)
             else {
-                let pref_act = observed_action.or(session.last_action);
-                let same_root = session.last_state == Some(sim_state)
-                    && session
-                        .mcts
-                        .root
-                        .is_some_and(|r| session.mcts.arena.decisions[r].state == sim_state);
-                if !same_root
-                    && !session
-                        .mcts
-                        .advance_root_any(sim_state, pref_act, None, true)
-                {
-                    session.mcts.reset();
-                }
-
-                match session.mcts.try_search(
-                    sim_state,
-                    &scenario.oracle,
-                    self.backend.as_ref(),
-                    &mut session.rng,
-                    0.0,
-                    false,
-                ) {
-                    Ok(res) => {
-                        session.last_state = Some(sim_state);
-                        session.last_action = Some(res.action);
-                        (res.action, res.sims_executed)
-                    }
-                    Err(err) => {
-                        return StepResponse {
-                            req_id: req.req_id,
-                            ok: false,
-                            action: None,
-                            solve_wall_us: t0.elapsed().as_micros() as u64,
-                            iterations: 0,
-                            error: Some(err.to_string()),
-                        };
-                    }
-                }
+                return StepResponse {
+                    req_id: req.req_id,
+                    ok: false,
+                    action: None,
+                    solve_wall_us: t0.elapsed().as_micros() as u64,
+                    iterations: 0,
+                    error: Some("no legal action available in pure-net mode".to_string()),
+                };
             };
+            session.last_state = Some(sim_state);
+            session.last_action = Some(act);
+            (act, 0usize)
+        }
+        // 2. O(1) fixed opener (TrainedEye) & deterministic post-target finish
+        else if let Some((act, _origin)) =
+            fixed_advice(&sim_state, &scenario.ctx, &scenario.oracle)
+        {
+            session.last_state = Some(sim_state);
+            session.last_action = Some(act);
+            (act, 0usize)
+        }
+        // 3. Deterministic lock-win MPC handoff (TableFreeHandoffController in v2 / StrictHandoffController in legacy)
+        else if let Some(act) = session.handoff.advise(&sim_state, &scenario.oracle) {
+            if let Some(mcts) = session.mcts.as_mut() {
+                mcts.reset();
+            }
+            session.last_state = Some(sim_state);
+            session.last_action = Some(act);
+            (act, 0usize)
+        }
+        // 4. Gumbel Chance-Node MCTS with cross-step tree reuse
+        else {
+            let mcts = session.mcts.as_mut().expect("mcts initialized when sims > 0");
+            let pref_act = observed_action.or(session.last_action);
+            let same_root = session.last_state == Some(sim_state)
+                && mcts
+                    .root
+                    .is_some_and(|r| mcts.arena.decisions[r].state == sim_state);
+            if !same_root && !mcts.advance_root_any(sim_state, pref_act, None, true) {
+                mcts.reset();
+            }
+
+            match mcts.try_search(
+                sim_state,
+                &scenario.oracle,
+                self.backend.as_ref(),
+                &mut session.rng,
+                0.0,
+                false,
+            ) {
+                Ok(res) => {
+                    session.last_state = Some(sim_state);
+                    session.last_action = Some(res.action);
+                    (res.action, res.sims_executed)
+                }
+                Err(err) => {
+                    return StepResponse {
+                        req_id: req.req_id,
+                        ok: false,
+                        action: None,
+                        solve_wall_us: t0.elapsed().as_micros() as u64,
+                        iterations: 0,
+                        error: Some(err.to_string()),
+                    };
+                }
+            }
+        };
 
         let (action_str, in_legal) = format_output_action(chosen_action, &req.legal_actions);
         if !in_legal {
@@ -540,7 +707,7 @@ impl CraftZeroAdapter {
     }
 
     pub fn handle_episode_end(&mut self, req: EpisodeEndRequest) -> EpisodeEndResponse {
-        // Release per-episode MCTS tree & handoff state while retaining the ScenarioOracle
+        // Release per-episode MCTS tree & handoff state while retaining the cached ScenarioOracle
         // for subsequent episodes of the same recipe.
         self.live_session = None;
         EpisodeEndResponse {
@@ -555,8 +722,47 @@ impl CraftZeroAdapter {
     }
 }
 
+/// Pure-net zero-search action selection (`sims == 0`, matching upstream `craftzero-bench` `Mode::Pure`):
+/// evaluate policy via `NeuralEvaluator` and take argmax over `legal_action_mask` directly
+/// (no `FinishSolver` safe mask, no `fixed_advice`, no handoff).
+fn select_pure_net_action(
+    backend: &dyn NeuralBackend,
+    oracle: &ScenarioOracle,
+    state: &SimState,
+) -> Option<Action> {
+    let mut eff_mask = legal_action_mask(state, &oracle.ctx, true);
+    if !eff_mask.iter().any(|&b| b) {
+        eff_mask = legal_action_mask(state, &oracle.ctx, false);
+    }
+    if !eff_mask.iter().any(|&b| b) {
+        return None;
+    }
+
+    let evaluator = NeuralEvaluator::new(backend);
+    let schema = backend.model_info().schema.as_str();
+    if schema == craftzero_nn::policy::POLICY_SCHEMA
+        || schema == craftzero_nn::policy::POLICY_SCHEMA_V2
+    {
+        let out = evaluator.raw_output(oracle, state);
+        (0..out.policy_logits.len())
+            .filter(|&i| eff_mask[i])
+            .max_by(|&i, &j| {
+                out.policy_logits[i]
+                    .total_cmp(&out.policy_logits[j])
+                    .then(j.cmp(&i))
+            })
+            .map(|idx| ALL_ACTIONS[idx])
+    } else {
+        let leaf = evaluator.evaluate_batch(oracle, &[*state], &[eff_mask])[0];
+        (0..leaf.priors.len())
+            .filter(|&i| eff_mask[i])
+            .max_by(|&i, &j| leaf.priors[i].total_cmp(&leaf.priors[j]).then(j.cmp(&i)))
+            .map(|idx| ALL_ACTIONS[idx])
+    }
+}
+
 /// Compute a verified deterministic opening certificate reusing the active `oracle.handle_norm`
-/// (zero extra `BumpPool` allocation, deterministic, respects `--threads`).
+/// (table mode only; zero extra `BumpPool` allocation, deterministic).
 fn compute_opening_certificate(
     ctx: &SimContext,
     oracle: &ScenarioOracle,
@@ -568,11 +774,16 @@ fn compute_opening_certificate(
     if !can_fin || qub < ctx.target_quality {
         return None;
     }
+    let timeout_ms = if cfg.deterministic {
+        0
+    } else {
+        cfg.async_cert_timeout_ms
+    };
     let opts = SolveOptions {
         min_quality: ctx.target_quality.clamp(0, 65535) as u16,
         allow_non_max_quality_override: Some(false),
         max_nodes: cfg.async_cert_max_nodes,
-        timeout_ms: cfg.async_cert_timeout_ms,
+        timeout_ms,
         ..SolveOptions::default()
     };
     let sol = handle.solve_from(&s0, &opts, None, 0);
@@ -732,8 +943,25 @@ mod tests {
     }
 
     #[test]
+    fn v8_tablefree_feature_is_active_for_serve_tuning() {
+        let tuning = SearchTuning::for_serve();
+        assert!(tuning.table_free);
+        assert_eq!(tuning.table_free_handoff_nodes, Some(200_000));
+        assert!(tuning.co_root_passthrough);
+        assert!(tuning.handoff_reactive_excellent);
+        assert_eq!(tuning.horizon_scale, Some(4.0));
+        assert_eq!(tuning.horizon_prior_min, Some(0.3));
+        assert_eq!(tuning.uncertain_root_threshold, Some(0.75));
+        assert_eq!(tuning.interior_prior_temp, Some(1.6));
+        assert_eq!(tuning.fpu_reduction, Some(0.05));
+        assert_eq!(tuning.gumbel_max_considered, Some(24));
+        let hcfg = HandoffConfig::for_serve();
+        assert!(hcfg.deterministic);
+        assert!(hcfg.reactive_excellent);
+    }
+
+    #[test]
     fn lru_oracle_cache_hits_promotes_and_evicts_by_memory_budget() {
-        const MIB: u64 = 1024 * 1024;
         // Default-like 2560 MiB budget holds two chain recipes (500 + 1200 = 1700 MiB) with 100% hit rate
         let mut cache = BudgetedLruCache::new(2560 * MIB);
         cache.evict_before_alloc(500 * MIB, 0);
@@ -761,7 +989,11 @@ mod tests {
         let mut rss_guard = BudgetedLruCache::new(2560 * MIB);
         rss_guard.insert("a", 1u32, 600 * MIB);
         rss_guard.evict_before_alloc(600 * MIB, 2200 * MIB);
-        assert_eq!(rss_guard.len(), 0, "live_rss (2200) + est (600) > 2560 must evict prior slot");
+        assert_eq!(
+            rss_guard.len(),
+            0,
+            "live_rss (2200) + est (600) > 2560 must evict prior slot"
+        );
 
         // H1: Expert high-CP / specialist estimates must prevent dual-table overlap on 2560 MiB budget
         let est_exp_c0 = estimate_oracle_bytes(0, true, false, 776, 60);
@@ -773,7 +1005,11 @@ mod tests {
         let mut exp_cache = BudgetedLruCache::new(2560 * MIB);
         exp_cache.insert("waterway_c0", 1u32, est_exp_c0);
         exp_cache.evict_before_alloc(est_spec_c0, est_exp_c0);
-        assert_eq!(exp_cache.len(), 0, "two high-CP/specialist expert ssh=0 tables must NOT overlap");
+        assert_eq!(
+            exp_cache.len(),
+            0,
+            "two high-CP/specialist expert ssh=0 tables must NOT overlap"
+        );
 
         // Page size query must return a valid power-of-two >= 4096
         let ps = system_page_size_bytes();

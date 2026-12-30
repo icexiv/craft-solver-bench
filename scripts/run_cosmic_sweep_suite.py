@@ -238,8 +238,12 @@ def compute_sweep_case_hash(
 
 def estimate_case_wall_s(spec: SolverSpec, case_info: DerivedCaseInfo, episodes: int) -> float:
     sid = spec.solver_id
+    if sid == "craftzero-v2-0":
+        return max(0.05, episodes * 0.004)
+    if sid.startswith("craftzero-v2-"):
+        return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid) + episodes * 35.0 * 0.035
     if sid.startswith("craftzero"):
-        return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges) + episodes * 33.0 * 0.025
+        return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid) + episodes * 33.0 * 0.025
     if sid in ("icexiv-pure-rl", "ruri-g1-onnx"):
         return max(0.05, episodes * 0.004)
     if sid.startswith("sirencraft"):
@@ -269,8 +273,46 @@ def build_shards_for_job(
     units: list[WorkUnit] = []
     group_key = f"{profile}/{sid}"
 
+    if sid == "craftzero-v2-0":
+        # Ultra-fast pure-net (<2s per profile): run all missing cases in one 1T unit
+        units.append(
+            WorkUnit(
+                unit_id=f"{group_key}#all",
+                group_key=group_key,
+                solver_id=sid,
+                profile=profile,
+                case_keys=[c.case_key for c in missing_cases],
+                req_cores=1,
+                est_ram_gib=0.20,
+                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
+                payload={"threads": 1, "cases": missing_cases},
+            )
+        )
+        return units
+
+    if sid.startswith("craftzero-v2-"):
+        # Table-free CraftZero v2: 1T, ~0.30 GiB RAM, no ssh table explosion -> balanced 4-case shards
+        ordered = sorted(missing_cases, key=lambda c: (c.recipe_id, c.charge_cap))
+        chunk_sz = 4
+        for idx in range(0, len(ordered), chunk_sz):
+            grp = ordered[idx : idx + chunk_sz]
+            units.append(
+                WorkUnit(
+                    unit_id=f"{group_key}#s{idx // chunk_sz}",
+                    group_key=group_key,
+                    solver_id=sid,
+                    profile=profile,
+                    case_keys=[c.case_key for c in grp],
+                    req_cores=1,
+                    est_ram_gib=estimate_craftzero_case_ram_gib(0, sid),
+                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                    payload={"threads": 1, "cases": grp},
+                )
+            )
+        return units
+
     if sid.startswith("craftzero"):
-        # Heavy ssh>=3 cases become 1-case shards at the front of the LPT queue (4T, dynamic RAM);
+        # Legacy table-mode CraftZero: heavy ssh>=3 cases become 1-case shards at the front (4T, dynamic RAM);
         # lighter ssh<=2 cases group into 2-4 case shards ordered by (recipe_id, c) at 2T.
         heavy = [c for c in missing_cases if c.ssh_charges >= 3]
         light = sorted(
@@ -278,7 +320,7 @@ def build_shards_for_job(
             key=lambda c: (c.recipe_id, c.charge_cap),
         )
         for idx, c in enumerate(heavy):
-            t_req = estimate_craftzero_case_threads(c.ssh_charges, max_cores)
+            t_req = estimate_craftzero_case_threads(c.ssh_charges, max_cores, sid)
             units.append(
                 WorkUnit(
                     unit_id=f"{group_key}#heavy{idx}({c.case_key})",
@@ -287,7 +329,7 @@ def build_shards_for_job(
                     profile=profile,
                     case_keys=[c.case_key],
                     req_cores=t_req,
-                    est_ram_gib=estimate_craftzero_case_ram_gib(c.ssh_charges),
+                    est_ram_gib=estimate_craftzero_case_ram_gib(c.ssh_charges, sid),
                     est_wall_s=estimate_case_wall_s(spec, c, episodes),
                     payload={"threads": t_req, "cases": [c]},
                 )
@@ -296,7 +338,7 @@ def build_shards_for_job(
         for idx in range(0, len(light), chunk_sz):
             grp = light[idx : idx + chunk_sz]
             max_ssh = max(c.ssh_charges for c in grp)
-            t_req = estimate_craftzero_case_threads(max_ssh, max_cores)
+            t_req = estimate_craftzero_case_threads(max_ssh, max_cores, sid)
             units.append(
                 WorkUnit(
                     unit_id=f"{group_key}#light{idx // chunk_sz}",
@@ -305,7 +347,7 @@ def build_shards_for_job(
                     profile=profile,
                     case_keys=[c.case_key for c in grp],
                     req_cores=t_req,
-                    est_ram_gib=estimate_craftzero_case_ram_gib(max_ssh),
+                    est_ram_gib=estimate_craftzero_case_ram_gib(max_ssh, sid),
                     est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
                     payload={"threads": t_req, "cases": grp},
                 )
@@ -597,7 +639,7 @@ def main() -> int:
 
             for cinfo in derived_cases:
                 t_eff = (
-                    estimate_craftzero_case_threads(cinfo.ssh_charges, args.max_cores)
+                    estimate_craftzero_case_threads(cinfo.ssh_charges, args.max_cores, sid)
                     if sid.startswith("craftzero")
                     else min(spec.threads, args.max_cores)
                 )

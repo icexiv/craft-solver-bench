@@ -2,32 +2,32 @@
 
 面向《最终幻想 14》（FFXIV）的离线生产求解算法基准测试套件，包含**两套独立、无重叠的评测体系**：
 
-1. **常规单炉评测（45 道非宇宙配方，[完整报告](docs/reports/single-craft.md)）**：覆盖 2.0（ARR, Lv50）至 7.55（DT, Lv100）共 **45 道互异非宇宙配方**（34 道常规/秘籍 + 11 道常规高难专家），对 21 个求解器配置（来自 12 个开源/社区项目）执行统一单炉测试，并附带社区球色权重敏感性对照与 7.55 水道 200 局高精对照。
-2. **宇宙探索任务评测（10 个 `WKSMissionUnit` / 14 道配方，[完整报告](docs/reports/cosmic-mission.md)）**：面向 7.21–7.51 宇宙探索任务体系，使用国服 7.55 实测计分与阶段返还规则以及 EXD 16 档全正交配装（`禁断 × 食药 × 专家 × 1.75× 主手`），在离线模拟器上分两回同尺评测——第 1 回（`理论最优 (DP)`）对全部 14 个活跃求解器执行 `(recipe, c)` 单炉扫测并由 Rust 离线 Bellman DP 计算理论最优跨炉分配；第 2 回（`原生调度 (v2)`）对原生支持 Protocol v2 任务上下文的求解器执行原生任务调度（端到端模拟）。
+1. **常规单炉评测（45 道非宇宙配方，[完整报告](docs/reports/single-craft.md)）**：覆盖 2.0（ARR, Lv50）至 7.55（DT, Lv100）共 **45 道互异非宇宙配方**（34 道常规/秘籍 + 11 道常规高难专家），对 22 个求解器配置（来自 12 个开源/社区项目）执行统一单炉测试，并附带社区球色权重敏感性对照与 7.55 水道 200 局高精对照。
+2. **宇宙探索任务评测（10 个 `WKSMissionUnit` / 14 道配方，[完整报告](docs/reports/cosmic-mission.md)）**：面向 7.21–7.51 宇宙探索任务体系，使用国服 7.55 实测计分与阶段返还规则以及 EXD 16 档全正交配装（`禁断 × 食药 × 专家 × 1.75× 主手`），在离线模拟器上分两回同尺评测——第 1 回（`理论最优 (DP)`）对全部 15 个活跃求解器执行 `(recipe, c)` 单炉扫测并由 Rust 离线 Bellman DP 计算理论最优跨炉分配；第 2 回（`原生调度 (v2)`）对原生支持 Protocol v2 任务上下文的求解器执行原生任务调度（端到端模拟）。
 
 所有求解器通过统一的 NDJSON（`stdin`/`stdout`）进程隔离协议接入同一套 Rust 评测模拟器（`runner/`），按客户端可观测的 **11 种状态球**（含 `Robust` 强韧与 `Robust -> Sturdy` 100% 确定性转移）、统一 `max_steps = 250` 安全上限和 SHA-256 域分离配对随机流（`sha256_domain_separated_v2`）运行，并在外部通过 `/proc` 统一采集峰值内存 RSS、CPU 核时与步延迟。
 
 ## 全量求解器能力总览（常规单炉 + 高难 + 宇宙探索 `era_bis`）
 
-下图将全部 21 个求解器在两套独立评测体系中的表现汇总到同一视图（共 14 列，每列严格单指标）：左侧 10 列为 45 道常规单炉目标达标率（6 个常规版本段 + 4 个专家高难区），右侧 4 列以蓝色虚线独立分隔，分列展示 10 个宇宙探索任务在同期 `era_bis`（`pen_fp_ns_150`）档位下的 7 标准任务金星率（`理论最优 (DP)` vs `原生调度 (v2)`）与 3 阶段超难任务均总分（`理论最优 (DP)` vs `原生调度 (v2)`）；两回均为离线模拟器评测（非游戏服实机）。
+下图将全部 22 个求解器在两套独立评测体系中的表现汇总到同一视图（共 14 列，每列严格单指标）：左侧 10 列为 45 道常规单炉目标达标率（6 个常规版本段 + 4 个专家高难区），右侧 4 列以蓝色虚线独立分隔，分列展示 10 个宇宙探索任务在同期 `era_bis`（`pen_fp_ns_150`）档位下的 7 标准任务金星率（`理论最优 (DP)` vs `原生调度 (v2)`）与 3 阶段超难任务均总分（`理论最优 (DP)` vs `原生调度 (v2)`）；两回均为离线模拟器评测（非游戏服实机）。
 
 ![全量求解器分版本、高难与宇宙探索能力总览热力图](viz/charts/fig6_zone_heatmap.png)
 
 ## 常规单炉评测概览（45 道非宇宙配方）
 
-- **全集与高难达标率**：在统一 30 普通 / 200 高难局、`era_bis` 同期属性下，`SirenCraft 2-ply` 全集达标率 **97.9%** / 高难 11 题 **96.2%**，`icexiv` 三档在线搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集 **97.6% / 97.5% / 97.2%**（高难 **93.0% / 92.9% / 91.7%**），`CraftZero 192` 全集 **95.5%** / 高难 **88.5%**。
-- **资源开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03 ms**、峰值内存 **5.4 MiB**、高难达标率 **86.0%**；叠加 20–50ms 在线搜索后峰值内存保持在 **7.8–9.9 MiB**；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **0.47 ms**、高难单局 CPU **30 ms/局**、峰值内存 **111.5 MiB**；`CraftZero 192` 峰值内存 **878.3 MiB**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
-- **真实品质规则得分与敏感性**：按 FF14 官方 HQ 概率与收藏品阶梯得分（`mean_utility`），`SirenCraft 2-ply` 为 **98.7%**，`icexiv` 四档位于 **96.9%–98.4%**，`CraftZero 192` 为 **96.3%**，`Artisan Standard` 在 34 道常规配方上为 **98.7%**；`dataset` 与 `community` 两套球色权重下 10 个核心求解器排序一致（高难 9 求解器平均绝对变化仅 **0.5 pp**）。
-- **完整数据与图表**：21 求解器总榜、Paired Bootstrap（`B=4000`）+ Holm-Bonferroni 检验、7.55 水道 200 局配对 McNemar 对照与全部 9 张图表见 **[docs/reports/single-craft.md](docs/reports/single-craft.md)**，交互式离线看板见 **[viz/dashboard.html](viz/dashboard.html)**。
+- **全集与高难达标率**：在统一 30 普通 / 200 高难局、`era_bis` 同期属性下，`CraftZero v2 512` 全集达标率 **98.7%** / 高难 11 题 **95.6%**，`CraftZero v2 Pure Net` 全集 **98.1%** / 高难 **94.5%**，`SirenCraft 2-ply` 全集 **97.9%** / 高难 **96.2%**，`icexiv` 三档在线搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集 **97.6% / 97.5% / 97.2%**（高难 **93.0% / 92.9% / 91.7%**）。
+- **资源开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03 ms**、峰值内存 **5.4 MiB**、高难达标率 **86.0%**；叠加 20–50ms 在线搜索后峰值内存保持在 **7.8–9.9 MiB**；`CraftZero v2 Pure Net` 单步延迟 **3.98 ms**、峰值内存 **15.2 MiB**；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **0.47 ms**、高难单局 CPU **30 ms/局**、峰值内存 **111.5 MiB**；无表 `CraftZero v2 512`（单线程）单步延迟 **30.4 ms**、峰值内存 **112.7 MiB**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
+- **真实品质规则得分与敏感性**：按 FF14 官方 HQ 概率与收藏品阶梯得分（`mean_utility`），`CraftZero v2 512` 为 **98.8%**、`SirenCraft 2-ply` 为 **98.7%**、`CraftZero v2 Pure Net` 为 **98.6%**、`icexiv` 四档位于 **96.9%–98.4%**、`Artisan Standard` 在 34 道常规配方上为 **98.7%**；`dataset` 与 `community` 两套球色权重下 11 个核心求解器排序一致（高难 10 求解器平均绝对变化仅 **0.4 pp**）。
+- **完整数据与图表**：22 求解器总榜、Paired Bootstrap（`B=4000`）+ Holm-Bonferroni 检验、7.55 水道 200 局配对 McNemar 对照与全部 9 张图表见 **[docs/reports/single-craft.md](docs/reports/single-craft.md)**，交互式离线看板见 **[viz/dashboard.html](viz/dashboard.html)**。
 
 ![2.0-7.55 双轨目标达标率时间轴](viz/charts/fig1_hero_timeline_target_success.png)
 
 ## 宇宙探索任务评测概览（10 任务 / 16 档）
 
-- **高区分度主档（`pen_no_ns_150` · 禁断 · 无食药 · 非专 · 1.5×）**：第 1 回离线 Bellman DP（`dp_optimal`）下，`SirenCraft 2-ply` 标准 7 题金星率 **78.7%** / 3 阶段超难 **10433 分**，`icexiv SH-Det 50ms` **71.5% / 10911 分**，`icexiv PUCT 20ms` **71.3% / 11460 分**，`icexiv Pure RL` **65.4% / 10724 分**，`CraftZero 192` **64.5% / 9530 分**，`Artisan Expert`（6/7）**47.6% / 8402 分**。
+- **高区分度主档（`pen_no_ns_150` · 禁断 · 无食药 · 非专 · 1.5×）**：第 1 回离线 Bellman DP（`dp_optimal`）下，`SirenCraft 2-ply` 标准 7 题金星率 **78.7%** / 3 阶段超难 **10433 分**，`CraftZero v2 512` **78.7% / 11166 分**，`CraftZero v2 Pure Net` **77.0% / 10982 分**，`icexiv SH-Det 50ms` **71.5% / 10911 分**，`icexiv PUCT 20ms` **71.3% / 11460 分**，`icexiv Pure RL` **65.4% / 10724 分**，`Artisan Expert`（6/7）**47.6% / 8402 分**。
 - **第 2 回原生调度 (v2) 逼近度**：顶配 `pen_fp_sp_175` 上 `icexiv PUCT 20ms` 原生任务调度（端到端模拟）标准 **100.0%**、超难 **16656 分**（达离线 DP 上限 16965 的 **98.2%**）；主档 `pen_no_ns_150` 达 **68.6% / 10917 分**（达理论上限的 **95.3%**），全部 16 档超 GCD 折损均为 `0.000s`。
-- **16 档配装提升优先级**：在 5 家代表性高难求解器上，**禁断**（`+30.1 pp / +5811 分`）与**食药**（`+21.4 pp / +3687 分`）是最大的两项属性杠杆，其次为**专家证**（`+8.9 pp / +1315 分`）与 **1.75× 主手**（`+4.5 pp / +1854 分`，在三阶段超难上 1.75× 红球倍率收益高于专家证）；无食药吃紧档位开启专家证的金星率收益明显高于满食药档位。
-- **完整数据与图表**：14 家求解器明细、逐任务热力图、充能策略消融、16 档配装速查格、配装升级阶梯图与 `prepare_timeout` 统计见 **[docs/reports/cosmic-mission.md](docs/reports/cosmic-mission.md)**。
+- **16 档配装提升优先级**：在 5 家代表性高难求解器上，**禁断**（`+29.4 pp / +5658 分`）与**食药**（`+20.8 pp / +3569 分`）是最大的两项属性杠杆，其次为**专家证**（`+9.3 pp / +1189 分`）与 **1.75× 主手**（`+4.4 pp / +1707 分`，在三阶段超难上 1.75× 红球倍率收益高于专家证）；无食药吃紧档位开启专家证的金星率收益明显高于满食药档位。
+- **完整数据与图表**：15 家求解器明细、逐任务热力图、充能策略消融、16 档配装速查格、配装升级阶梯图与 `prepare_timeout` 统计见 **[docs/reports/cosmic-mission.md](docs/reports/cosmic-mission.md)**。
 
 ![宇宙探索两回核心对比](viz/cosmic_charts/fig_c1_two_pass_comparison.png)
 
@@ -35,7 +35,7 @@
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [docs/reports/single-craft.md](docs/reports/single-craft.md) | 常规单炉 45 题完整评测报告（含核心结论、21 求解器总榜、统计检验与 9 张图表） |
+| [docs/reports/single-craft.md](docs/reports/single-craft.md) | 常规单炉 45 题完整评测报告（含核心结论、22 求解器总榜、统计检验与 9 张图表） |
 | [docs/reports/cosmic-mission.md](docs/reports/cosmic-mission.md) | 宇宙探索任务两回评测报告（含核心结论、标准 7 题、3 阶段超难、16 档配装速查与 6 张图表） |
 | [docs/evaluation.md](docs/evaluation.md) | 评测方案与方法说明：常规单炉 45 题、宇宙探索两回体系、国服 7.55 计分、16 档配装与核绑定调度 |
 | [docs/adding-a-solver.md](docs/adding-a-solver.md) | 如何接入新求解器：NDJSON 协议流程、Python 最小模板、Protocol v2 任务上下文与冒烟验证 |
@@ -92,19 +92,19 @@ cd runner && unset NIX_LDFLAGS NIX_CFLAGS_LINK NIX_CFLAGS_COMPILE && cargo build
 ```bash
 python3 scripts/calibrate_core_pinning.py
 # 自定义物理核上限或探测求解器
-python3 scripts/calibrate_core_pinning.py --max-cores 12 --solvers icexiv-sh-det-50ms,craftimizer-step-50ms,craftzero-192
+python3 scripts/calibrate_core_pinning.py --max-cores 12 --solvers icexiv-sh-det-50ms,craftimizer-step-50ms,craftzero-v2-512
 ```
 
 ### 3. 常规单炉评测（45 题）与出图
 
 ```bash
-# 主基准（21 求解器 × 45 配方，30 普通 / 200 高难，dataset 球色）-> results/final/
+# 主基准（22 求解器 × 45 配方，30 普通 / 200 高难，dataset 球色）-> results/final/
 python3 scripts/run_benchmark_suite.py --suite main
 
-# 社区球色敏感性对照（10 求解器 × 45 配方，community 权重）-> results/sensitivity_community/
+# 社区球色敏感性对照（11 求解器 × 45 配方，community 权重）-> results/sensitivity_community/
 python3 scripts/run_benchmark_suite.py --suite community
 
-# 7.55 水道 200 局高精对照（7 求解器 × dataset/community）-> results/waterway_200ep/
+# 7.55 水道 200 局高精对照（8 求解器 × dataset/community）-> results/waterway_200ep/
 python3 scripts/run_benchmark_suite.py --suite waterway200
 
 # 生成常规 9 张 SVG/PNG 图表、5 份 CSV、docs/reports/single-craft.md 与 viz/dashboard.html
@@ -203,7 +203,7 @@ python3 scripts/sanitize_results.py --in-place
 
 ## 许可证与非官方声明
 
-本仓库默认采用根目录 [LICENSE](LICENSE) 中的 **MIT License**；静态链接上游 AGPL-3.0 crate 的三个目录分别附带 GNU AGPL-3.0 协议文本：`adapters/craftzero/`（[LICENSE](adapters/craftzero/LICENSE)）、`adapters/bestcraft/`（[LICENSE](adapters/bestcraft/LICENSE)）与 `solvers/bestcraft/harness/`（[LICENSE](solvers/bestcraft/harness/LICENSE)）。各上游项目与权重协议详见 [solvers/manifest.json](solvers/manifest.json)。
+本仓库默认采用根目录 [LICENSE](LICENSE) 中的 **MIT License**；静态链接上游 AGPL-3.0 crate 的两个目录分别附带 GNU AGPL-3.0 协议文本：`adapters/bestcraft/`（[LICENSE](adapters/bestcraft/LICENSE)）与 `solvers/bestcraft/harness/`（[LICENSE](solvers/bestcraft/harness/LICENSE)）。各上游项目与权重协议详见 [solvers/manifest.json](solvers/manifest.json)。
 
 配方与任务数值整理自 [XIVAPI v2](https://v2.xivapi.com/)、[GarlandTools](https://www.garlandtools.org/)、国服 7.55 EXD 数据与社区实测球色分布，不含任何游戏二进制、贴图或音频资源。
 

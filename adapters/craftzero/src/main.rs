@@ -12,17 +12,30 @@ use serde::Serialize;
 use crate::engine::CraftZeroAdapter;
 use crate::protocol::{ErrorResponse, Request, ShutdownResponse};
 
+const DEFAULT_WEIGHT_NAMES: [&str; 2] = [
+    "craftzero-v2-1230.safetensors",
+    "exit44_soup.safetensors",
+];
+
 #[derive(Parser, Debug)]
 #[command(
     name = "adapter-craftzero",
     about = "Unified Craft Solver Benchmark NDJSON v1 adapter for CraftZero (step mode)"
 )]
 struct Cli {
-    /// MCTS simulations per step (default: 192; supports 512, etc.).
+    /// MCTS simulations per step (0 = pure neural network + legal mask argmax matching upstream Mode::Pure; default: 512 for cz-policy-v2, 192 for cz-v4.1).
     #[arg(long)]
     sims: Option<usize>,
 
-    /// Default thread count for Raphael PersistentSolver precomputation (default: 4; overridden by hello.threads unless --force-threads is set).
+    /// Enable or disable table-free mode (default: auto by model schema — true for cz-policy-v2, false for cz-v4.1).
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    table_free: Option<bool>,
+
+    /// Simulated-outcome node budget per table-free handoff probe (default: 200000; range 1000..=2000000).
+    #[arg(long, default_value_t = 200_000)]
+    table_free_nodes: u64,
+
+    /// Default thread count for legacy Raphael PersistentSolver precomputation (default: 1 in table-free mode, 4 in table mode).
     #[arg(long)]
     threads: Option<usize>,
 
@@ -30,7 +43,7 @@ struct Cli {
     #[arg(long, default_value_t = false)]
     force_threads: bool,
 
-    /// In-memory ScenarioOracle LRU cache budget in MiB (default: 2560; 0 = single-slot).
+    /// In-memory ScenarioOracle LRU cache budget in MiB for legacy table mode (default: 2560; 0 = single-slot).
     #[arg(long, default_value_t = 2560)]
     oracle_cache_mib: u64,
 
@@ -38,7 +51,7 @@ struct Cli {
     #[arg(long)]
     weights: Option<PathBuf>,
 
-    /// Optional directory for persistent Raphael solver disk cache (.czcache).
+    /// Optional directory for persistent Raphael solver disk cache (.czcache; ignored in table-free mode).
     #[arg(long)]
     cache_dir: Option<PathBuf>,
 }
@@ -51,34 +64,34 @@ fn resolve_weights_path(explicit: Option<PathBuf>) -> Result<PathBuf> {
         bail!("weights file not found: {}", p.display());
     }
 
-    let mut candidates = Vec::new();
+    let mut base_dirs = Vec::new();
     if let Ok(root) = std::env::var("BENCH_ROOT") {
-        candidates.push(PathBuf::from(root).join("solvers/craftzero/weights/exit44_soup.safetensors"));
+        base_dirs.push(PathBuf::from(root).join("solvers/craftzero/weights"));
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(target_dir) = exe.parent().and_then(|p| p.parent())
         && let Some(adapter_dir) = target_dir.parent()
     {
-        candidates.push(
-            adapter_dir.join("../../solvers/craftzero/weights/exit44_soup.safetensors"),
-        );
+        base_dirs.push(adapter_dir.join("../../solvers/craftzero/weights"));
     }
-    candidates.push(PathBuf::from(
-        "../../solvers/craftzero/weights/exit44_soup.safetensors",
-    ));
-    candidates.push(PathBuf::from(
-        "solvers/craftzero/weights/exit44_soup.safetensors",
-    ));
+    base_dirs.push(PathBuf::from("../../solvers/craftzero/weights"));
+    base_dirs.push(PathBuf::from("solvers/craftzero/weights"));
 
-    for cand in &candidates {
-        if cand.is_file() {
-            return Ok(cand.clone());
+    let mut checked = Vec::new();
+    for weight_name in DEFAULT_WEIGHT_NAMES {
+        for dir in &base_dirs {
+            let cand = dir.join(weight_name);
+            if cand.is_file() {
+                return Ok(cand);
+            }
+            checked.push(cand);
         }
     }
 
     bail!(
-        "could not locate exit44_soup.safetensors; pass --weights <path> (checked: {:?})",
-        candidates
+        "could not locate CraftZero weights ({:?}); pass --weights <path> (checked: {:?})",
+        DEFAULT_WEIGHT_NAMES,
+        checked
     );
 }
 
@@ -90,16 +103,19 @@ fn write_json_line<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    if let Some(s) = cli.sims
-        && s == 0
-    {
-        bail!("--sims must be >= 1");
+    if !(1_000..=2_000_000).contains(&cli.table_free_nodes) {
+        bail!(
+            "--table-free-nodes must be in 1000..=2000000 (got {})",
+            cli.table_free_nodes
+        );
     }
 
     let weights_path = resolve_weights_path(cli.weights)?;
     let mut adapter = CraftZeroAdapter::new(
         &weights_path,
         cli.sims,
+        cli.table_free,
+        cli.table_free_nodes,
         cli.threads,
         cli.force_threads,
         cli.oracle_cache_mib,
