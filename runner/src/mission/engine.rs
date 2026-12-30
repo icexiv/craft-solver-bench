@@ -65,6 +65,7 @@ pub struct MissionRunConfig {
     pub random_env_salt: bool,
     pub orb_model_override: OrbModelOverride,
     pub pin_cores: Option<String>,
+    pub episode_range: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +353,14 @@ pub struct MissionResult {
     pub cpu_pct: f64,
     pub max_threads: u32,
     pub episodes: Vec<MissionEpisodeRecord>,
+    /// Chunk-only auxiliary fields emitted exclusively when `--episode-range` is active
+    /// so chunk mergers can compute exact cross-chunk step latency means and percentiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_episode_range: Option<[usize; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_step_reported_ms: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_step_runner_ms: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone)]
@@ -642,7 +651,12 @@ fn eval_mission(
     next_req_id: &mut u64,
 ) -> MissionResult {
     let scoring_rule = ScoringRule::OfficialCn755V1;
-    let mut episodes: Vec<MissionEpisodeRecord> = Vec::with_capacity(cfg.episodes_mission);
+    let (ep_start, ep_end) = match cfg.episode_range {
+        Some((s, e)) => (s.min(cfg.episodes_mission), e.min(cfg.episodes_mission)),
+        None => (0, cfg.episodes_mission),
+    };
+    let mut episodes: Vec<MissionEpisodeRecord> =
+        Vec::with_capacity(ep_end.saturating_sub(ep_start));
     let mut macro_cache: HashMap<MacroCacheKey, MacroCacheEntry> = HashMap::new();
     let mut macro_timeout_keys: HashSet<MacroCacheKey> = HashSet::new();
     let mut macro_cache_hits: usize = 0;
@@ -683,7 +697,7 @@ fn eval_mission(
         }
     };
 
-    for ep in 0..cfg.episodes_mission {
+    for ep in ep_start..ep_end {
         if client_slot.is_none() {
             match SolverClient::spawn_and_hello(solver_cfg) {
                 Ok(c) => {
@@ -1368,7 +1382,7 @@ fn eval_mission(
         None
     };
 
-    aggregate_mission_result(
+    let mut res = aggregate_mission_result(
         mission,
         scoring_rule,
         episodes,
@@ -1378,7 +1392,13 @@ fn eval_mission(
         macro_cache_misses,
         macro_solve_wall_ms,
         illegal_events,
-    )
+    );
+    if cfg.episode_range.is_some() {
+        res.chunk_episode_range = Some([ep_start, ep_end]);
+        res.raw_step_reported_ms = Some(all_step_reported_ms);
+        res.raw_step_runner_ms = Some(all_step_runner_ms);
+    }
+    res
 }
 
 enum CraftExecResult {
@@ -2566,6 +2586,9 @@ fn unsupported_mission_result(mission: &ResolvedMission, reason: String) -> Miss
         cpu_pct: 0.0,
         max_threads: 0,
         episodes: Vec::new(),
+        chunk_episode_range: None,
+        raw_step_reported_ms: None,
+        raw_step_runner_ms: None,
     }
 }
 
@@ -2917,6 +2940,9 @@ fn aggregate_mission_result(
         cpu_pct: 0.0,
         max_threads: 0,
         episodes,
+        chunk_episode_range: None,
+        raw_step_reported_ms: None,
+        raw_step_runner_ms: None,
     }
 }
 

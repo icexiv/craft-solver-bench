@@ -68,6 +68,7 @@ fn base_mission_cfg(solver_cmd: String, solver_id: &str) -> MissionRunConfig {
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        episode_range: None,
     }
 }
 
@@ -193,6 +194,7 @@ for line in sys.stdin:
         orb_model_override: OrbModelOverride::Dataset,
         duty_charge_cap: Some(1),
         pin_cores: None,
+        episode_range: None,
     };
 
     let rep = run_benchmark(&cfg).expect("duty_charge_cap benchmark failed");

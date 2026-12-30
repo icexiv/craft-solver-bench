@@ -48,6 +48,7 @@ pub struct RunConfig {
     pub orb_model_override: OrbModelOverride,
     pub duty_charge_cap: Option<u8>,
     pub pin_cores: Option<String>,
+    pub episode_range: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +197,24 @@ pub struct RecipeResult {
     pub macro_skipped_actions_mean: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub macro_actions: Option<Vec<String>>,
+    /// Chunk-only auxiliary fields emitted exclusively when `--episode-range` is active
+    /// so chunk mergers can reconstruct exact cross-chunk percentiles and weighted means.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_episode_range: Option<[usize; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_step_ms: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_runner_step_ms: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_iterations_sum: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_iterations_steps: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_prepare_ms_sum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_prepare_samples: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_progress_sum: Option<f64>,
 }
 
 struct EpisodeRunRecord {
@@ -675,8 +694,13 @@ fn eval_recipe_macro(
                 }
             }
 
-            let mut records: Vec<EpisodeRunRecord> = Vec::with_capacity(episodes);
-            for ep in 0..episodes {
+            let (ep_start, ep_end) = match cfg.episode_range {
+                Some((s, e)) => (s.min(episodes), e.min(episodes)),
+                None => (0, episodes),
+            };
+            let chunk_episodes = ep_end.saturating_sub(ep_start);
+            let mut records: Vec<EpisodeRunRecord> = Vec::with_capacity(chunk_episodes);
+            for ep in ep_start..ep_end {
                 let ep_start = Instant::now();
                 if has_unknown_action {
                     records.push(EpisodeRunRecord {
@@ -795,6 +819,10 @@ fn eval_recipe_macro(
             res.effective_status = eff;
             res.broken_reason = brk;
             res.macro_actions = Some(resp.actions);
+            if cfg.episode_range.is_some() {
+                res.chunk_episode_range = Some([ep_start, ep_end]);
+                res.raw_progress_sum = Some(mean_progress * records.len() as f64);
+            }
             (res, false)
         }
         Err(RpcError::Timeout(_)) => {
@@ -840,7 +868,12 @@ fn eval_recipe_step_with_respawn(
     env_salt: u64,
     next_req_id: &mut u64,
 ) -> (RecipeResult, bool) {
-    let mut records: Vec<EpisodeRunRecord> = Vec::with_capacity(episodes);
+    let (ep_start, ep_end) = match cfg.episode_range {
+        Some((s, e)) => (s.min(episodes), e.min(episodes)),
+        None => (0, episodes),
+    };
+    let chunk_episodes = ep_end.saturating_sub(ep_start);
+    let mut records: Vec<EpisodeRunRecord> = Vec::with_capacity(chunk_episodes);
     let mut step_latencies_ms: Vec<f64> = Vec::new();
     let mut runner_step_latencies_ms: Vec<f64> = Vec::new();
     let mut total_prepare_ms = 0.0f64;
@@ -850,7 +883,7 @@ fn eval_recipe_step_with_respawn(
     let mut consecutive_spawn_failures: usize = 0;
     let mut adapter_notes: Option<String> = None;
 
-    for ep in 0..episodes {
+    for ep in ep_start..ep_end {
         if client_slot.is_none() {
             match SolverClient::spawn_and_hello(solver_cfg) {
                 Ok(c) => {
@@ -1173,6 +1206,18 @@ fn eval_recipe_step_with_respawn(
     );
     res.effective_status = eff;
     res.broken_reason = brk;
+    if cfg.episode_range.is_some() {
+        res.chunk_episode_range = Some([ep_start, ep_end]);
+        res.raw_step_ms = Some(step_latencies_ms);
+        res.raw_runner_step_ms = Some(runner_step_latencies_ms);
+        if has_iterations {
+            res.raw_iterations_sum = Some(total_iterations);
+            res.raw_iterations_steps = res.raw_step_ms.as_ref().map(|v| v.len() as u64);
+        }
+        res.raw_prepare_ms_sum = Some(total_prepare_ms);
+        res.raw_prepare_samples = Some(prepare_samples);
+        res.raw_progress_sum = Some(mean_progress * records.len() as f64);
+    }
     // Only request an outer respawn if no live client remains (avoid redundant restart when
     // mid-recipe respawn already revived a healthy persistent client).
     (res, client_slot.is_none())
@@ -1265,6 +1310,14 @@ fn empty_recipe_result(
         timeout_count: 0,
         macro_skipped_actions_mean: 0.0,
         macro_actions: None,
+        chunk_episode_range: None,
+        raw_step_ms: None,
+        raw_runner_step_ms: None,
+        raw_iterations_sum: None,
+        raw_iterations_steps: None,
+        raw_prepare_ms_sum: None,
+        raw_prepare_samples: None,
+        raw_progress_sum: None,
     }
 }
 

@@ -26,6 +26,8 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -103,9 +105,15 @@ WATERWAY200_SOLVERS: tuple[str, ...] = (
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bench_scheduler import (  # noqa: E402
+    CACHE_FORMAT_VERSION,
+    DEFAULT_CACHE_ROOT,
     DEFAULT_INTERACTIVE_RAM_GIB,
+    CaseCache,
+    ContentHasher,
     CorePoolAllocator,
     HostCpuTopology,
+    LptScheduler,
+    WorkUnit,
     default_safe_max_cores,
     format_core_list,
     pin_self_to_cores,
@@ -442,6 +450,7 @@ def build_runner_cmd(
     env_salt: int,
     profile: str = "era_bis",
     only_recipes: list[str] | None = None,
+    episode_range: tuple[int, int] | None = None,
     pin_cores: list[int] | None = None,
     runner_pin_cores: list[int] | None = None,
 ) -> list[str]:
@@ -469,6 +478,8 @@ def build_runner_cmd(
         cmd.append("--isolate-per-recipe")
     if only_recipes:
         cmd.extend(["--only-recipes", ",".join(only_recipes)])
+    if episode_range is not None:
+        cmd.extend(["--episode-range", f"{episode_range[0]}..{episode_range[1]}"])
     if spec.max_sims is not None:
         cmd.extend(["--max-sims", str(spec.max_sims)])
     if pin_cores:
@@ -607,6 +618,298 @@ def recompute_group_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     if has_runner_step_ms:
         out["runner_mean_step_ms"] = avg_over(sup, "runner_mean_step_ms")
     return out
+
+
+_CHUNK_AUX_KEYS = (
+    "chunk_episode_range",
+    "raw_step_ms",
+    "raw_runner_step_ms",
+    "raw_iterations_sum",
+    "raw_iterations_steps",
+    "raw_prepare_ms_sum",
+    "raw_prepare_samples",
+    "raw_progress_sum",
+)
+
+
+def strip_chunk_aux_fields(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if k not in _CHUNK_AUX_KEYS}
+
+
+def _rust_percentile(sorted_vals: list[float], p: float) -> float:
+    """Match `runner/src/evaluator.rs::percentile` (`((len - 1) * p).round()`)."""
+    if not sorted_vals:
+        return 0.0
+    p_clamped = max(0.0, min(1.0, p))
+    # Rust f64::round rounds half away from zero
+    raw = (len(sorted_vals) - 1) * p_clamped
+    idx = int(raw + 0.5)
+    return sorted_vals[min(idx, len(sorted_vals) - 1)]
+
+
+def merge_recipe_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Losslessly merge episode-range chunks of one recipe into a canonical RecipeResult row."""
+    if len(chunks) == 1:
+        return strip_chunk_aux_fields(chunks[0])
+
+    ordered = sorted(
+        chunks,
+        key=lambda c: (c.get("chunk_episode_range") or [0, 0])[0],
+    )
+    first = ordered[0]
+    if any(not c.get("supported") for c in ordered):
+        unsup = next(c for c in ordered if not c.get("supported"))
+        return strip_chunk_aux_fields(unsup)
+
+    total_ep = sum(int(c.get("episodes_run") or 0) for c in ordered)
+    nf = float(max(1, total_ep))
+
+    def wavg(key: str) -> float:
+        return sum(float(c.get(key) or 0.0) * int(c.get("episodes_run") or 0) for c in ordered) / nf
+
+    ep_target: list[int] = []
+    for c in ordered:
+        ep_target.extend(int(x) for x in (c.get("episode_target_success") or []))
+
+    all_step_ms: list[float] = []
+    all_runner_ms: list[float] = []
+    for c in ordered:
+        all_step_ms.extend(float(x) for x in (c.get("raw_step_ms") or []))
+        all_runner_ms.extend(float(x) for x in (c.get("raw_runner_step_ms") or []))
+
+    if all_step_ms:
+        all_step_ms.sort()
+        step_ms_mean = sum(all_step_ms) / len(all_step_ms)
+        step_ms_p50 = _rust_percentile(all_step_ms, 0.50)
+        step_ms_p95 = _rust_percentile(all_step_ms, 0.95)
+    else:
+        step_ms_mean = wavg("step_ms_mean")
+        step_ms_p50 = wavg("step_ms_p50")
+        step_ms_p95 = wavg("step_ms_p95")
+
+    if all_runner_ms:
+        all_runner_ms.sort()
+        runner_mean_step_ms = sum(all_runner_ms) / len(all_runner_ms)
+        runner_step_ms_p50 = _rust_percentile(all_runner_ms, 0.50)
+        runner_step_ms_p95 = _rust_percentile(all_runner_ms, 0.95)
+    else:
+        runner_mean_step_ms = wavg("runner_mean_step_ms")
+        runner_step_ms_p50 = wavg("runner_step_ms_p50")
+        runner_step_ms_p95 = wavg("runner_step_ms_p95")
+
+    iter_sum = sum(int(c.get("raw_iterations_sum") or 0) for c in ordered if c.get("raw_iterations_sum") is not None)
+    iter_steps = sum(int(c.get("raw_iterations_steps") or 0) for c in ordered if c.get("raw_iterations_steps") is not None)
+    if iter_steps > 0:
+        iterations: int | None = iter_sum // iter_steps
+    elif any(c.get("iterations") is not None for c in ordered):
+        vals = [int(c["iterations"]) for c in ordered if c.get("iterations") is not None]
+        iterations = sum(vals) // len(vals)
+    else:
+        iterations = None
+
+    prep_samples = sum(int(c.get("raw_prepare_samples") or 0) for c in ordered)
+    if prep_samples > 0:
+        prepare_ms = sum(float(c.get("raw_prepare_ms_sum") or 0.0) for c in ordered) / prep_samples
+    else:
+        prepare_ms = wavg("prepare_ms")
+
+    total_cpu_ms = sum(float(c.get("cpu_core_ms_per_recipe") or 0.0) for c in ordered)
+    total_wall_est = sum(float(c.get("episode_wall_ms_mean") or 0.0) * int(c.get("episodes_run") or 0) for c in ordered)
+    cpu_pct = (total_cpu_ms / total_wall_est * 100.0) if total_wall_est > 0.001 else wavg("cpu_pct")
+
+    merged = strip_chunk_aux_fields(first)
+    merged["episodes_run"] = total_ep
+    merged["episode_target_success"] = ep_target
+    merged["completion_rate"] = wavg("completion_rate")
+    merged["in_game_success_rate"] = wavg("in_game_success_rate")
+    merged["target_success_rate"] = wavg("target_success_rate")
+    merged["top_tier_rate"] = merged["target_success_rate"]
+    merged["any_tier_rate"] = wavg("any_tier_rate")
+    merged["mean_tier_reached"] = wavg("mean_tier_reached")
+    merged["mean_quality_ratio"] = wavg("mean_quality_ratio")
+    merged["mean_hq_prob"] = wavg("mean_hq_prob")
+    merged["mean_utility"] = wavg("mean_utility")
+    merged["mean_steps"] = wavg("mean_steps")
+    merged["max_steps_hits"] = sum(int(c.get("max_steps_hits") or 0) for c in ordered)
+    merged["prepare_ms"] = prepare_ms
+    merged["iterations"] = iterations
+    merged["episode_wall_ms_mean"] = wavg("episode_wall_ms_mean")
+    merged["step_ms_mean"] = step_ms_mean
+    merged["step_ms_p50"] = step_ms_p50
+    merged["step_ms_p95"] = step_ms_p95
+    merged["runner_mean_step_ms"] = runner_mean_step_ms
+    merged["runner_step_ms_p50"] = runner_step_ms_p50
+    merged["runner_step_ms_p95"] = runner_step_ms_p95
+    merged["peak_rss_mib"] = max((float(c.get("peak_rss_mib") or 0.0) for c in ordered), default=0.0)
+    merged["cpu_core_ms_per_recipe"] = total_cpu_ms
+    merged["cpu_pct"] = cpu_pct
+    merged["max_threads"] = max((int(c.get("max_threads") or 0) for c in ordered), default=0)
+    merged["illegal_count"] = sum(int(c.get("illegal_count") or 0) for c in ordered)
+    merged["timeout_count"] = sum(int(c.get("timeout_count") or 0) for c in ordered)
+    merged["macro_skipped_actions_mean"] = wavg("macro_skipped_actions_mean")
+
+    # Re-evaluate effective_status / broken_reason across the full merged episodes
+    mean_progress = sum(float(c.get("raw_progress_sum") or 0.0) for c in ordered) / nf
+    if (
+        total_ep > 0
+        and merged["completion_rate"] == 0.0
+        and merged["illegal_count"] >= total_ep
+        and mean_progress == 0.0
+    ):
+        merged["effective_status"] = "broken"
+        merged["broken_reason"] = "illegal_actions_zero_progress"
+    elif any(c.get("effective_status") == "broken" for c in ordered) and merged["completion_rate"] == 0.0:
+        brk = next(c for c in ordered if c.get("effective_status") == "broken")
+        merged["effective_status"] = "broken"
+        merged["broken_reason"] = brk.get("broken_reason")
+    else:
+        merged["effective_status"] = "supported"
+        merged["broken_reason"] = None
+    return merged
+
+
+def resolve_effective_single_condition(
+    recipe: dict[str, Any],
+    profile: str,
+    orb_model_override: str,
+) -> tuple[str, dict[str, float]]:
+    """Compute effective (condition_model, condition_probs) matching `runner/src/sim/condition.rs`.
+
+    Embedding the *effective* condition distribution (rather than the `dataset`/`community` label)
+    into the L3 cache key allows the 30 unchanged recipes in `community` and both scenarios of
+    `waterway200` to hit `main` L3 cache automatically with zero special-case logic.
+    """
+    model = str(recipe.get("condition_transition_model") or "iid")
+    raw_probs = {k: float(v) for k, v in (recipe.get("condition_probs") or {}).items()}
+    profiles_table = DS.get("player_stat_profiles") or {}
+    sp_map = recipe.get("stat_profiles") or {}
+    pkey = sp_map.get(profile, profile)
+    prof_obj = profiles_table.get(pkey) or {}
+    crafter_level = int(prof_obj.get("level") or 100)
+    rlvl = int(recipe.get("rlvl") or recipe.get("recipe_level") or 0)
+    eff_flag = int(recipe.get("effective_conditions_flag") or recipe.get("conditions_flag") or 0)
+
+    if orb_model_override == "community" and model != "deterministic_normal":
+        if model == "standard_markov":
+            raw_good = raw_probs.get("Good", 0.0)
+            if 0.0 < raw_good <= 0.15:
+                if crafter_level >= 63:
+                    return ("standard_markov", {"Normal": 0.71, "Good": 0.25, "Excellent": 0.04})
+                return ("standard_markov", {"Normal": 0.76, "Good": 0.20, "Excellent": 0.04})
+        if (
+            eff_flag == 1523
+            and abs(raw_probs.get("Normal", 0.0) - 0.1835) < 0.01
+            and abs(raw_probs.get("Robust", 0.0) - 0.0924) < 0.01
+        ):
+            return (
+                "iid",
+                {
+                    "Normal": 0.20,
+                    "Good": 0.12,
+                    "Centered": 0.15,
+                    "Sturdy": 0.08,
+                    "Pliant": 0.15,
+                    "Malleable": 0.10,
+                    "Primed": 0.10,
+                    "Robust": 0.10,
+                },
+            )
+
+    if model == "standard_markov" and crafter_level >= 63 and rlvl < 560:
+        cur_good = raw_probs.get("Good", 0.0)
+        if 0.15 < cur_good < 0.24:
+            exc = raw_probs.get("Excellent", 0.04)
+            raw_probs = {
+                "Normal": round(max(0.0, 1.0 - 0.25 - exc), 6),
+                "Good": 0.25,
+                "Excellent": exc,
+            }
+    return (model, raw_probs)
+
+
+def compute_single_chunk_cache_hash(
+    *,
+    runner_sha: str,
+    spec: SolverSpec,
+    norm_args: list[str],
+    adapter_sha: str,
+    weights_sha: str | None,
+    recipe: dict[str, Any],
+    profile: str,
+    orb_model_override: str,
+    ep_range: tuple[int, int],
+    max_steps: int,
+    env_salt: int,
+) -> str:
+    eff_model, eff_probs = resolve_effective_single_condition(recipe, profile, orb_model_override)
+    profiles_table = DS.get("player_stat_profiles") or {}
+    sp_map = recipe.get("stat_profiles") or {}
+    pkey = sp_map.get(profile, profile)
+    prof_obj = profiles_table.get(pkey) or {}
+    key_dict = {
+        "cache_format": CACHE_FORMAT_VERSION,
+        "suite_kind": "single_chunk",
+        "runner_bin_sha256": runner_sha,
+        "solver_id": spec.solver_id,
+        "solver_cmd_args": norm_args,
+        "adapter_tree_sha256": adapter_sha,
+        "model_weights_sha256": weights_sha,
+        "threads": spec.threads,
+        "budget_ms": spec.budget_ms,
+        "macro_budget_ms": spec.macro_budget_ms,
+        "max_sims": spec.max_sims,
+        "isolate_per_recipe": spec.isolate_per_recipe,
+        "episode_range": [ep_range[0], ep_range[1]],
+        "max_steps": max_steps,
+        "env_salt": hex(env_salt),
+        "dataset_seed_protocol": DS.get("seed_protocol", {}),
+        "effective_case_payload": {
+            "id": recipe["id"],
+            "recipe_id": recipe.get("recipe_id"),
+            "max_progress": recipe.get("max_progress"),
+            "max_quality": recipe.get("max_quality"),
+            "durability": recipe.get("durability"),
+            "is_expert": recipe.get("is_expert", False),
+            "conditions_flag": recipe.get("effective_conditions_flag", recipe.get("conditions_flag")),
+            "effective_condition_model": eff_model,
+            "effective_condition_probs": eff_probs,
+            "crafter_profile_key": pkey,
+            "crafter": prof_obj,
+        },
+    }
+    return CaseCache.compute_hash(key_dict)
+
+
+def estimate_single_unit_ram_gib(spec: SolverSpec) -> float:
+    sid = spec.solver_id
+    if sid == "raphael-optimal":
+        return 4.5
+    if sid == "raphael-backload":
+        return 3.5
+    if sid == "bestcraft-dp":
+        return 1.2
+    if sid in ("craftimizer-step-50ms", "craftimizer-macro", "ruri-cs-search", "craftzero-v2-512"):
+        return 0.35
+    return 0.25
+
+
+def estimate_single_chunk_wall_s(spec: SolverSpec, recipe_ids: list[str], ep_count: int) -> float:
+    sid = spec.solver_id
+    n_r = len(recipe_ids)
+    if sid in ("icexiv-pure-rl", "ruri-g1-onnx", "craftzero-v2-0"):
+        return max(0.5, n_r * ep_count * 0.005)
+    if sid == "craftzero-v2-512":
+        return max(2.0, n_r * ep_count * 1.1)
+    if sid in ("raphael-optimal", "raphael-backload", "bestcraft-dp", "craftimizer-macro"):
+        return max(5.0, n_r * 2.5)
+    if sid == "ruri-cs-search":
+        return max(2.0, n_r * ep_count * 3.5)
+    if sid == "craftimizer-step-50ms":
+        return max(2.0, n_r * ep_count * 1.8)
+    if sid.startswith("icexiv-"):
+        eff = spec.budget_ms * (0.55 if "puct" in sid else 0.90)
+        return max(1.0, n_r * ep_count * 35.0 * eff / 1000.0)
+    return max(1.0, n_r * ep_count * 0.15)
 
 
 def assemble_single_report(
@@ -1342,6 +1645,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Force running bench-runner for waterway200 instead of slicing from results/final and results/sensitivity_community.",
     )
     parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=DEFAULT_CACHE_ROOT,
+        help="L3 content-addressable chunk cache root directory.",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable L3 single_chunk cache reads and writes.",
+    )
+    parser.add_argument(
+        "--episode-chunk-size",
+        type=int,
+        default=50,
+        help="Episode chunk size for 200-episode expert recipes on sharded search solvers (0 disables chunking).",
+    )
+    parser.add_argument(
         "--no-pin",
         action="store_true",
         help="Disable L2 child physical-core pinning.",
@@ -1402,7 +1722,8 @@ def main(argv: list[str] | None = None) -> int:
         raphael_memory_limit_mib=args.raphael_memory_limit_mib,
         out_dir_override=args.out_dir,
     )
-    total_jobs = sum(len(jobs) for _, _, jobs in waves)
+    all_jobs: list[PlannedJob] = [job for _, _, jobs in waves for job in jobs]
+    total_jobs = len(all_jobs)
     if total_jobs == 0:
         print(f"No jobs selected for suite '{args.suite}' (only={args.only}).", flush=True)
         return 0
@@ -1410,7 +1731,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"=== Suite '{args.suite}' | jobs={total_jobs} | recipes={len(ALL_IDS)} "
         f"| episodes={args.episodes_normal}/{episodes_expert} | max_steps={args.max_steps} "
-        f"| budget={args.max_cores}C/{args.max_ram_gib:.1f}GiB "
+        f"| budget={args.max_cores}C/{args.max_ram_gib:.1f}GiB | ep_chunk={args.episode_chunk_size} "
+        f"| cache={'OFF' if args.no_cache else str(args.cache_dir)} "
         f"| env_salt={args.env_salt} (0x{args.env_salt:016x}) | out={out_dir} "
         f"{'| DRY-RUN' if args.dry_run else ''} ===",
         flush=True,
@@ -1422,8 +1744,9 @@ def main(argv: list[str] | None = None) -> int:
         shard_dir.mkdir(parents=True, exist_ok=True)
         log_dir.mkdir(parents=True, exist_ok=True)
 
-    core_pool = None if args.no_pin else CorePoolAllocator(max_cores=args.max_cores, topo=HostCpuTopology.detect())
-    if core_pool is not None and not args.dry_run:
+    topo = HostCpuTopology.detect()
+    core_pool = CorePoolAllocator(max_cores=args.max_cores, topo=topo)
+    if not args.no_pin and not args.dry_run:
         if core_pool.control_logical_cpus:
             pin_self_to_cores(core_pool.control_logical_cpus)
         else:
@@ -1432,34 +1755,405 @@ def main(argv: list[str] | None = None) -> int:
                 "skipping scheduler/runner control-core pinning.",
                 flush=True,
             )
+
+    cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    hasher = ContentHasher(BASE)
+    runner_sha = hasher.sha256_file(RUNNER) if RUNNER.is_file() else "dry-run-no-runner"
+    solver_fps: dict[str, tuple[list[str], str, str | None]] = {}
+    for job in all_jobs:
+        if job.spec.solver_id not in solver_fps:
+            solver_fps[job.spec.solver_id] = hasher.fingerprint_solver_cmd(job.spec.solver_cmd)
+
+    # Unified global LptScheduler planning (zero rigid Wave barriers!)
     t0 = time.monotonic()
-    for wave_name, concurrency, jobs in waves:
-        run_wave_jobs(
-            wave_name,
-            jobs,
-            max_concurrent_jobs=concurrency,
-            suite=args.suite,
-            shard_dir=shard_dir,
-            log_dir=log_dir,
+    job_states: dict[str, dict[str, Any]] = {}
+    lpt_units: list[WorkUnit] = []
+    cached_chunks_total = 0
+    planned_chunks_total = 0
+
+    for job in all_jobs:
+        if job.out_path.exists() and not args.force:
+            print(f"[SKIP] {job.job_key} -> {job.out_path} (already exists; pass --force to rerun)", flush=True)
+            continue
+
+        # Waterway200 zero-rerun slice export
+        if args.suite == "waterway200" and not args.force_rerun_waterway200:
+            if args.dry_run:
+                src_dir = (BASE / "results/final") if job.orb_model_override == "dataset" else (BASE / "results/sensitivity_community")
+                src_ok = _load_matching_single_report(
+                    src_dir / f"{job.spec.solver_id}.json",
+                    episodes_normal=args.episodes_normal,
+                    episodes_expert=episodes_expert,
+                    max_steps=args.max_steps,
+                    profile=args.profile,
+                    required_ids=[WATERWAY_RECIPE_ID],
+                ) is not None
+                if src_ok:
+                    print(f"  [DRY-RUN SLICE] {job.job_key} <- {src_dir / (job.spec.solver_id + '.json')} -> {job.out_path}", flush=True)
+                    continue
+            else:
+                ts = time.monotonic()
+                if try_slice_waterway200_from_existing(
+                    job,
+                    episodes_normal=args.episodes_normal,
+                    episodes_expert=episodes_expert,
+                    max_steps=args.max_steps,
+                    profile=args.profile,
+                ):
+                    print(f"[SLICE] {format_done_line(job.job_key, time.monotonic() - ts, job.out_path)}", flush=True)
+                    continue
+
+        active_recipe_ids = list(job.recipe_ids)
+        reused_unchanged_rows: dict[str, dict[str, Any]] = {}
+        if (
+            args.suite == "community"
+            and not args.full_community
+            and job.orb_model_override == "community"
+            and job.recipe_ids == ALL_IDS
+            and args.env_salt == DEFAULT_ENV_SALT
+        ):
+            final_src = _load_matching_single_report(
+                BASE / "results/final" / f"{job.spec.solver_id}.json",
+                episodes_normal=args.episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=args.max_steps,
+                profile=args.profile,
+                required_ids=COMMUNITY_UNCHANGED_IDS,
+            )
+            if final_src is not None:
+                unchanged_set = set(COMMUNITY_UNCHANGED_IDS)
+                for r in final_src["per_recipe"]:
+                    if r["id"] in unchanged_set:
+                        reused_unchanged_rows[r["id"]] = dict(r)
+                active_recipe_ids = list(COMMUNITY_CHANGED_IDS)
+
+        norm_args, adapter_sha, weights_sha = solver_fps[job.spec.solver_id]
+        chunks_by_recipe: dict[str, list[dict[str, Any]]] = {
+            rid: [row] for rid, row in reused_unchanged_rows.items()
+        }
+        expected_chunks_by_recipe: dict[str, int] = {
+            rid: 1 for rid in reused_unchanged_rows
+        }
+        missing_full_recipes: list[str] = []
+        chunk_hashes: dict[tuple[str, tuple[int, int]], str] = {}
+
+        use_ep_chunking = (
+            args.episode_chunk_size > 0
+            and job.spec.n_shards > 1
+            and episodes_expert > args.episode_chunk_size
+        )
+
+        for rid in active_recipe_ids:
+            rec = RECIPE_BY_ID[rid]
+            is_exp = bool(rec.get("is_expert"))
+            tot_ep = episodes_expert if is_exp else args.episodes_normal
+            if use_ep_chunking and is_exp:
+                ranges = [
+                    (s, min(s + args.episode_chunk_size, tot_ep))
+                    for s in range(0, tot_ep, args.episode_chunk_size)
+                ]
+                expected_chunks_by_recipe[rid] = len(ranges)
+                for rng in ranges:
+                    planned_chunks_total += 1
+                    h = compute_single_chunk_cache_hash(
+                        runner_sha=runner_sha,
+                        spec=job.spec,
+                        norm_args=norm_args,
+                        adapter_sha=adapter_sha,
+                        weights_sha=weights_sha,
+                        recipe=rec,
+                        profile=args.profile,
+                        orb_model_override=job.orb_model_override,
+                        ep_range=rng,
+                        max_steps=args.max_steps,
+                        env_salt=args.env_salt,
+                    )
+                    chunk_hashes[(rid, rng)] = h
+                    cached = (
+                        cache.get("single_chunk", job.spec.solver_id, h)
+                        if (not args.force and not args.no_cache)
+                        else None
+                    )
+                    if cached is not None:
+                        chunks_by_recipe.setdefault(rid, []).append(cached)
+                        cached_chunks_total += 1
+                    else:
+                        lpt_units.append(
+                            WorkUnit(
+                                unit_id=f"{job.job_key}#{rid}[{rng[0]}..{rng[1]}]",
+                                group_key=job.job_key,
+                                solver_id=job.spec.solver_id,
+                                profile=args.profile,
+                                case_keys=[f"{rid}:{rng[0]}..{rng[1]}"],
+                                req_cores=min(job.spec.threads, args.max_cores),
+                                est_ram_gib=estimate_single_unit_ram_gib(job.spec),
+                                est_wall_s=estimate_single_chunk_wall_s(job.spec, [rid], rng[1] - rng[0]),
+                                exclusive_rss=(job.spec.solver_id == "raphael-optimal"),
+                                payload={
+                                    "job": job,
+                                    "recipes": [rid],
+                                    "ep_range": rng,
+                                },
+                            )
+                        )
+            else:
+                rng = (0, tot_ep)
+                expected_chunks_by_recipe[rid] = 1
+                planned_chunks_total += 1
+                h = compute_single_chunk_cache_hash(
+                    runner_sha=runner_sha,
+                    spec=job.spec,
+                    norm_args=norm_args,
+                    adapter_sha=adapter_sha,
+                    weights_sha=weights_sha,
+                    recipe=rec,
+                    profile=args.profile,
+                    orb_model_override=job.orb_model_override,
+                    ep_range=rng,
+                    max_steps=args.max_steps,
+                    env_salt=args.env_salt,
+                )
+                chunk_hashes[(rid, rng)] = h
+                cached = (
+                    cache.get("single_chunk", job.spec.solver_id, h)
+                    if (not args.force and not args.no_cache)
+                    else None
+                )
+                if cached is not None:
+                    chunks_by_recipe.setdefault(rid, []).append(cached)
+                    cached_chunks_total += 1
+                else:
+                    missing_full_recipes.append(rid)
+
+        if missing_full_recipes:
+            if job.spec.n_shards > 1 and len(missing_full_recipes) > 1:
+                n_sh = max(1, min(job.n_shards, len(missing_full_recipes)))
+                r_shards = make_shards(missing_full_recipes, n_sh)
+            else:
+                r_shards = [missing_full_recipes]
+            for s_idx, r_list in enumerate(r_shards):
+                ep_est = max(
+                    (episodes_expert if RECIPE_BY_ID[r].get("is_expert") else args.episodes_normal)
+                    for r in r_list
+                )
+                lpt_units.append(
+                    WorkUnit(
+                        unit_id=f"{job.job_key}#s{s_idx}" if len(r_shards) > 1 else f"{job.job_key}#all",
+                        group_key=job.job_key,
+                        solver_id=job.spec.solver_id,
+                        profile=args.profile,
+                        case_keys=list(r_list),
+                        req_cores=min(job.spec.threads, args.max_cores),
+                        est_ram_gib=estimate_single_unit_ram_gib(job.spec),
+                        est_wall_s=estimate_single_chunk_wall_s(job.spec, r_list, ep_est),
+                        exclusive_rss=(job.spec.solver_id == "raphael-optimal"),
+                        payload={
+                            "job": job,
+                            "recipes": r_list,
+                            "ep_range": None,
+                        },
+                    )
+                )
+
+        job_states[job.job_key] = {
+            "job": job,
+            "chunks_by_recipe": chunks_by_recipe,
+            "expected_chunks": expected_chunks_by_recipe,
+            "chunk_hashes": chunk_hashes,
+            "base_meta": None,
+            "total_wall_ms": 0.0,
+            "units_run": 0,
+            "lock": threading.Lock(),
+            "failed": False,
+        }
+
+    print(
+        f"[LPT] unified_units={len(lpt_units)} | chunks={planned_chunks_total} "
+        f"(L3 cached={cached_chunks_total}) | pool={core_pool.managed_cores} "
+        f"(control={core_pool.control_cores})",
+        flush=True,
+    )
+
+    if args.dry_run:
+        ordered = sorted(lpt_units, key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+        for i, u in enumerate(ordered[:40], 1):
+            ex = " [EXCL-RSS]" if u.exclusive_rss else ""
+            print(
+                f"  [{i:3d}] {u.unit_id:54s} cores={u.req_cores} ram={u.est_ram_gib:4.2f}GiB "
+                f"est={u.est_wall_s:6.1f}s{ex}",
+                flush=True,
+            )
+        if len(ordered) > 40:
+            print(f"  ... ({len(ordered) - 40} more work units)", flush=True)
+        print(f"\n=== DRY-RUN COMPLETE ({len(lpt_units)} LPT units planned for suite '{args.suite}') ===", flush=True)
+        return 0
+
+    ctrl_cores = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
+    failures: list[tuple[str, str]] = []
+
+    def execute_lpt_unit(unit: WorkUnit, pinned_cores: list[int]) -> tuple[bool, str, Any]:
+        job: PlannedJob = unit.payload["job"]
+        r_list: list[str] = unit.payload["recipes"]
+        ep_range: tuple[int, int] | None = unit.payload["ep_range"]
+        st = job_states[unit.group_key]
+        is_subset = r_list != ALL_IDS
+
+        with tempfile.NamedTemporaryFile(
+            prefix=f"bench_unit_{job.spec.solver_id}_", suffix=".json", delete=False
+        ) as tf:
+            tmp_out = Path(tf.name)
+        safe_tag = unit.unit_id.replace("/", "_").replace("#", "_").replace("[", "_").replace("]", "").replace("..", "-")
+        lp = log_dir / f"{safe_tag}.log"
+
+        cmd = build_runner_cmd(
+            job.spec,
+            tmp_out,
             episodes_normal=args.episodes_normal,
             episodes_expert=episodes_expert,
             max_steps=args.max_steps,
+            orb_model_override=job.orb_model_override,
             env_salt=args.env_salt,
             profile=args.profile,
-            force=args.force,
-            dry_run=args.dry_run,
-            full_community=args.full_community,
-            force_rerun_waterway200=args.force_rerun_waterway200,
-            core_pool=core_pool,
+            only_recipes=r_list if is_subset else None,
+            episode_range=ep_range,
+            pin_cores=None if args.no_pin else pinned_cores,
+            runner_pin_cores=ctrl_cores,
         )
+        try:
+            _, rc, dt = run_runner(cmd, unit.unit_id, lp)
+            if rc != 0 or not tmp_out.is_file():
+                with st["lock"]:
+                    st["failed"] = True
+                return (False, f"rc={rc} ({lp})", None)
+            data = json.loads(tmp_out.read_text(encoding="utf-8"))
+            with st["lock"]:
+                if st["base_meta"] is None:
+                    st["base_meta"] = data.get("meta")
+                st["total_wall_ms"] += float((data.get("meta") or {}).get("total_wall_ms") or 0.0)
+                st["units_run"] += 1
+                for row in data.get("per_recipe") or []:
+                    rid = row["id"]
+                    st["chunks_by_recipe"].setdefault(rid, []).append(row)
+                    rng_key = ep_range if ep_range is not None else (
+                        0,
+                        episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else args.episodes_normal,
+                    )
+                    h = st["chunk_hashes"].get((rid, rng_key))
+                    if h is not None and not args.no_cache:
+                        cache.put(
+                            "single_chunk",
+                            job.spec.solver_id,
+                            h,
+                            row,
+                            cache_meta={
+                                "solver_id": job.spec.solver_id,
+                                "recipe_id": rid,
+                                "ep_range": list(rng_key),
+                                "meta": data.get("meta"),
+                            },
+                        )
+            return (True, f"recipes={len(r_list)} range={ep_range} cores={format_core_list(pinned_cores)}", None)
+        finally:
+            tmp_out.unlink(missing_ok=True)
 
-    if args.dry_run:
-        print(f"\n=== DRY-RUN COMPLETE ({total_jobs} jobs planned for suite '{args.suite}') ===", flush=True)
-    else:
-        print(
-            f"\n=== SUITE '{args.suite}' COMPLETE ({total_jobs} jobs in {time.monotonic() - t0:.1f}s) ===",
-            flush=True,
+    if lpt_units:
+        scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
+
+        def on_done(res, done_n: int, tot_n: int) -> None:
+            mark = "OK" if res.ok else "FAIL"
+            print(
+                f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:52s} "
+                f"({res.elapsed_s:6.1f}s) {res.message}",
+                flush=True,
+            )
+            if not res.ok:
+                failures.append((res.unit.unit_id, res.message))
+
+        scheduler.run_all(lpt_units, execute_lpt_unit, on_complete=on_done)
+
+    # Assemble every job's final report (merging 4x50 expert chunks + cached/reused rows, stripping aux keys)
+    for jkey, st in job_states.items():
+        if st["failed"]:
+            continue
+        job = st["job"]
+        merged_rows: list[dict[str, Any]] = []
+        missing_r: list[str] = []
+        for rid in job.recipe_ids:
+            chunks = st["chunks_by_recipe"].get(rid) or []
+            exp_n = st["expected_chunks"].get(rid, 1)
+            if len(chunks) != exp_n:
+                missing_r.append(f"{rid}({len(chunks)}/{exp_n})")
+                continue
+            merged_rows.append(merge_recipe_chunks(chunks))
+        if missing_r:
+            failures.append((jkey, f"incomplete chunks: {', '.join(missing_r[:5])}"))
+            continue
+
+        base_meta = st["base_meta"]
+        if base_meta is None:
+            # 100% cache hit: recover meta from first cache entry
+            for (rid, rng_k), h in st["chunk_hashes"].items():
+                cpath = cache.entry_path("single_chunk", job.spec.solver_id, h)
+                try:
+                    cmeta = json.loads(cpath.read_text(encoding="utf-8")).get("cache_meta", {}).get("meta")
+                    if isinstance(cmeta, dict):
+                        base_meta = dict(cmeta)
+                        break
+                except (OSError, json.JSONDecodeError):
+                    continue
+        if base_meta is None:
+            base_meta = {
+                "schema_version": "1.0.0",
+                "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "solver_id": job.spec.solver_id,
+                "solver_label": job.spec.solver_label,
+                "solver_name": job.spec.solver_label,
+                "solver_mode": "step",
+                "solver_device": "cpu",
+                "solver_version": "cached",
+                "solver_cmd": job.spec.solver_cmd,
+                "dataset_path": str(DATASET),
+                "profile": args.profile,
+                "episodes_normal": args.episodes_normal,
+                "episodes_expert": episodes_expert,
+                "max_steps": args.max_steps,
+                "seed_isolation": "sha256_domain_separated_v2",
+                "env_salt_mode": "fixed" if args.env_salt == DEFAULT_ENV_SALT else "custom",
+                "orb_model_override": job.orb_model_override,
+                "duty_charge_cap": None,
+                "budget_ms": job.spec.budget_ms,
+                "macro_budget_ms": job.spec.macro_budget_ms,
+                "threads": job.spec.threads,
+                "isolate_per_recipe": job.spec.isolate_per_recipe,
+                "only_recipes": None if job.recipe_ids == ALL_IDS else list(job.recipe_ids),
+                "hardware": {},
+            }
+        else:
+            base_meta = dict(base_meta)
+            base_meta["orb_model_override"] = job.orb_model_override
+
+        base_meta["sharded_count"] = max(1, st["units_run"])
+        base_meta["total_wall_ms"] = st["total_wall_ms"]
+        base_meta["global_peak_rss_mib"] = max(
+            (float(r.get("peak_rss_mib") or 0.0) for r in merged_rows),
+            default=0.0,
         )
+        base_meta["total_cpu_core_ms"] = sum(
+            float(r.get("cpu_core_ms_per_recipe") or 0.0) for r in merged_rows
+        )
+        base_meta["total_cpu_core_hours"] = base_meta["total_cpu_core_ms"] / 3_600_000.0
+        assemble_single_report(base_meta, merged_rows, job.recipe_ids, job.out_path)
+        print(format_done_line(jkey, time.monotonic() - t0, job.out_path), flush=True)
+
+    if failures:
+        for k, msg in failures:
+            print(f"[FAIL] {k}: {msg}", file=sys.stderr, flush=True)
+        return 1
+
+    print(
+        f"\n=== SUITE '{args.suite}' COMPLETE ({total_jobs} jobs in {time.monotonic() - t0:.1f}s) ===",
+        flush=True,
+    )
     return 0
 
 

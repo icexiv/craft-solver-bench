@@ -25,6 +25,25 @@ fn parse_u64_hex_or_dec(s: &str) -> Result<u64, String> {
     }
 }
 
+fn parse_episode_range(s: &str) -> Result<(usize, usize), String> {
+    let trimmed = s.trim();
+    let (a, b) = trimmed
+        .split_once("..")
+        .ok_or_else(|| format!("invalid --episode-range '{s}': expected <start>..<end> (e.g. 0..50)"))?;
+    let start: usize = a
+        .trim()
+        .parse()
+        .map_err(|e| format!("invalid --episode-range start in '{s}': {e}"))?;
+    let end: usize = b
+        .trim()
+        .parse()
+        .map_err(|e| format!("invalid --episode-range end in '{s}': {e}"))?;
+    if start >= end {
+        return Err(format!("invalid --episode-range '{s}': start ({start}) must be < end ({end})"));
+    }
+    Ok((start, end))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum BenchMode {
     Single,
@@ -88,6 +107,11 @@ struct Cli {
     /// Episodes per `(recipe, init_quality, c)` case in cosmic-sweep mode
     #[arg(long, alias = "episodes-sweep", default_value_t = 50)]
     episodes: usize,
+
+    /// Optional half-open episode range `<start>..<end>` (e.g. `0..50`, `50..100`) for fine-grained
+    /// episode-level chunking in `single` and `mission` modes (derives identical global-index seeds, 0-bit bias)
+    #[arg(long, value_parser = parse_episode_range)]
+    episode_range: Option<(usize, usize)>,
 
     /// Optional per-craft duty action charge cap in single-craft mode (truncates stellar_steady_hand_charges & material_miracle_charges to min(original, cap))
     #[arg(long)]
@@ -315,6 +339,7 @@ fn main() -> Result<()> {
                 orb_model_override: cli.orb_model_override,
                 duty_charge_cap: cli.duty_charge_cap,
                 pin_cores: cli.pin_cores.clone(),
+                episode_range: cli.episode_range,
             };
 
             let report = run_benchmark(&cfg)?;
@@ -389,6 +414,7 @@ fn main() -> Result<()> {
                 random_env_salt: cli.random_env_salt,
                 orb_model_override: cli.orb_model_override,
                 pin_cores: cli.pin_cores.clone(),
+                episode_range: cli.episode_range,
             };
 
             let report = run_mission_benchmark(&cfg)?;
