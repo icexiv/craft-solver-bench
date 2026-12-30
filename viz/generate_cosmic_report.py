@@ -17,6 +17,7 @@ FF14 7.x 宇宙探索任务（两回评测体系）报告、CSV 与无头图表�
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import datetime
 import json
@@ -320,17 +321,32 @@ def load_dataset_missions(dataset_path: Path) -> list[MissionMeta]:
     return out
 
 
+def _read_json_file(path: Path) -> tuple[Path, Any]:
+    try:
+        return (path, json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, json.JSONDecodeError):
+        return (path, None)
+
+
 def load_pass1_dp_reports(dp_dir: Path) -> list[SolverPolicyRun]:
-    """Load all `CosmicDpReport` JSON files recursively under `dp_dir`."""
+    """Load all `CosmicDpReport` JSON files recursively under `dp_dir` (concurrent parse, skipping *.sweep.json)."""
     runs: list[SolverPolicyRun] = []
     if not dp_dir.exists():
         return runs
 
-    for path in sorted(dp_dir.rglob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
+    paths = [
+        p
+        for p in sorted(dp_dir.rglob("*.json"))
+        if not p.name.endswith(".sweep.json")
+    ]
+    if not paths:
+        return runs
+
+    max_w = min(8, os.cpu_count() or 4, len(paths))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
+        parsed_items = list(ex.map(_read_json_file, paths))
+
+    for path, data in parsed_items:
         if not isinstance(data, dict) or "timings" not in data or "meta" not in data:
             continue
         meta = data["meta"]
@@ -414,16 +430,20 @@ def load_pass1_dp_reports(dp_dir: Path) -> list[SolverPolicyRun]:
 
 
 def load_pass2_online_reports(online_dir: Path) -> list[SolverPolicyRun]:
-    """Load all `MissionBenchmarkReport` JSON files recursively under `online_dir`."""
+    """Load all `MissionBenchmarkReport` JSON files recursively under `online_dir` (concurrent parse)."""
     runs: list[SolverPolicyRun] = []
     if not online_dir.exists():
         return runs
 
-    for path in sorted(online_dir.rglob("*.json")):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
+    paths = sorted(online_dir.rglob("*.json"))
+    if not paths:
+        return runs
+
+    max_w = min(8, os.cpu_count() or 4, len(paths))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
+        parsed_items = list(ex.map(_read_json_file, paths))
+
+    for path, data in parsed_items:
         if not isinstance(data, dict) or "per_mission" not in data or "meta" not in data:
             continue
         meta = data["meta"]
@@ -2000,22 +2020,47 @@ def plot_fig_c6_upgrade_ladder(
 # -----------------------------------------------------------------------------
 
 
+def _scan_one_sweep_prepare_timeout(sp: Path) -> tuple[str, str, int, int, int, int] | None:
+    try:
+        data = json.loads(sp.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    meta = data.get("meta") or {}
+    sid = str(meta.get("solver_id") or sp.stem.replace(".sweep", ""))
+    slabel = str(meta.get("solver_label") or sid)
+    cases_cnt = 0
+    eps_cnt = 0
+    pt_cases = 0
+    pt_eps = 0
+    for c in data.get("cases") or []:
+        cases_cnt += 1
+        eps = c.get("episodes") or []
+        eps_cnt += len(eps)
+        pt = sum(1 for ep in eps if ep.get("outcome") == "prepare_timeout")
+        if pt > 0:
+            pt_cases += 1
+            pt_eps += pt
+    return (sid, slabel, cases_cnt, eps_cnt, pt_cases, pt_eps)
+
+
 def collect_sweep_prepare_timeout_stats(dp_dir: Path) -> dict[str, Any]:
-    """Scan sibling *.sweep.json files for purely objective prepare_timeout counts."""
+    """Scan sibling *.sweep.json files concurrently for purely objective prepare_timeout counts."""
     total_cases = 0
     total_episodes = 0
     solvers_seen: set[str] = set()
     by_solver: dict[str, dict[str, Any]] = {}
     if not dp_dir.exists():
         return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
-    for sp in sorted(dp_dir.rglob("*.sweep.json")):
-        try:
-            data = json.loads(sp.read_text(encoding="utf-8"))
-        except Exception:
+    paths = sorted(dp_dir.rglob("*.sweep.json"))
+    if not paths:
+        return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
+    max_w = min(8, os.cpu_count() or 4, len(paths))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
+        results = list(ex.map(_scan_one_sweep_prepare_timeout, paths))
+    for item in results:
+        if item is None:
             continue
-        meta = data.get("meta") or {}
-        sid = str(meta.get("solver_id") or sp.stem.replace(".sweep", ""))
-        slabel = str(meta.get("solver_label") or sid)
+        sid, slabel, cases_cnt, eps_cnt, pt_cases, pt_eps = item
         solvers_seen.add(sid)
         st = by_solver.setdefault(
             sid,
@@ -2027,16 +2072,12 @@ def collect_sweep_prepare_timeout_stats(dp_dir: Path) -> dict[str, Any]:
                 "prep_to_episodes": 0,
             },
         )
-        for c in data.get("cases") or []:
-            total_cases += 1
-            st["cases"] += 1
-            eps = c.get("episodes") or []
-            total_episodes += len(eps)
-            st["episodes"] += len(eps)
-            pt = sum(1 for ep in eps if ep.get("outcome") == "prepare_timeout")
-            if pt > 0:
-                st["prep_to_cases"] += 1
-                st["prep_to_episodes"] += pt
+        total_cases += cases_cnt
+        total_episodes += eps_cnt
+        st["cases"] += cases_cnt
+        st["episodes"] += eps_cnt
+        st["prep_to_cases"] += pt_cases
+        st["prep_to_episodes"] += pt_eps
     return {
         "total_cases": total_cases,
         "total_episodes": total_episodes,
@@ -2516,6 +2557,21 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
+def _render_chart_worker(task: tuple[str, tuple[Any, ...]]) -> tuple[str, bool]:
+    """Multiprocess worker for strictly headless Agg matplotlib chart rendering."""
+    chart_id, args_tuple = task
+    configure_matplotlib_style()
+    dispatch = {
+        "c1": plot_fig_c1_two_pass_comparison,
+        "c2": plot_fig_c2_standard7_breakdown,
+        "c3": plot_fig_c3_timed3_stages_shadow,
+        "c4": plot_fig_c4_policy_ablation,
+        "c5": plot_fig_c5_gear_lookup_4x4,
+        "c6": plot_fig_c6_upgrade_ladder,
+    }
+    return (chart_id, bool(dispatch[chart_id](*args_tuple)))
+
+
 def main() -> int:
     args = parse_args()
     if not args.dataset.is_file():
@@ -2527,8 +2583,13 @@ def main() -> int:
     dp_dir = args.dp_dir
     if dp_dir == DEFAULT_DP_DIR and not dp_dir.exists() and FALLBACK_DP_DIR.exists():
         dp_dir = FALLBACK_DP_DIR
-    pass1_runs = load_pass1_dp_reports(dp_dir)
-    pass2_runs = load_pass2_online_reports(args.online_dir)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as load_ex:
+        fut_p1 = load_ex.submit(load_pass1_dp_reports, dp_dir)
+        fut_p2 = load_ex.submit(load_pass2_online_reports, args.online_dir)
+        fut_pt = load_ex.submit(collect_sweep_prepare_timeout_stats, dp_dir)
+        pass1_runs = fut_p1.result()
+        pass2_runs = fut_p2.result()
+        prepare_timeout_stats = fut_pt.result()
 
     if not pass1_runs and not pass2_runs:
         print(
@@ -2579,50 +2640,78 @@ def main() -> int:
         timed_missions,
     )
 
-    generated_charts = {
-        "c1": plot_fig_c1_two_pass_comparison(
-            charts_dir / "fig_c1_two_pass_comparison.png",
-            primary_profile,
-            prim_pairs,
-            std_missions,
-            timed_missions,
+    chart_tasks: list[tuple[str, tuple[Any, ...]]] = [
+        (
+            "c1",
+            (
+                charts_dir / "fig_c1_two_pass_comparison.png",
+                primary_profile,
+                prim_pairs,
+                std_missions,
+                timed_missions,
+            ),
         ),
-        "c2": plot_fig_c2_standard7_breakdown(
-            charts_dir / "fig_c2_standard7_breakdown.png",
-            primary_profile,
-            prim_pairs,
-            std_missions,
+        (
+            "c2",
+            (
+                charts_dir / "fig_c2_standard7_breakdown.png",
+                primary_profile,
+                prim_pairs,
+                std_missions,
+            ),
         ),
-        "c3": plot_fig_c3_timed3_stages_shadow(
-            charts_dir / "fig_c3_timed3_stages_shadow.png",
-            primary_profile,
-            prim_pairs,
-            timed_missions,
+        (
+            "c3",
+            (
+                charts_dir / "fig_c3_timed3_stages_shadow.png",
+                primary_profile,
+                prim_pairs,
+                timed_missions,
+            ),
         ),
-        "c4": plot_fig_c4_policy_ablation(
-            charts_dir / "fig_c4_policy_ablation.png",
-            primary_profile,
-            pass1_runs,
-            std_missions,
-            timed_missions,
+        (
+            "c4",
+            (
+                charts_dir / "fig_c4_policy_ablation.png",
+                primary_profile,
+                pass1_runs,
+                std_missions,
+                timed_missions,
+            ),
         ),
-        "c5": plot_fig_c5_gear_lookup_4x4(
-            charts_dir / "fig_c5_gear_lookup_4x4.png",
-            profiles,
-            pass1_runs,
-            std_missions,
-            timed_missions,
+        (
+            "c5",
+            (
+                charts_dir / "fig_c5_gear_lookup_4x4.png",
+                profiles,
+                pass1_runs,
+                std_missions,
+                timed_missions,
+            ),
         ),
-        "c6": plot_fig_c6_upgrade_ladder(
-            charts_dir / "fig_c6_upgrade_ladder.png",
-            pass1_runs,
-            std_missions,
-            timed_missions,
-            factor_data,
+        (
+            "c6",
+            (
+                charts_dir / "fig_c6_upgrade_ladder.png",
+                pass1_runs,
+                std_missions,
+                timed_missions,
+                factor_data,
+            ),
         ),
-    }
+    ]
 
-    prepare_timeout_stats = collect_sweep_prepare_timeout_stats(dp_dir)
+    generated_charts: dict[str, bool] = {}
+    chart_workers = min(6, os.cpu_count() or 2)
+    try:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=chart_workers) as pex:
+            for cid, ok in pex.map(_render_chart_worker, chart_tasks):
+                generated_charts[cid] = ok
+    except Exception:
+        for task in chart_tasks:
+            cid, ok = _render_chart_worker(task)
+            generated_charts[cid] = ok
+
     generate_markdown_report(
         report_path=report_path,
         missions=missions,

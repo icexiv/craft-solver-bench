@@ -375,8 +375,24 @@ pub fn derive_sweep_episode_seeds(
 /// Run Cosmic Exploration Pass 1: single-craft `(recipe_id, init_quality, c)` sweep across all
 /// missions in `dataset/cosmic_missions_7x.json`.
 pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
-    let total_t0 = Instant::now();
     let ds = MissionDatasetFile::load(&cfg.mission_dataset_path)?;
+    let mut persistent_client: Option<SolverClient> = None;
+    let res = run_cosmic_sweep_with_persistent_client(cfg, &ds, &mut persistent_client, false);
+    if let Some(c) = persistent_client.take() {
+        c.shutdown();
+    }
+    res
+}
+
+/// Core Cosmic Pass 1 sweep evaluator that can reuse a caller-owned `SolverClient` across tasks
+/// (used by `--mode worker-loop` with `/proc/<pid>/clear_refs = 5` HWM reset).
+pub fn run_cosmic_sweep_with_persistent_client(
+    cfg: &CosmicSweepConfig,
+    ds: &MissionDatasetFile,
+    persistent_client: &mut Option<SolverClient>,
+    use_hwm_reset: bool,
+) -> Result<CosmicSweepReport> {
+    let total_t0 = Instant::now();
 
     let res_opts = MissionResolutionOptions {
         profile: cfg.profile.clone(),
@@ -387,12 +403,13 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         timing_model: TimingModelKind::StandardLive,
     };
 
-    let mut planned = derive_sweep_cases(
-        &ds,
+    let planned = derive_sweep_cases(
+        ds,
         &res_opts,
         cfg.only_missions.as_deref(),
         cfg.only_recipes.as_deref(),
     )?;
+    let mut planned = planned;
     if let Some(ref case_filter) = cfg.only_cases {
         let wanted: HashSet<&str> = case_filter.iter().map(String::as_str).collect();
         planned.retain(|p| wanted.contains(p.case_key.as_str()));
@@ -431,24 +448,26 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         None => HashMap::new(),
     };
 
-    // Initial hello probe
-    let initial_client = SolverClient::spawn_and_hello(&solver_cfg)?;
-    let hello_info = initial_client.hello.clone();
+    // Initial hello probe (reuse live persistent client if already spawned in worker-loop)
+    let hello_info = if let Some(ref c) = *persistent_client {
+        c.hello.clone()
+    } else {
+        let initial_client = SolverClient::spawn_and_hello(&solver_cfg)?;
+        let h = initial_client.hello.clone();
+        let all_reused_init = h.mode == SolverMode::Macro
+            && !reused_macros.is_empty()
+            && planned
+                .iter()
+                .all(|c| reused_macros.contains_key(&c.case_key));
+        if cfg.isolate_per_case || all_reused_init {
+            initial_client.shutdown();
+        } else {
+            *persistent_client = Some(initial_client);
+        }
+        h
+    };
     let solver_mode = hello_info.mode;
     let solver_caps = hello_info.capabilities.clone();
-
-    let all_cases_reused = solver_mode == SolverMode::Macro
-        && !reused_macros.is_empty()
-        && planned
-            .iter()
-            .all(|c| reused_macros.contains_key(&c.case_key));
-
-    let mut persistent_client = if cfg.isolate_per_case || all_cases_reused {
-        initial_client.shutdown();
-        None
-    } else {
-        Some(initial_client)
-    };
 
     let mut case_results: Vec<CosmicSweepCaseResult> = Vec::with_capacity(planned.len());
     let mut next_req_id: u64 = 100;
@@ -465,7 +484,7 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
             let mut res = replay_reused_macro_case(
                 case,
                 entry,
-                &ds,
+                ds,
                 &std_timing,
                 &ideal_timing,
                 cfg,
@@ -489,7 +508,7 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
                 Err(err) => {
                     case_results.push(failed_sweep_case_all_episodes(
                         case,
-                        &ds,
+                        ds,
                         cfg,
                         "spawn_failed",
                         &format!("spawn_failed: {err}"),
@@ -501,11 +520,11 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         } else {
             if persistent_client.is_none() {
                 match SolverClient::spawn_and_hello(&solver_cfg) {
-                    Ok(c) => persistent_client = Some(c),
+                    Ok(c) => *persistent_client = Some(c),
                     Err(err) => {
                         case_results.push(failed_sweep_case_all_episodes(
                             case,
-                            &ds,
+                            ds,
                             cfg,
                             "spawn_failed",
                             &format!("spawn_failed: {err}"),
@@ -514,12 +533,14 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
                     }
                 }
             }
-            &mut persistent_client
+            persistent_client
         };
 
         let active_pid = client_slot.as_ref().map(|c| c.pid()).unwrap_or(0);
         let monitor = if cfg.isolate_per_case {
             ProcWindowMonitor::start_at(active_pid, cfg.sample_interval_ms, true, cold_start)
+        } else if use_hwm_reset {
+            ProcWindowMonitor::start_reused_with_hwm_reset(active_pid, cfg.sample_interval_ms)
         } else {
             ProcWindowMonitor::start(active_pid, cfg.sample_interval_ms, false)
         };
@@ -530,7 +551,7 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
             solver_mode,
             &monitor,
             case,
-            &ds,
+            ds,
             &std_timing,
             &ideal_timing,
             cfg,
@@ -555,10 +576,6 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         }
 
         case_results.push(res);
-    }
-
-    if let Some(c) = persistent_client.take() {
-        c.shutdown();
     }
 
     let total_wall_ms = total_t0.elapsed().as_secs_f64() * 1000.0;

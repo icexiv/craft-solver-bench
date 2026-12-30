@@ -51,7 +51,7 @@
 
 ### 1.5 外部资源采样与统计检验
 
-- **外部 `/proc` 监控**：`runner/src/proc_monitor.rs` 每 `15ms`（`--sample-interval-ms`）扫描求解器子进程树，读取 `/proc/<pid>/status`（`VmRSS`、`VmHWM`、`Threads`）与 `/proc/<pid>/stat`（`utime + stime + cutime + cstime`），确保短命孙进程退出的 CPU 时间一并归入统计；同时记录求解器自报耗时与 runner 外部实测步延迟（`runner_mean_step_ms` / `p50` / `p95`）。
+- **外部 `/proc` 监控**：`runner/src/proc_monitor.rs` 每 `50ms`（`--sample-interval-ms`，支持 CLI 覆盖）通过 `/proc/<pid>/task/*/children` 对求解器子进程树执行 O(子树) 采样（不含全系统 `/proc` 遍历），读取 `/proc/<pid>/status`（`VmRSS`、`VmHWM`、`Threads`）与 `/proc/<pid>/stat`（`utime + stime + cutime + cstime`），确保短命孙进程退出的 CPU 时间一并归入统计；同时记录求解器自报耗时与 runner 外部实测步延迟（`runner_mean_step_ms` / `p50` / `p95`）。
 - **统计检验**：
   - 单炉区间估计采用配方级 Bootstrap 95% CI（单题时退化为 Wilson 95% CI）。
   - 求解器成对比较采用 **Paired Bootstrap**（`B = 4000`）双侧检验，并对同作用域下的多组比较施加 **Holm-Bonferroni** 逐步校正，避免多重比较假阳性。
@@ -151,9 +151,14 @@
 ### 3.1 L2 物理核独占绑定与 30 秒校准门禁
 
 - **禁用 SMT 超线程**：`HostCpuTopology` 读取 `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list` 与 L3 `shared_cpu_list`，仅纳入物理核并按 CCD 分组。
-- **控制面隔离**：在 16 核双 CCD 宿主机上，交互模式默认使用 `12` 核（`CCD0 = [2..7]`、`CCD1 = [8..13]`），保留 `[0, 1, 14, 15]` 给操作系统、桌面与 `bench-runner` 主控进程；过夜模式支持 `14` 核（保留 `[0, 15]`）。
-- **同 CCD 原子分配**：2 线程与 4 线程任务优先在同一 CCD 内分配连续物理核，避免跨 CCD L3 通信抖动；通过 `bench-runner --pin-cores` 在 `pre_exec` 阶段仅对求解器子进程树调用 `sched_setaffinity`，`bench-runner` 本身不挤占求解器核。
-- **30 秒漂移校准门禁**：`scripts/calibrate_core_pinning.py` 在 `dt_7_55_aqueduct_5star` 上对代表性求解器（`icexiv-sh-det-50ms`、`craftimizer-step-50ms`、`craftzero-v2-512`）执行 CCD0 单槽、CCD1 单槽与满载并发三阶段探测，校验 `|drift(step_ms_p50)| < 2.0%`、`|drift(iterations_mean)| < 2.0%`（若上报）和 `|drift(step_ms_p95)| < 5.0%`，并自动给出 `safe_max_cores` 与是否需要 `--homogeneous-ccd` 的建议。
+- **控制面隔离与非对称物理核池**：在 16 核双 CCD 宿主机（`CCD0 = [0..7]`、`CCD1 = [8..15]`）上，`CorePoolAllocator` 支持：
+  - `12P`（默认保守）：`CCD0 = [2..7]`、`CCD1 = [8..13]`，控制核 `[0, 1, 14, 15]`；
+  - `14P`（交互非对称 `6+8`）：`CCD0 = [2..7]`、`CCD1 = [8..15]`，控制核 `[0, 1]`（同 CCD0，满载 `7×2T` 或 `3×4T + 2×1T`）；
+  - `15P`（过夜非对称 `7+8`）：`CCD0 = [1..7]`、`CCD1 = [8..15]`，控制核 `[0]`（核心 `0` 永不分配给限时求解器）；
+  - `16P`（确定性吞吐池 `8+8`）：`CCD0 = [0..7]`、`CCD1 = [8..15]`，仅用于无壁钟依赖的确定性求解器。
+  Python 编排脚本通过 `pin_self_to_cores()` 与 `bench-runner --runner-pin-cores` 将自身及监控/管道线程固定在控制核及其 SMT 兄弟上，与求解器物理核及 SMT 兄弟 100% 物理互斥。
+- **同 CCD 原子与双端防碎片分配**：`4T`/`2T` 优先在 `CCD1` 左端对齐分配，`1T` 优先消耗 `CCD0` 奇数孤核并从右端逆序填充，避免切碎 `CCD1` 的 8 核连续块；通过 `bench-runner --pin-cores` 在 `pre_exec` 阶段仅对求解器子进程树调用 `sched_setaffinity`。
+- **单向退化校准门禁**：`scripts/calibrate_core_pinning.py`（默认 `episodes = 8`）在 `dt_7_55_aqueduct_5star` 上对代表性求解器（`icexiv-sh-det-50ms`、`craftimizer-step-50ms`、`craftzero-v2-512`）执行 CCD0 单槽、CCD1 单槽与满载并发三阶段探测，以单向退化口径校验 `drift(step_ms_p50) < +2.0%`、`drift(step_ms_p95) < +5.0%` 与 `drift(iterations) > -2.0%`（读取 `RecipeResult.iterations`）。
 
 ### 3.2 L1 LPT 调度与 L3 Case 级内容哈希增量缓存
 
@@ -165,7 +170,28 @@
   - `dataset_seed_protocol`、`dataset_timing_models`、完整 `case_payload`（配方与工匠属性 + `max_steps`）、`episodes`、`seed`、`env_salt`、`orb_model_override`、`duty_charge_cap`
   - 上述任一维度变化均自动失效，确保复现结果与全新重跑完全一致。
 
-### 3.3 异常熔断与客观中立原则
+### 3.3 等价去重与零偏差调度加速
+
+所有外部求解器均保持标准原版编译参数（`scripts/build_adapters.sh` 仅使用标准 `cargo build --release` / `dotnet build -c Release`，不注入 `-C target-cpu=native` 等非标准补丁）。评测框架侧的所有提速均满足 **0 比特决策与结果等价**：
+
+1. **求解器无关等价去重（单炉套件）**：
+   - **社区球色敏感性（`--suite community`）**：`runner/src/sim/condition.rs` 中 `OrbModelOverride::Community` 仅改写 15 道配方的球色权重（14 道 `cn_live_755` 常规 `standard_markov` + 1 道 `flag = 1523` 高难 `dt_7_55_aqueduct_5star`）。默认仅重跑该 15 道配方，其余 30 道球色分布与随机流完全未变的配方直接从 `results/final/<solver_id>.json` 合并（缺失时自动回退全跑）；同时 L3 `single_chunk` 缓存直接对生效的 `condition_probs` 求哈希，天然复用未变题。传入 `--full-community` 可强制全跑 45 题。
+   - **水道 200 局高精对照（`--suite waterway200`）**：`dt_7_55_aqueduct_5star` 在 `main` 与 `community` 中均已按 200 局同种子评测，默认直接从 `results/final` 与 `results/sensitivity_community` 切片导出同格式报告（缺失时自动回退运行）。传入 `--force-rerun-waterway200` 可强制独立重跑。
+2. **基于 `hello.capabilities` 的声明式能力去重（宇宙第 1 回扫测）**：
+   - `run_cosmic_sweep_suite.py` 在调度前通过 `bench-runner --probe-hello` 向各适配器实时握手读取规范化 `hello.capabilities`（绝不按求解器名称硬编码特判；缺省字段按最保守全支持处理）：
+     - `supports_stellar_steady_hand == false` 或 `supports_material_miracle == "none"`：对应限定技能仅执行 `c = 0`，完成后克隆到 `c > 0`（更新 `case_key`/`charge_cap` 且不重复计入 CPU 核时）。
+     - `mode == "macro"` 且 `macro_reads_good_bonus == false`（如 `raphael-optimal`、`raphael-backload`、`craftimizer-macro`）：配对的 `150` / `175` 档位（除 `splendorous_good_bonus` 外其余工匠属性完全一致）仅求解最小独立宏集合，随后通过 `bench-runner --reuse-macro-from` 在 Rust `SimEngine` 中按各自真实档位（含 1.75× 高品质倍率）完整回放全部局。
+     - `supports_material_miracle == "bool_only"`（如 `craftzero` 仅在 `material_miracle_left == 0` 时读取 `material_miracle_charges > 0`）：按 `c` 升序动态链式执行，仅当 `c = k`（`k >= 1`）全部局均未出现 `(mm_left == 0 && mm_charges == 0)`（即 runner 统计的 `mm_idle_exhausted_episodes == 0`）时，才克隆跳过 `c > k`。
+     - **不对 `raphael-*` 做降序 `c` 跳过**：实证发现高充能 `c` 下分支搜索可能触及内存上限而低充能 `c` 反而可求得更优解，因此对声明 `supports_stellar_steady_hand: true` 的宏求解器始终逐档独立求解全部 `c = 0..=C_max`。
+   - **一键无跳过复现命令**：传入 `--no-capability-dedup` 即可关闭全部声明式能力去重、全量运行每一个 `(profile, recipe, c)` 用例：
+     ```bash
+     python3 scripts/run_cosmic_sweep_suite.py --profile-set full16 --no-capability-dedup --no-cache
+     ```
+3. **细粒度局级/任务级分片与 `.NET`/Python 常驻 Worker 池**：
+   - `bench-runner --episode-range <start..end>` 按全局局号派生完全一致的随机种子；单炉套件将 11 道 200 局高难按 `4 × 50` 局切块并合并原始步延迟数组以精确重建跨块 `p50`/`p95`；宇宙第 2 回按任务拆块并将 3 个三阶段限时重任务（`U1395`/`U1396`/`U1397`）按 `2 × 15` 局切分合并，全部统一接入 `LptScheduler` 与 L3 `CaseCache`。
+   - 对冷启动与 Tiered JIT 抖动显著的 `.NET` 与 `Python+.NET` 适配器（`craftimizer-*`、`sirencraft-2ply`、`artisan-*`、`ruri-cs-search`），调度器通过 `bench-runner --mode worker-loop` 复用同槽位常驻进程，任务间对子进程树写入 `/proc/<pid>/clear_refs = 5` 重置内核 `VmHWM`（出错自动 `kill_tree` 重启隔离）；高内存宏求解器（`raphael-*`、`bestcraft-dp`）保持每案进程级隔离。传入 `--no-worker-pool` 可回退单次拉起模式。
+
+### 3.4 异常熔断与客观中立原则
 
 - **`prepare_timeout` 连续 2 次熔断**：在 `cosmic-sweep` 的 `step` 模式下，若同一 case 连续 2 局在 `episode_start` 阶段触及 `prepare_timeout_ms`（如高充能下初始化耗时超过时限），runner 终止该 case 剩余局数的重复重试，将剩余局记为 `outcome = "prepare_timeout"`（`completed = false`，`timeouts = 1`），并**保留 `supported = true` 与完整分母**，避免将运行期超时归类为“不支持”而改变支持子集分母。进程连续 2 次拉起失败同样触发 `spawn_circuit_breaker` 并保留分母。
 - **零改动上游算法与中立披露**：所有适配器仅负责数据格式与动作名转换，不修改任何上游求解器算法逻辑；在报告中如实披露每个求解器的线程数、时间预算、内存上限、版本适用范围以及部分覆盖子集口径，不做主观评价。

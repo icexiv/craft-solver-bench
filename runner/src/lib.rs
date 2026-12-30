@@ -6,3 +6,4 @@ pub mod proc_monitor;
 pub mod protocol;
 pub mod rng;
 pub mod sim;
+pub mod worker_loop;

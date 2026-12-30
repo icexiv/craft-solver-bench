@@ -345,6 +345,84 @@ pub fn sample_process_tree_full_scan(root_pid: u32) -> TreeSnapshot {
     snap
 }
 
+/// Collect all live PIDs in the process tree rooted at `root_pid` via `/proc/<pid>/task/*/children`.
+pub fn collect_process_tree_pids(root_pid: u32) -> Vec<u32> {
+    if !has_proc_children_support() {
+        return vec![root_pid];
+    }
+    let mut visited: Vec<u32> = Vec::with_capacity(8);
+    let mut queue: VecDeque<u32> = VecDeque::with_capacity(8);
+    let mut path_buf = String::with_capacity(64);
+    let mut content_buf = String::with_capacity(2048);
+
+    visited.push(root_pid);
+    queue.push_back(root_pid);
+
+    while let Some(pid) = queue.pop_front() {
+        let mut threads: u32 = 1;
+        path_buf.clear();
+        let _ = write!(&mut path_buf, "/proc/{pid}/status");
+        if read_file_into(&path_buf, &mut content_buf).is_ok() {
+            let (_, _, t) = parse_proc_status(&content_buf);
+            threads = t;
+        }
+        let mut children_read = false;
+        if threads <= 1 {
+            path_buf.clear();
+            let _ = write!(&mut path_buf, "/proc/{pid}/task/{pid}/children");
+            if push_children_from_file(&path_buf, &mut content_buf, &mut visited, &mut queue).is_ok()
+            {
+                children_read = true;
+            }
+        }
+        if !children_read {
+            path_buf.clear();
+            let _ = write!(&mut path_buf, "/proc/{pid}/task");
+            if let Ok(entries) = fs::read_dir(&path_buf) {
+                let mut child_path = String::with_capacity(64);
+                for entry in entries.flatten() {
+                    let tid_os = entry.file_name();
+                    let Some(tid_str) = tid_os.to_str() else {
+                        continue;
+                    };
+                    child_path.clear();
+                    let _ = write!(&mut child_path, "/proc/{pid}/task/{tid_str}/children");
+                    let _ = push_children_from_file(
+                        &child_path,
+                        &mut content_buf,
+                        &mut visited,
+                        &mut queue,
+                    );
+                }
+            }
+        }
+    }
+    visited
+}
+
+/// Reset kernel `VmHWM` (`hiwater_rss`) to current `VmRSS` for every process in the subtree
+/// rooted at `root_pid` by writing `"5\n"` to `/proc/<pid>/clear_refs` (Linux 4.0+).
+/// Returns the number of processes successfully reset.
+pub fn reset_process_tree_hwm(root_pid: u32) -> usize {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = root_pid;
+        0
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let pids = collect_process_tree_pids(root_pid);
+        let mut cleared = 0usize;
+        for pid in pids {
+            let path = format!("/proc/{pid}/clear_refs");
+            if fs::write(&path, b"5\n").is_ok() {
+                cleared += 1;
+            }
+        }
+        cleared
+    }
+}
+
 /// Snapshot the entire live process tree rooted at `root_pid` by reading `/proc`.
 /// Uses O(subtree_size) traversal via `/proc/<pid>/task/*/children` when supported by the kernel.
 pub fn sample_process_tree(root_pid: u32) -> TreeSnapshot {
@@ -427,19 +505,31 @@ struct SharedMonitorState {
 /// and instant wakeup via `Condvar` so `wall_ms` is never inflated by polling sleep intervals.
 pub struct ProcWindowMonitor {
     root_pid: Arc<AtomicU32>,
-    isolated_process: bool,
+    use_hwm_for_peak_rss: bool,
     start_instant: Instant,
     shared: Arc<(Mutex<SharedMonitorState>, Condvar)>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl ProcWindowMonitor {
-    /// Start monitoring `root_pid` at `interval_ms` (default 15ms), anchored at `Instant::now()`.
-    /// When `isolated_process` is `true`, `peak_rss_mib` includes kernel `VmHWM` to capture sub-15ms spikes.
+    /// Start monitoring `root_pid` at `interval_ms` (default 50ms), anchored at `Instant::now()`.
+    /// When `isolated_process` is `true`, `peak_rss_mib` includes kernel `VmHWM` to capture sub-interval spikes.
     /// When `isolated_process` is `false` (persistent solver), `peak_rss_mib` uses windowed `VmRSS` so
     /// earlier recipes' `VmHWM` does not mask later recipes.
     pub fn start(root_pid: u32, interval_ms: u64, isolated_process: bool) -> Self {
         Self::start_at(root_pid, interval_ms, isolated_process, Instant::now())
+    }
+
+    /// Start monitoring a reused persistent worker after atomically resetting `VmHWM` via
+    /// `/proc/<pid>/clear_refs = 5`. Tracks delta CPU ticks from current baseline while using
+    /// freshly-reset kernel `VmHWM` to capture transient spikes without cross-task pollution.
+    pub fn start_reused_with_hwm_reset(root_pid: u32, interval_ms: u64) -> Self {
+        let cleared = if root_pid != 0 {
+            reset_process_tree_hwm(root_pid)
+        } else {
+            0
+        };
+        Self::start_inner(root_pid, interval_ms, false, cleared > 0, Instant::now())
     }
 
     /// Start monitoring `root_pid` with an explicit window start instant (`window_start`).
@@ -451,8 +541,24 @@ impl ProcWindowMonitor {
         isolated_process: bool,
         window_start: Instant,
     ) -> Self {
+        Self::start_inner(
+            root_pid,
+            interval_ms,
+            isolated_process,
+            isolated_process,
+            window_start,
+        )
+    }
+
+    fn start_inner(
+        root_pid: u32,
+        interval_ms: u64,
+        cpu_from_zero: bool,
+        use_hwm_for_peak_rss: bool,
+        window_start: Instant,
+    ) -> Self {
         let initial = sample_process_tree(root_pid);
-        let start_cpu_ticks = if isolated_process {
+        let start_cpu_ticks = if cpu_from_zero {
             0
         } else {
             initial.total_cpu_ticks
@@ -510,7 +616,7 @@ impl ProcWindowMonitor {
 
         Self {
             root_pid: root_pid_atomic,
-            isolated_process,
+            use_hwm_for_peak_rss,
             start_instant: window_start,
             shared,
             handle: Some(handle),
@@ -597,7 +703,7 @@ impl ProcWindowMonitor {
             0.0
         };
 
-        let effective_rss_kib = if self.isolated_process {
+        let effective_rss_kib = if self.use_hwm_for_peak_rss {
             accum.peak_rss_kib.max(accum.peak_hwm_kib)
         } else {
             accum.peak_rss_kib
@@ -701,5 +807,56 @@ mod tests {
         assert!(fast.total_rss_kib > 0 && full.total_rss_kib > 0);
         assert!(fast.total_hwm_kib > 0 && full.total_hwm_kib > 0);
         assert_eq!(fast.total_threads, full.total_threads);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reset_process_tree_hwm_clears_peak_on_linux() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::Stdio;
+        let py_script = r#"
+import mmap, sys
+m = mmap.mmap(-1, 24 * 1024 * 1024)
+for i in range(0, 24 * 1024 * 1024, 4096):
+    m[i] = 1
+m.close()
+print("READY", flush=True)
+sys.stdin.readline()
+"#;
+        let mut child = Command::new("python3")
+            .arg("-c")
+            .arg(py_script)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn python3 child");
+        let pid = child.id();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read READY");
+        assert_eq!(line.trim(), "READY");
+
+        let before = sample_process_tree_fast(pid);
+        assert!(
+            before.total_hwm_kib > before.total_rss_kib + 12 * 1024,
+            "expected VmHWM ({}) >> VmRSS ({}) after 24MiB mmap unmap",
+            before.total_hwm_kib,
+            before.total_rss_kib
+        );
+
+        let cleared = reset_process_tree_hwm(pid);
+        assert!(cleared >= 1, "expected clear_refs=5 to reset >=1 pid");
+        let after = sample_process_tree_fast(pid);
+        assert!(
+            after.total_hwm_kib + 12 * 1024 < before.total_hwm_kib,
+            "expected VmHWM after reset ({}) << before ({})",
+            after.total_hwm_kib,
+            before.total_hwm_kib
+        );
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(stdin, "exit");
+        }
+        let _ = child.wait();
     }
 }

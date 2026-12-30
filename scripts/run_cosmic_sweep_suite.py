@@ -42,6 +42,7 @@ from bench_scheduler import (  # noqa: E402
     CorePoolAllocator,
     HostCpuTopology,
     LptScheduler,
+    PersistentWorkerPool,
     WorkUnit,
     default_safe_max_cores,
     estimate_craftzero_case_ram_gib,
@@ -50,6 +51,7 @@ from bench_scheduler import (  # noqa: E402
     format_core_list,
     merge_sweep_cases_to_report,
     pin_self_to_cores,
+    should_use_persistent_worker,
 )
 from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_ENV_SALT,
@@ -650,6 +652,11 @@ def parse_args() -> argparse.Namespace:
         help="Single representative profile that retains exclusive_rss=True for raphael-optimal (default: pen_fp_sp_175).",
     )
     ap.add_argument(
+        "--no-worker-pool",
+        action="store_true",
+        help="Disable persistent worker-loop reuse for .NET / Python+.NET adapters.",
+    )
+    ap.add_argument(
         "--dry-run",
         action="store_true",
         help="Print planned L1/L2/L3 schedule without executing.",
@@ -1093,6 +1100,13 @@ def main() -> int:
                 flush=True,
             )
 
+    ctrl_for_pool = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
+    worker_pool = (
+        None
+        if args.no_worker_pool
+        else PersistentWorkerPool(RUNNER, BASE, base_env, runner_pin_cores=ctrl_for_pool)
+    )
+
     def execute_unit(unit: WorkUnit, cores: list[int]) -> tuple[bool, str, Any]:
         g = group_info[unit.group_key]
         spec: SolverSpec = g["spec"]
@@ -1103,59 +1117,99 @@ def main() -> int:
         ) as tf:
             tmp_out = Path(tf.name)
 
-        cmd = [
-            str(RUNNER),
-            "--mode",
-            "cosmic-sweep",
-            "--mission-dataset",
-            str(MISSION_DATASET),
-            "--profile",
-            unit.profile,
-            "--solver-cmd",
-            spec.solver_cmd,
-            "--solver-id",
-            spec.solver_id,
-            "--solver-label",
-            spec.solver_label,
-            "--episodes",
-            str(args.episodes),
-            "--budget-ms",
-            str(spec.budget_ms),
-            "--macro-budget-ms",
-            str(spec.macro_budget_ms),
-            "--prepare-timeout-ms",
-            str(spec.prepare_timeout_ms),
-            "--step-timeout-grace-ms",
-            str(spec.step_timeout_grace_ms),
-            "--macro-timeout-grace-ms",
-            str(spec.macro_timeout_grace_ms),
-            "--threads",
-            str(threads_req),
-            "--max-steps",
-            str(args.max_steps),
-            "--env-salt",
-            hex(env_salt),
-            "--orb-model-override",
-            args.orb_model,
-            "--only-cases",
-            ",".join(unit.case_keys),
-            "--out",
-            str(tmp_out),
-        ]
-        if spec.isolate_per_mission:
-            cmd.append("--isolate-per-recipe")
-        if not args.no_pin and cores:
-            cmd.extend(["--pin-cores", format_core_list(cores)])
-        if not args.no_pin and core_pool.control_logical_cpus:
-            cmd.extend(["--runner-pin-cores", format_core_list(core_pool.control_logical_cpus)])
-
+        use_pool = (
+            worker_pool is not None
+            and should_use_persistent_worker(spec.solver_id)
+        )
         try:
-            proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
-            if proc.returncode != 0:
-                err = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
-                with g["lock"]:
-                    g["failed"] = True
-                return (False, f"rc={proc.returncode}: {' | '.join(err)}", None)
+            if use_pool:
+                task_payload = {
+                    "kind": "sweep_case",
+                    "task_id": unit.unit_id,
+                    "mission_dataset": str(MISSION_DATASET),
+                    "profile": unit.profile,
+                    "solver_id": spec.solver_id,
+                    "solver_label": spec.solver_label,
+                    "episodes": args.episodes,
+                    "only_cases": list(unit.case_keys),
+                    "max_steps": args.max_steps,
+                    "orb_model_override": args.orb_model,
+                    "env_salt": env_salt,
+                    "budget_ms": spec.budget_ms,
+                    "macro_budget_ms": spec.macro_budget_ms,
+                    "prepare_timeout_ms": spec.prepare_timeout_ms,
+                    "step_timeout_grace_ms": spec.step_timeout_grace_ms,
+                    "macro_timeout_grace_ms": spec.macro_timeout_grace_ms,
+                    "out": str(tmp_out),
+                }
+                ok_w, msg_w = worker_pool.run_task(
+                    solver_id=spec.solver_id,
+                    solver_cmd=spec.solver_cmd,
+                    threads=threads_req,
+                    budget_ms=spec.budget_ms,
+                    macro_budget_ms=spec.macro_budget_ms,
+                    max_sims=None,
+                    seed=42,
+                    pinned_cores=None if args.no_pin else cores,
+                    task_payload=task_payload,
+                )
+                if not ok_w or not tmp_out.is_file():
+                    with g["lock"]:
+                        g["failed"] = True
+                    return (False, f"worker-loop failed: {msg_w}", None)
+            else:
+                cmd = [
+                    str(RUNNER),
+                    "--mode",
+                    "cosmic-sweep",
+                    "--mission-dataset",
+                    str(MISSION_DATASET),
+                    "--profile",
+                    unit.profile,
+                    "--solver-cmd",
+                    spec.solver_cmd,
+                    "--solver-id",
+                    spec.solver_id,
+                    "--solver-label",
+                    spec.solver_label,
+                    "--episodes",
+                    str(args.episodes),
+                    "--budget-ms",
+                    str(spec.budget_ms),
+                    "--macro-budget-ms",
+                    str(spec.macro_budget_ms),
+                    "--prepare-timeout-ms",
+                    str(spec.prepare_timeout_ms),
+                    "--step-timeout-grace-ms",
+                    str(spec.step_timeout_grace_ms),
+                    "--macro-timeout-grace-ms",
+                    str(spec.macro_timeout_grace_ms),
+                    "--threads",
+                    str(threads_req),
+                    "--max-steps",
+                    str(args.max_steps),
+                    "--env-salt",
+                    hex(env_salt),
+                    "--orb-model-override",
+                    args.orb_model,
+                    "--only-cases",
+                    ",".join(unit.case_keys),
+                    "--out",
+                    str(tmp_out),
+                ]
+                if spec.isolate_per_mission:
+                    cmd.append("--isolate-per-recipe")
+                if not args.no_pin and cores:
+                    cmd.extend(["--pin-cores", format_core_list(cores)])
+                if not args.no_pin and core_pool.control_logical_cpus:
+                    cmd.extend(["--runner-pin-cores", format_core_list(core_pool.control_logical_cpus)])
+
+                proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+                if proc.returncode != 0:
+                    err = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
+                    with g["lock"]:
+                        g["failed"] = True
+                    return (False, f"rc={proc.returncode}: {' | '.join(err)}", None)
 
             shard = json.loads(tmp_out.read_text(encoding="utf-8"))
             shard_meta = shard.get("meta", {})
@@ -1187,7 +1241,8 @@ def main() -> int:
                                 "case_key": ck,
                             },
                         )
-            return (True, f"cases={len(shard_cases)} cores={format_core_list(cores)}", None)
+            pool_tag = " [pool]" if use_pool else ""
+            return (True, f"cases={len(shard_cases)} cores={format_core_list(cores)}{pool_tag}", None)
         finally:
             try:
                 tmp_out.unlink(missing_ok=True)
@@ -1290,7 +1345,13 @@ def main() -> int:
                     ]
             return None
 
-        scheduler.run_all(all_units, execute_unit, on_complete=on_done)
+        try:
+            scheduler.run_all(all_units, execute_unit, on_complete=on_done)
+        finally:
+            if worker_pool is not None:
+                worker_pool.close_all()
+    elif worker_pool is not None:
+        worker_pool.close_all()
 
     # Materialize direct capability clones (from both freshly run and L3-cached canonical cases)
     if not args.dp_only and clone_dependents:

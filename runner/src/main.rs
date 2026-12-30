@@ -10,6 +10,7 @@ use bench_runner::mission::{
     TimingModelKind, evaluate_cosmic_sweep_dp, run_cosmic_sweep, run_mission_benchmark,
 };
 use bench_runner::sim::OrbModelOverride;
+use bench_runner::worker_loop::{WorkerLoopConfig, run_worker_loop};
 
 fn parse_u64_hex_or_dec(s: &str) -> Result<u64, String> {
     let trimmed = s.trim();
@@ -52,6 +53,8 @@ enum BenchMode {
     CosmicSweep,
     #[value(name = "cosmic-dp", alias = "cosmic_dp")]
     CosmicDp,
+    #[value(name = "worker-loop", alias = "worker_loop")]
+    WorkerLoop,
 }
 
 #[derive(Debug, Parser)]
@@ -279,10 +282,6 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let out_path = cli
-        .out
-        .ok_or_else(|| anyhow!("--out <path> is required unless --probe-hello is set"))?;
-
     let effective_mode = match cli.mode {
         Some(m) => m,
         None => {
@@ -295,6 +294,32 @@ fn main() -> Result<()> {
             }
         }
     };
+
+    if effective_mode == BenchMode::WorkerLoop {
+        let solver_cmd = cli
+            .solver_cmd
+            .ok_or_else(|| anyhow!("worker-loop mode requires --solver-cmd"))?;
+        let wcfg = WorkerLoopConfig {
+            solver_cmd,
+            threads: cli.threads,
+            budget_ms: cli.budget_ms,
+            macro_budget_ms: cli.macro_budget_ms,
+            max_sims: cli.max_sims,
+            seed: cli.seed,
+            solver_args,
+            hello_timeout_ms: cli.hello_timeout_ms,
+            prepare_timeout_ms: cli.prepare_timeout_ms,
+            step_timeout_grace_ms: cli.step_timeout_grace_ms,
+            macro_timeout_grace_ms: cli.macro_timeout_grace_ms,
+            sample_interval_ms: cli.sample_interval_ms,
+            pin_cores: cli.pin_cores.clone(),
+        };
+        return run_worker_loop(&wcfg);
+    }
+
+    let out_path = cli
+        .out
+        .ok_or_else(|| anyhow!("--out <path> is required unless --probe-hello or --mode worker-loop is set"))?;
 
     match effective_mode {
         BenchMode::Single => {
@@ -544,6 +569,7 @@ fn main() -> Result<()> {
                 );
             }
         }
+        BenchMode::WorkerLoop => unreachable!("handled above"),
     }
 
     Ok(())

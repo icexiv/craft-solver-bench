@@ -286,7 +286,7 @@
    - 在 `single`、`mission`、`cosmic-sweep` 模式下，连续 **2 次** 子进程拉起或 `hello` 失败同样触发熔断（`spawn_circuit_breaker`），剩余局数记失败并保留分母。
 3. **零改动上游算法与外部 `/proc` 采样**：
    - 适配器仅做格式与动作名转换，不修改上游求解算法。
-   - `runner/src/proc_monitor.rs` 每 `sample_interval_ms`（默认 `15ms`）采样 `/proc/<pid>/status`（`VmRSS`、`VmHWM`、`Threads`）与 `/proc/<pid>/stat`（`utime + stime + cutime + cstime`），并输出外部实测耗时 `runner_mean_step_ms` / `runner_step_ms_p50` / `runner_step_ms_p95` / `runner_solve_wall_ms`。
+   - `runner/src/proc_monitor.rs` 每 `sample_interval_ms`（默认 `50ms`）通过 `/proc/<pid>/task/*/children` 对求解器子树执行 O(子树进程数) 采样，读取 `/proc/<pid>/status`（`VmRSS`、`VmHWM`、`Threads`）与 `/proc/<pid>/stat`（`utime + stime + cutime + cstime`），并输出外部实测耗时 `runner_mean_step_ms` / `runner_step_ms_p50` / `runner_step_ms_p95` / `runner_solve_wall_ms`。常驻 `worker-loop` 模式下任务间对子进程树写入 `/proc/<pid>/clear_refs = 5` 重置内核 `VmHWM`。
 
 ### 4.2 `bench-runner` 关键 CLI 参数与子进程环境
 
@@ -299,7 +299,8 @@
 
 | 参数 | 默认值 | 说明 |
 | :--- | :---: | :--- |
-| `--mode <single\|mission\|cosmic-sweep\|cosmic-dp>` | 自动推断 | 有 `--sweep-input` 默认 `cosmic-dp`，否则有 `--mission-dataset` 默认 `mission`，否则 `single` |
+| `--mode <single\|mission\|cosmic-sweep\|cosmic-dp\|worker-loop>` | 自动推断 | 有 `--sweep-input` 默认 `cosmic-dp`，否则有 `--mission-dataset` 默认 `mission`，否则 `single`；`worker-loop` 从 stdin 消费 NDJSON `recipe_chunk`/`sweep_case` 任务并复用适配器进程 |
+| `--episode-range <start..end>` | 无 | 仅 `single` 与 `mission` 模式；左闭右开局号区间（如 `0..50`、`15..30`），按全局局号派生相同随机种子（0 比特偏差），并输出分片合并所需的原始延迟数组（合并后移除） |
 | `--profile` / `--gear-profile` | `era_bis` | 属性档位组、别名或 16 档键名（如 `pen_fp_sp_175`、`pen_no_ns_150`、`unm_no_ns_150`） |
 | `--pin-cores <spec>` | 无 | 仅 Linux；解析如 `"2"`、`"2,3"`、`"8-11"`，在 `pre_exec` 阶段通过 `sched_setaffinity` 仅绑定求解器子进程树 |
 | `--runner-pin-cores <spec>` | 无 | 仅 Linux；将 `bench-runner` 控制进程自身（含 `proc-monitor` / 管道读线程）固定到控制核；未传 `--pin-cores` 时子进程自动恢复原始亲和掩码 |

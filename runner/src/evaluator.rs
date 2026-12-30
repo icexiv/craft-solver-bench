@@ -229,8 +229,24 @@ struct EpisodeRunRecord {
 }
 
 pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
-    let run_start = Instant::now();
     let dataset = DatasetFile::load(&cfg.dataset_path)?;
+    let mut persistent_client: Option<SolverClient> = None;
+    let res = run_benchmark_with_persistent_client(cfg, &dataset, &mut persistent_client, false);
+    if let Some(c) = persistent_client.take() {
+        c.shutdown();
+    }
+    res
+}
+
+/// Core single-craft evaluator that can reuse a caller-owned `SolverClient` across tasks
+/// (used by `--mode worker-loop` with `/proc/<pid>/clear_refs = 5` HWM reset).
+pub fn run_benchmark_with_persistent_client(
+    cfg: &RunConfig,
+    dataset: &DatasetFile,
+    persistent_client: &mut Option<SolverClient>,
+    use_hwm_reset: bool,
+) -> Result<BenchmarkReport> {
+    let run_start = Instant::now();
 
     let only_set: Option<HashSet<&str>> = cfg
         .only_recipes
@@ -283,11 +299,9 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
         pin_cores: cfg.pin_cores.clone(),
     };
 
-    let mut persistent_client: Option<SolverClient> = if cfg.isolate_per_recipe {
-        None
-    } else {
-        Some(SolverClient::spawn_and_hello(&solver_cfg)?)
-    };
+    if !cfg.isolate_per_recipe && persistent_client.is_none() {
+        *persistent_client = Some(SolverClient::spawn_and_hello(&solver_cfg)?);
+    }
 
     // Capture adapter metadata from first hello (or spawn a quick probe if isolated and 0 recipes, already non-empty)
     let mut solver_name = persistent_client
@@ -341,7 +355,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
             isolated_client.as_mut().unwrap()
         } else {
             if persistent_client.is_none() {
-                persistent_client = Some(SolverClient::spawn_and_hello(&solver_cfg)?);
+                *persistent_client = Some(SolverClient::spawn_and_hello(&solver_cfg)?);
             }
             persistent_client.as_mut().unwrap()
         };
@@ -354,6 +368,11 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
                 true,
                 cold_start_instant,
             )
+        } else if use_hwm_reset {
+            ProcWindowMonitor::start_reused_with_hwm_reset(
+                active_client_ref.pid(),
+                cfg.sample_interval_ms,
+            )
         } else {
             ProcWindowMonitor::start(active_client_ref.pid(), cfg.sample_interval_ms, false)
         };
@@ -361,7 +380,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
         let (mut recipe_result, needs_respawn) = match mode {
             SolverMode::Macro => eval_recipe_macro(
                 active_client_ref,
-                &dataset,
+                dataset,
                 case,
                 episodes,
                 cfg,
@@ -374,7 +393,7 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
                         &mut isolated_client,
                         &monitor,
                         &solver_cfg,
-                        &dataset,
+                        dataset,
                         case,
                         episodes,
                         cfg,
@@ -383,10 +402,10 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
                     )
                 } else {
                     eval_recipe_step_with_respawn(
-                        &mut persistent_client,
+                        persistent_client,
                         &monitor,
                         &solver_cfg,
-                        &dataset,
+                        dataset,
                         case,
                         episodes,
                         cfg,
@@ -420,10 +439,6 @@ pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
         total_cpu_core_ms += res_stats.cpu_core_ms;
 
         per_recipe.push(recipe_result);
-    }
-
-    if let Some(c) = persistent_client.take() {
-        c.shutdown();
     }
 
     let total_wall_ms = run_start.elapsed().as_secs_f64() * 1000.0;

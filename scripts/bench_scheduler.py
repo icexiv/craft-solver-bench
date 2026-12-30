@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import shlex
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -780,3 +781,203 @@ def merge_sweep_cases_to_report(
     meta["total_cpu_core_hours"] = round(total_cpu_ms / 3_600_000.0, 6)
 
     return {"meta": meta, "cases": ordered_cases}
+
+
+# -----------------------------------------------------------------------------
+# Persistent Worker Pool (`bench-runner --mode worker-loop` + clear_refs=5)
+# -----------------------------------------------------------------------------
+
+# Enabled for .NET and Python+.NET adapters whose cold-start / Tiered JIT overhead is significant.
+# High-RSS Rust macro solvers (raphael-*, bestcraft-dp) keep process-level isolation.
+PERSISTENT_WORKER_SOLVERS: frozenset[str] = frozenset(
+    {
+        "craftimizer-step-50ms",
+        "craftimizer-macro",
+        "sirencraft-2ply",
+        "artisan-expert",
+        "artisan-standard",
+        "ruri-cs-search",
+    }
+)
+
+
+def should_use_persistent_worker(solver_id: str) -> bool:
+    return solver_id in PERSISTENT_WORKER_SOLVERS
+
+
+class PersistentWorkerPool:
+    """Thread-safe pool of long-lived `bench-runner --mode worker-loop` processes.
+
+    Workers are keyed by `(solver_id, tuple(sorted(pinned_cores)), threads)` so warm
+    .NET / Python+.NET adapter processes stay pinned to identical physical cores across
+    tasks while `/proc/<pid>/clear_refs = 5` resets `VmHWM` between tasks.
+    """
+
+    def __init__(
+        self,
+        runner_bin: Path,
+        base_dir: Path,
+        base_env: dict[str, str],
+        runner_pin_cores: list[int] | None = None,
+    ) -> None:
+        self.runner_bin = runner_bin
+        self.base_dir = base_dir
+        self.base_env = dict(base_env)
+        self.runner_pin_cores = list(runner_pin_cores) if runner_pin_cores else None
+        self._lock = threading.Lock()
+        self._idle: dict[tuple[str, tuple[int, ...], int], list[subprocess.Popen[str]]] = {}
+        self._all: set[subprocess.Popen[str]] = set()
+        self.tasks_served: int = 0
+        self.workers_spawned: int = 0
+
+    def _spawn_worker(
+        self,
+        *,
+        solver_cmd: str,
+        threads: int,
+        budget_ms: int,
+        macro_budget_ms: int,
+        max_sims: int | None,
+        seed: int,
+        pinned_cores: list[int] | None,
+    ) -> subprocess.Popen[str]:
+        cmd = [
+            str(self.runner_bin),
+            "--mode",
+            "worker-loop",
+            "--solver-cmd",
+            solver_cmd,
+            "--threads",
+            str(max(1, threads)),
+            "--budget-ms",
+            str(budget_ms),
+            "--macro-budget-ms",
+            str(macro_budget_ms),
+            "--seed",
+            str(seed),
+        ]
+        if max_sims is not None:
+            cmd.extend(["--max-sims", str(max_sims)])
+        if pinned_cores:
+            cmd.extend(["--pin-cores", format_core_list(pinned_cores)])
+        if self.runner_pin_cores:
+            cmd.extend(["--runner-pin-cores", format_core_list(self.runner_pin_cores)])
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(self.base_dir),
+            env=self.base_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        with self._lock:
+            self._all.add(proc)
+            self.workers_spawned += 1
+        return proc
+
+    def _kill_worker(self, proc: subprocess.Popen[str]) -> None:
+        with self._lock:
+            self._all.discard(proc)
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=2.0)
+        except Exception:
+            try:
+                proc.kill()
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+
+    def run_task(
+        self,
+        *,
+        solver_id: str,
+        solver_cmd: str,
+        threads: int,
+        budget_ms: int,
+        macro_budget_ms: int,
+        max_sims: int | None,
+        seed: int,
+        pinned_cores: list[int] | None,
+        task_payload: dict[str, Any],
+    ) -> tuple[bool, str]:
+        core_key = tuple(sorted(pinned_cores)) if pinned_cores else ()
+        pool_key = (solver_id, core_key, max(1, threads))
+        proc: subprocess.Popen[str] | None = None
+
+        with self._lock:
+            bucket = self._idle.get(pool_key)
+            while bucket:
+                cand = bucket.pop()
+                if cand.poll() is None:
+                    proc = cand
+                    break
+                self._all.discard(cand)
+
+        if proc is None:
+            proc = self._spawn_worker(
+                solver_cmd=solver_cmd,
+                threads=threads,
+                budget_ms=budget_ms,
+                macro_budget_ms=macro_budget_ms,
+                max_sims=max_sims,
+                seed=seed,
+                pinned_cores=pinned_cores,
+            )
+
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(json.dumps(task_payload, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+            reply_line = proc.stdout.readline()
+            if not reply_line:
+                err_tail = (proc.stderr.read() if proc.stderr else "").strip().splitlines()[-4:]
+                self._kill_worker(proc)
+                return (False, f"worker-loop EOF: {' | '.join(err_tail)}")
+            reply = json.loads(reply_line)
+            if not reply.get("ok"):
+                err_msg = str(reply.get("error") or "unknown worker-loop error")
+                # Keep worker process alive only if runner itself is still alive; runner already
+                # killed & cleared its child adapter on error.
+                if proc.poll() is None:
+                    with self._lock:
+                        self._idle.setdefault(pool_key, []).append(proc)
+                else:
+                    self._kill_worker(proc)
+                return (False, err_msg)
+            with self._lock:
+                self.tasks_served += 1
+                self._idle.setdefault(pool_key, []).append(proc)
+            return (True, "worker-loop")
+        except Exception as exc:
+            self._kill_worker(proc)
+            return (False, f"worker-loop exception: {exc}")
+
+    def close_all(self) -> None:
+        with self._lock:
+            procs = list(self._all)
+            self._idle.clear()
+            self._all.clear()
+        for proc in procs:
+            try:
+                if proc.poll() is None and proc.stdin is not None:
+                    proc.stdin.write('{"kind":"shutdown"}\n')
+                    proc.stdin.flush()
+                    if proc.stdout is not None:
+                        proc.stdout.readline()
+                    proc.wait(timeout=3.0)
+            except Exception:
+                pass
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass

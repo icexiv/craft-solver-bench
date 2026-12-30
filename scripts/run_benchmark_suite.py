@@ -113,10 +113,12 @@ from bench_scheduler import (  # noqa: E402
     CorePoolAllocator,
     HostCpuTopology,
     LptScheduler,
+    PersistentWorkerPool,
     WorkUnit,
     default_safe_max_cores,
     format_core_list,
     pin_self_to_cores,
+    should_use_persistent_worker,
 )
 
 
@@ -1662,6 +1664,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Episode chunk size for 200-episode expert recipes on sharded search solvers (0 disables chunking).",
     )
     parser.add_argument(
+        "--no-worker-pool",
+        action="store_true",
+        help="Disable persistent worker-loop reuse for .NET / Python+.NET adapters.",
+    )
+    parser.add_argument(
         "--no-pin",
         action="store_true",
         help="Disable L2 child physical-core pinning.",
@@ -1990,6 +1997,15 @@ def main(argv: list[str] | None = None) -> int:
 
     ctrl_cores = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
     failures: list[tuple[str, str]] = []
+    base_env = os.environ.copy()
+    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+        base_env.pop(k, None)
+    base_env["BENCH_ROOT"] = str(BASE)
+    worker_pool = (
+        None
+        if args.no_worker_pool
+        else PersistentWorkerPool(RUNNER, BASE, base_env, runner_pin_cores=ctrl_cores)
+    )
 
     def execute_lpt_unit(unit: WorkUnit, pinned_cores: list[int]) -> tuple[bool, str, Any]:
         job: PlannedJob = unit.payload["job"]
@@ -2005,26 +2021,67 @@ def main(argv: list[str] | None = None) -> int:
         safe_tag = unit.unit_id.replace("/", "_").replace("#", "_").replace("[", "_").replace("]", "").replace("..", "-")
         lp = log_dir / f"{safe_tag}.log"
 
-        cmd = build_runner_cmd(
-            job.spec,
-            tmp_out,
-            episodes_normal=args.episodes_normal,
-            episodes_expert=episodes_expert,
-            max_steps=args.max_steps,
-            orb_model_override=job.orb_model_override,
-            env_salt=args.env_salt,
-            profile=args.profile,
-            only_recipes=r_list if is_subset else None,
-            episode_range=ep_range,
-            pin_cores=None if args.no_pin else pinned_cores,
-            runner_pin_cores=ctrl_cores,
+        use_pool = (
+            worker_pool is not None
+            and should_use_persistent_worker(job.spec.solver_id)
         )
         try:
-            _, rc, dt = run_runner(cmd, unit.unit_id, lp)
-            if rc != 0 or not tmp_out.is_file():
-                with st["lock"]:
-                    st["failed"] = True
-                return (False, f"rc={rc} ({lp})", None)
+            if use_pool:
+                task_payload = {
+                    "kind": "recipe_chunk",
+                    "task_id": unit.unit_id,
+                    "dataset": str(DATASET),
+                    "profile": args.profile,
+                    "solver_id": job.spec.solver_id,
+                    "solver_label": job.spec.solver_label,
+                    "episodes_normal": args.episodes_normal,
+                    "episodes_expert": episodes_expert,
+                    "only_recipes": r_list if is_subset else None,
+                    "episode_range": list(ep_range) if ep_range is not None else None,
+                    "max_steps": args.max_steps,
+                    "orb_model_override": job.orb_model_override,
+                    "env_salt": args.env_salt if args.env_salt != DEFAULT_ENV_SALT else None,
+                    "budget_ms": job.spec.budget_ms,
+                    "macro_budget_ms": job.spec.macro_budget_ms,
+                    "prepare_timeout_ms": job.spec.prepare_timeout_ms,
+                    "step_timeout_grace_ms": job.spec.step_timeout_grace_ms,
+                    "out": str(tmp_out),
+                }
+                ok_w, msg_w = worker_pool.run_task(
+                    solver_id=job.spec.solver_id,
+                    solver_cmd=job.spec.solver_cmd,
+                    threads=job.spec.threads,
+                    budget_ms=job.spec.budget_ms,
+                    macro_budget_ms=job.spec.macro_budget_ms,
+                    max_sims=job.spec.max_sims,
+                    seed=42,
+                    pinned_cores=None if args.no_pin else pinned_cores,
+                    task_payload=task_payload,
+                )
+                if not ok_w or not tmp_out.is_file():
+                    with st["lock"]:
+                        st["failed"] = True
+                    return (False, f"worker-loop failed: {msg_w}", None)
+            else:
+                cmd = build_runner_cmd(
+                    job.spec,
+                    tmp_out,
+                    episodes_normal=args.episodes_normal,
+                    episodes_expert=episodes_expert,
+                    max_steps=args.max_steps,
+                    orb_model_override=job.orb_model_override,
+                    env_salt=args.env_salt,
+                    profile=args.profile,
+                    only_recipes=r_list if is_subset else None,
+                    episode_range=ep_range,
+                    pin_cores=None if args.no_pin else pinned_cores,
+                    runner_pin_cores=ctrl_cores,
+                )
+                _, rc, dt = run_runner(cmd, unit.unit_id, lp)
+                if rc != 0 or not tmp_out.is_file():
+                    with st["lock"]:
+                        st["failed"] = True
+                    return (False, f"rc={rc} ({lp})", None)
             data = json.loads(tmp_out.read_text(encoding="utf-8"))
             with st["lock"]:
                 if st["base_meta"] is None:
@@ -2052,24 +2109,29 @@ def main(argv: list[str] | None = None) -> int:
                                 "meta": data.get("meta"),
                             },
                         )
-            return (True, f"recipes={len(r_list)} range={ep_range} cores={format_core_list(pinned_cores)}", None)
+            pool_tag = " [pool]" if use_pool else ""
+            return (True, f"recipes={len(r_list)} range={ep_range} cores={format_core_list(pinned_cores)}{pool_tag}", None)
         finally:
             tmp_out.unlink(missing_ok=True)
 
-    if lpt_units:
-        scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
+    try:
+        if lpt_units:
+            scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
 
-        def on_done(res, done_n: int, tot_n: int) -> None:
-            mark = "OK" if res.ok else "FAIL"
-            print(
-                f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:52s} "
-                f"({res.elapsed_s:6.1f}s) {res.message}",
-                flush=True,
-            )
-            if not res.ok:
-                failures.append((res.unit.unit_id, res.message))
+            def on_done(res, done_n: int, tot_n: int) -> None:
+                mark = "OK" if res.ok else "FAIL"
+                print(
+                    f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:52s} "
+                    f"({res.elapsed_s:6.1f}s) {res.message}",
+                    flush=True,
+                )
+                if not res.ok:
+                    failures.append((res.unit.unit_id, res.message))
 
-        scheduler.run_all(lpt_units, execute_lpt_unit, on_complete=on_done)
+            scheduler.run_all(lpt_units, execute_lpt_unit, on_complete=on_done)
+    finally:
+        if worker_pool is not None:
+            worker_pool.close_all()
 
     # Assemble every job's final report (merging 4x50 expert chunks + cached/reused rows, stripping aux keys)
     for jkey, st in job_states.items():
