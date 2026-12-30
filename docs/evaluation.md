@@ -1,0 +1,171 @@
+# 评测方案与方法说明
+
+`craft-solver-bench` 由两套独立、无重叠的评测体系组成：
+
+1. **常规单炉评测**（45 道非宇宙配方，覆盖 2.0–7.55）：衡量求解器在单次生产内的完工能力、品质达标率、资源占用与延迟。
+2. **宇宙探索任务评测**（10 个 `WKSMissionUnit` / 14 道配方，覆盖 7.21–7.51）：衡量求解器在共享限定技能充能、串行依赖、双箱补分与三阶段限时返还规则下的整任务得分表现。
+
+两套体系共用同一套 Rust 权威模拟器（`runner/src/sim/`）、统一进程隔离协议（`protocol/SPEC.md`）以及外部 `/proc` 资源采样器，确保所有求解器在完全相同的物理规则、随机序列和测量口径下受测。
+
+---
+
+## 1. 常规单炉评测（45 题）
+
+### 1.1 配方抽样与分区结构
+
+数据集 `dataset/recipes_2x_to_7x.json` 包含 45 道互异非宇宙配方（数值参数零重复），按资料片与 `is_expert` 分为 10 个互不重叠分区：
+
+- **常规与秘籍配方（34 道）**：2.x（5）、3.x（6）、4.x（5）、5.x（4）、6.x（6）、7.x（8），覆盖 Lv50–Lv100 不同技能集边界（如 Lv50/60 无「掌握」、Lv50 无「坚信/闲静」）。
+- **常规高难专家配方（11 道）**：5.x 天穹街（3）、5.51 辉煌工具（3）、6.x 莫雯/水城（4）、7.55 损毁的水道 5★ 代表配方 `dt_7_55_aqueduct_5star`（1，裁衣 `38251` / 锻铁 `38247` / 炼金 `38252` 数值参数完全一致，合并为单代表题并附带 200 局高精对照以降低单题方差）。
+
+默认属性档位为各时期对应的 `era_bis`（同期合理禁断 + 同期 HQ 食药，共 18 档），同时提供统一的 `current_lv100` 档位用于对照仅支持 Lv100 的求解器。标准主评测统一执行 **普通 30 局 / 高难 50 局**，步数安全上限 `max_steps = 250`。
+
+### 1.2 11 态状态球转移与社区球色对照
+
+模拟器按 FF14 客户端可直接观测的 **11 种状态球** 推进状态：`Normal`, `Good`, `Excellent`, `Poor`, `Centered`, `Sturdy`, `Pliant`, `Malleable`, `Primed`, `GoodOmen`, `Robust`。
+
+- **`standard_markov`（常规 4 球）**：`Normal` 按配方权重抽样 `{Normal, Good, Excellent}`；`Good -> Normal`、`Excellent -> Poor`、`Poor -> Normal` 均为 100% 确定性转移。
+- **`expert_markov`（高难 11 态）**：常规步按配方 `condition_probs` 抽样；`GoodOmen -> Good` 与 `Robust -> Sturdy` 均为 100% 确定性转移；`Robust` 当步耐久消耗减半（与 `Sturdy` 相同），直接透传可观测名 `"Robust"`，不做隐状态假设；无 `Poor` 状态。
+- **球色权重敏感性对照（`--orb-model-override community`）**：默认 `dataset` 口径在 6.x/7.x 常规配方及 7.55 水道（`ConditionsFlag = 1523`）上采用国服 7.55 校准权重（`cn_live_755`）；因其中被测求解器之一（`icexiv-craft`）与默认模拟器共享该校准权重，且国服实机抓包原始日志不在本仓库内，套件提供 `--suite community` 与 `--suite waterway200`，将上述权重切换为经典社区标准权重（Lv63+ 常规 `71/25/4%`、Lv1–62 `76/20/4%`；`flag = 1523` 改为 r/ffxiv `gid=1704064263` row 16 权重 `Normal 0.20 / Good 0.12 / Centered 0.15 / Sturdy 0.08 / Pliant 0.15 / Malleable 0.10 / Primed 0.10 / Robust 0.10`，仍完整保留 `Robust -> Sturdy`），检验排名对球色权重的敏感度。
+
+### 1.3 SHA-256 域分离配对随机流
+
+所有求解器在同一道配方、同一局号上面对完全一致的状态球与技能成败序列（配对公共随机数），同时将环境随机数与求解器内部随机数通过 `sha256_domain_separated_v2` 隔离：
+
+- **基准种子**：由 `master_seed = 20260755` 衍生的 `episode_seeds[ep]` 与 `recipe_id`（或 `case_id` 的 FNV-1a 哈希）经 `SplitMix64::mix` 混洗得到 `dataset_ep_seed`。
+- **双路域分离**：
+  - 环境侧（不下发）：`sha256("bench-runner-env-v2:" || env_salt_le || dataset_ep_seed_le || case_id_utf8 || ep_idx_le)[0..8]`，用于驱动球色抽样（`cond_rng`）和技能成败判定（`action_rng`）。
+  - 求解器侧（下发为 `episode_start.episode_seed`）：`sha256("bench-solver-rng-v2:" || env_salt_le || dataset_ep_seed_le || case_id_utf8 || ep_idx_le)[0..8]`，仅用于求解器内部随机性复现。
+- **Salt 边界**：公开基准使用固定公开常量 `env_salt = 0x4943455849565632`（ASCII `"ICEXIVV2"`）以保证跨求解器同随机流可复现；如需对抗级盲测，显式传入 `--random-env-salt` 或私有 `--env-salt`。
+
+### 1.4 四类配方目标计分
+
+除基础的完工率与严格二元目标达标率（`target_success_rate`）外，`runner/src/sim/utility.rs` 按游戏内四类目标（`ObjectiveType`）计算统一规则综合得分 `mean_utility ∈ [0, 1]`（未完工统一记 `0`）：
+
+| 目标类型 (`objective_type`) | 适用配方 | `utility` 与达标判定 |
+| :--- | :--- | :--- |
+| `hq_max_quality` | 可 HQ 的常规与秘籍配方 | 查官方非线性 HQ 概率表 `FF14_HQ_LOOKUP[floor(Q / Q_max * 100)] / 100`（`0.01..=1.00`）；不可 HQ 时达标记 `1.0`，否则取 `Q / Q_max` |
+| `hard_threshold` | 7.55 水道等硬品质门槛配方 | `Q >= min_quality` 记 `1.0`，低于门槛在游戏内直接失败并记 `0.0` |
+| `collectable_tiers` | 天穹街、辉煌工具、莫雯等分档收藏品 | 按 `grade_thresholds = [t1, t2, t3]` 阶梯计分：3 档互异时每档 `+1/3`，2 档（`t2 == t3`）时每档 `+1/2`，同时输出保底率（`any_tier_rate`）与顶档率（`target_success_rate`） |
+| `cosmic_collectable` | 宇宙探索单炉收藏品（独立单炉复用） | 同 `collectable_tiers` 阶梯规则（完整宇宙任务计分改由 `scoring.rs` 的国服 7.55 规则处理） |
+
+### 1.5 外部资源采样与统计检验
+
+- **外部 `/proc` 监控**：`runner/src/proc_monitor.rs` 每 `15ms`（`--sample-interval-ms`）扫描求解器子进程树，读取 `/proc/<pid>/status`（`VmRSS`、`VmHWM`、`Threads`）与 `/proc/<pid>/stat`（`utime + stime + cutime + cstime`），确保短命孙进程退出的 CPU 时间一并归入统计；同时记录求解器自报耗时与 runner 外部实测步延迟（`runner_mean_step_ms` / `p50` / `p95`）。
+- **统计检验**：
+  - 单炉区间估计采用配方级 Bootstrap 95% CI（单题时退化为 Wilson 95% CI）。
+  - 求解器成对比较采用 **Paired Bootstrap**（`B = 4000`）双侧检验，并对同作用域下的多组比较施加 **Holm-Bonferroni** 逐步校正，避免多重比较假阳性。
+  - 7.55 水道 200 局高精对照利用逐局配对达标向量（`episode_target_success`），执行 **精确配对 McNemar 检验** + Holm-Bonferroni 校正（`m = 4`）。
+
+---
+
+## 2. 宇宙探索任务评测（10 任务 / 14 配方）
+
+### 2.1 为何独立于单炉评测
+
+宇宙探索任务（`WKSMissionUnit`）的决策目标与约束与单炉生产存在本质差异，不能用单炉品质率替代：
+
+- **跨炉共享限定技能充能池**：任务初始给出有限次数的「奇迹之材」（`MaterialMiracle`）或「宇宙稳手」（`StellarSteadyHand`），多炉共享且跨炉消耗不可恢复（三阶段超难除外）。单炉贪心花光充能会导致后续炉次崩盘。
+- **串行依赖链与零容错**：例如 `U586`、`U1067` 仅给 1 份素材箱，必须先以硬门槛做出半成品再做成品，半成品一旦炸炉或未达门槛即阻塞整局（`blocked_at_intermediate`）。
+- **双箱提前金星停时与备箱补分**：`U31`、`U1065`、`U582`、`U1060` 给出 2 份素材箱。第一轮已满足交付且分数达到 `gold_score` 时立刻以金星停时；若首轮未达金星且剩余原料与时间足够，则自动消耗备箱补做一轮争取翻盘。
+- **三阶段限时过段返还与倍率阶跃**：`U1395`、`U1396`、`U1397` 原料充裕（`supply = 999`）但有严格倒计时。任务分 `Stage 0 / 1 / 2`，单炉得分依次乘以 `1.0× / 1.5× / 2.0×`；达到当前阶段阈值时立刻追加 EXD `WKSMissionToDoRecover` 规定的延长时间与限定技能充能（充能池不截断回初始上限，例如 `U1396` 初始 4 次，过 Stage 1 返 +2、过 Stage 2 返 +6，累计可用 12 次）。
+
+数据集 `dataset/cosmic_missions_7x.json` 涵盖 10 个刻木匠（CRP）代表任务（共 14 道内嵌配方）：
+
+| 任务编号 | 类别 (`mission_type`) | 限时 | 原料箱 | 限定技能 | 计分阈值 / 阶段规则 |
+| :--- | :--- | :---: | :---: | :--- | :--- |
+| `U31` | `fixed_chain` | 420s | 2 | 奇迹之材 ×1 | 银 560 / 金 880（半成品专家 + 成品普通 HQ） |
+| `U586` | `fixed_chain` | 450s | 1 | 奇迹之材 ×1 | 银 1000 / 金 1080（零容错双硬门槛） |
+| `U1065` | `fixed_chain` | 无 | 2 | 宇宙稳手 ×1 | 银 980 / 金 1080（半成品专家 + 成品收藏品） |
+| `U1067` | `fixed_chain` | 480s | 1 | 宇宙稳手 ×1 | 银 1000 / 金 1080（零容错双硬门槛） |
+| `U582` | `limited_multi_score` | 无 | 2 | 奇迹之材 ×1 | 铜 400 / 银 850 / 金 1000（专家收藏品） |
+| `U1060` | `limited_multi_score` | 无 | 2 | 宇宙稳手 ×1 | 铜 400 / 银 800 / 金 1000（专家收藏品） |
+| `U1392` | `fixed_multi` | 无 | 2 | 宇宙稳手 ×2 | 银 1800 / 金 2000（非高难固定 2 炉收藏品） |
+| `U1395` | `score_timed_3stage` | 300s | 999 | 奇迹之材 ×2 | S0→S1 阈值 1000（+180s/+2充能）；S1→S2 阈值 2500（+300s/+2充能） |
+| `U1396` | `score_timed_3stage` | 240s | 999 | 宇宙稳手 ×4 | S0→S1 阈值 1000（+180s/+2充能）；S1→S2 阈值 2500（+360s/+6充能） |
+| `U1397` | `score_timed_3stage` | 420s | 999 | 奇迹之材 ×4 | S0→S1 阈值 2000（+150s/+1充能）；S1→S2 阈值 3500（+330s/+3充能） |
+
+### 2.2 国服 7.55 真实计分规则与轨迹解耦
+
+单炉基础分由独立纯函数模块 `runner/src/mission/scoring.rs`（规则标识 `official_cn_755_v1`）按 EXD `item_eval_kind` 计算（未完工或低于 `required_quality` 均得 `0` 分）：
+
+- **专家硬门槛半成品**（`expert_reqq_intermediate`）：`+80`。
+- **专家硬门槛成品**（`expert_reqq_final`）：`+1000`。
+- **普通 HQ 半成品 / 成品**（`normal_hq_intermediate` / `normal_hq_final`）：独立 HQ 掷骰流（域前缀 `mission-hq-roll-v2:`，不干扰球色与动作成功流）按 `FF14_HQ_LOOKUP` 判定 HQ，半成品 NQ `80` / HQ `250`，成品 NQ `200` / HQ `800`。
+- **收藏品成品**（`collectable_final`）：取收藏价值 `c = floor(final_quality / 10)` 与 EXD `CollectablesShopRefine` 比例三元组 `refin = [low, mid, high]`（宇宙任务为 `[50, 60, 85]`）对应的三档阈值 `tier[i] = floor(max_quality * refin[i] / 1000)`：
+  - `c < tier[0]`：`0` 分；
+  - `tier[0] <= c < tier[1]`：`100` 分；
+  - `tier[1] <= c < tier[2]`：`300` 分；
+  - `c >= tier[2]`：按整百分品质比 `pct_int = min(floor(final_quality * 100 / max_quality), 100)` 与步长 `step = floor(300 / (100 - high))` 步进计分：`700 + (pct_int - high) * step`（对 `high = 85`，`step = 20`，覆盖 `700..=1000`）。
+
+所有在线任务评测在输出 JSON 中完整落盘每局的逐炉原始轨迹 `episodes[].crafts[]`（包含 `final_progress`、`final_quality`、`hq_prob`、`hq_rolled`、`mission_elapsed_sec_at_finish`、`gcd_overrun_sec_at_finish` 等字段），计分与模拟彻底解耦，可 100% 离线重算或做规则敏感性分析。
+
+### 2.3 两回同尺评测结构
+
+为了在不修改任何第三方求解器源码的前提下，公平比较“单炉求解能力”与“原生任务调度能力”，宇宙探索采用两回结构，且两回共用同一套 `runner/src/mission/scoring.rs` 计分与阶段返还规则：
+
+- **第 1 回（全员同尺：`(recipe, c)` 单炉扫测 + 离线 Bellman DP）**：
+  1. `bench-runner --mode cosmic-sweep` 对全部 13 个活跃 7.x 求解器，按 `(recipe_id, init_quality, duty_action, c)` 扫测合法充能上限 `c ∈ 0..=C_max`（标准任务 `C_max = total_charges`；三阶段超难取实用单炉上限：`MaterialMiracle` 上限 `4`、`StellarSteadyHand` 上限 `6`），记录每局完工、品质、HQ 概率、耗充能、动画时长与超 GCD 超支时间。同一 `(recipe_id, init_quality, ep_idx)` 跨不同 `c` 共用配对随机流（域前缀 `cosmic-sweep-env-v1:` / `cosmic-sweep-solver-v1:`）。
+  2. `bench-runner --mode cosmic-dp` 将单炉经验样本压缩为精确概率桶（零蒙特卡洛二次方差），在 **`200ms` 离散时间步长**（`DP_TIME_TICK_MS = 200`）上执行倒推 Bellman DP——`standard_live`（`2.2s / 3.2s / 5.0s`）与 `ideal_gcd`（`2.0s / 3.0s / 3.0s`）恰好全是 `200ms` 的整数倍，因此每炉时长**零离散舍入误差**。
+  3. 单次 `cosmic-dp` 同步产出 3 个计时视图（`standard_live`、`standard_live_shadow`、`ideal_gcd`）× 6 种跨炉充能策略：理论最优分配 `dp_optimal`（标准 7 题按 `金星率 > 银星及以上率 > 铜星及以上率 > 均分 > 少用充能` 字典序寻优；三阶段超难按 `期望总分 > S2 率 > S1 率 > 少用充能` 寻优）以及 `passthrough`、`even_cap`、`zero_duty`、`cap_first`、`cap_second` 固定基线。对宏求解器 0 步超时退化场景，DP 同步镜像在线引擎的防空转中止保护。
+- **第 2 回（原生任务调度在线实测）**：
+  - 对在 `hello` 中声明 `capabilities.mission_context: true` 的 Protocol v2 求解器（当前为 `icexiv-*-native-v2`），运行 `bench-runner --mode mission --mission-policy native`，在真实任务状态机上在线接收 `mission_start`、`episode_start.mission_context`、`step.mission_context` 与 `mission_end`，实测其跨炉充能规划、动态补分与限时节奏控制的实际表现，与第 1 回 `dp_optimal` 并列同台对比。
+
+### 2.4 计时模型与影子时钟
+
+| 计时档位 | Buff/功能动作 | 进展/品质/耐久动作 | 每炉 UI 开销 | 说明 |
+| :--- | :---: | :---: | :---: | :--- |
+| `standard_live`（主档） | `2.2s` | `3.2s` | `5.0s` | 贴近国服/国际服实机客户端操作节拍 |
+| `ideal_gcd`（对照档） | `2.0s` | `3.0s` | `3.0s` | 零网络延迟理论下界 |
+| `standard_live_shadow`（影子时钟） | `2.2s` | `3.2s` | `5.0s` + 超支 | 在 `standard_live` 基础上计入思考超 GCD 与炉间重建超支 |
+
+主时钟按整数毫秒精确累加。影子时钟用于量化求解器在限时任务中的实时思考超支折损：
+
+- **`step` 模式**：第 1 步可用思考窗口为 `craft_overhead_sec`（`5.0s`），后续每步可用思考窗口为上一步动作动画时长 `prev_window_sec`（`2.2s` 或 `3.2s`），单步墙钟超出部分 `(step_wall_sec - prev_window_sec).max(0)` 计入 `gcd_overrun_seconds`；对任务内第 2 炉起（`craft_idx > 0`），`episode_start` 准备耗时超出 `craft_overhead_sec` 的部分同样计入超支，并相应扣减首步剩余窗口。
+- **`macro` 模式**：任务内首次遇到新 `(recipe_id, effective_ssh, effective_mm, profile, specialist)` 且 `craft_idx > 0` 时，因充能变化触发缓存未命中的 `solve_macro` 重算耗时超出 `craft_overhead_sec` 的部分计入影子时钟超支。
+- 在三阶段超难任务上，影子时钟独立运行同一套过段延长与倍率状态机——若超支导致未能在原时限内过段，则不会获得后续延长时间与高倍率，折损真实反映在 `realtime_adjusted_mission_score` 与 `standard_live_shadow` 结果中。
+
+### 2.5 16 档 EXD 全正交配装与分层报告
+
+宇宙探索的装备属性由 `dataset/gear_components_7x.json` 从国服 7.55 本地 SqPack EXD 与 XIVAPI v2（100% 数值一致）组件化构建，覆盖 `7.1-7.21`（探求永恒 i720 + 黑星石 i690，白板等价 7.2 革新者橙票）与 `7.3-7.55`（金拇指/雀翎 i750，白板等价 7.4 星际科技橙票）两个时期，形成 **`2 × 2 × 2 × 2 = 16` 档全正交笛卡尔积**：
+
+| 正交因子 | 取值 | EXD 数值定义 |
+| :--- | :--- | :--- |
+| **禁断** | `unm` / `pen` | `unm`：0 魔晶石白板（7.1 `5078/4521/534`，7.3 `5404/4808/550`）；`pen`：同期标准禁断（7.1 中配 `5425/5098/628`，7.3 60 孔满禁断 `5811/5461/649`） |
+| **食药** | `no` / `fp` | 按 EXD `ItemFood` 精确公式 `min(floor(pre_stat * pct / 100), cap)` 计算：7.1 用犎牛牛排 HQ（`+5% 加工≤97, +26% CP≤92`）+ 魔匠药液 HQ（`+6% CP≤27`）；7.3 用椒麻鳗鱼 HQ（`+5% 加工≤115, +26% CP≤100`）+ 魔匠药液 HQ |
+| **专家证** | `ns` / `sp` | 刻木匠之证（`+20 作业 / +20 加工 / +15 CP`），并解锁 `HeartAndSoul`、`CarefulObservation`（×3）、`QuickInnovation` |
+| **1.75× 主手** | `150` / `175` | 采用模型 A（纯 `splendorous_good_bonus` 高品质 1.75× 开关），隔离红球倍率净效应，避免混入跨星球主手白字差异 |
+
+套件保留三个常用别名映射：`era_bis_bare → pen_no_ns_150`、`era_bis → pen_fp_ns_150`、`current_lv100_175tool → pen_fp_ns_175`，并提供预设档组 `core3`、`core4`（`pen_fp_sp_175`, `pen_fp_ns_150`, `pen_no_ns_150`, `unm_fp_sp_150`）与 `full16`。
+
+在 `COSMIC_MISSION_REPORT.md` 中采用分层展示：
+- 当档位数 `> 4`（例如完整 16 档跑测）时，主表聚焦 `core4` 代表档位以保持可读性；
+- 全部 16 档明细写入 `results/cosmic_tables/cosmic_two_pass_overview.csv`，并通过二级章节、跨档位演变图（`fig_c5`）、四因子边际净增益与 `食药 × 专家` 2×2 交互效应表与图（`cosmic_16tier_factor_effects.csv`、`fig_c6`）定量拆解每个配装因子的真实贡献。
+
+---
+
+## 3. 性能调度、增量缓存与公平性保障
+
+批量跑测的公共调度层实现在 `scripts/bench_scheduler.py` 中，兼顾高吞吐与测量不失真：
+
+### 3.1 L2 物理核独占绑定与 30 秒校准门禁
+
+- **禁用 SMT 超线程**：`HostCpuTopology` 读取 `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list` 与 L3 `shared_cpu_list`，仅纳入物理核并按 CCD 分组。
+- **控制面隔离**：在 16 核双 CCD 宿主机上，交互模式默认使用 `12` 核（`CCD0 = [2..7]`、`CCD1 = [8..13]`），保留 `[0, 1, 14, 15]` 给操作系统、桌面与 `bench-runner` 主控进程；过夜模式支持 `14` 核（保留 `[0, 15]`）。
+- **同 CCD 原子分配**：2 线程与 4 线程任务优先在同一 CCD 内分配连续物理核，避免跨 CCD L3 通信抖动；通过 `bench-runner --pin-cores` 在 `pre_exec` 阶段仅对求解器子进程树调用 `sched_setaffinity`，`bench-runner` 本身不挤占求解器核。
+- **30 秒漂移校准门禁**：`scripts/calibrate_core_pinning.py` 在 `dt_7_55_aqueduct_5star` 上对代表性求解器（`icexiv-sh-det-50ms`、`craftimizer-step-50ms`、`craftzero-192`）执行 CCD0 单槽、CCD1 单槽与满载并发三阶段探测，校验 `|drift(step_ms_p50)| < 2.0%`、`|drift(iterations_mean)| < 2.0%`（若上报）和 `|drift(step_ms_p95)| < 5.0%`，并自动给出 `safe_max_cores` 与是否需要 `--homogeneous-ccd` 的建议。
+
+### 3.2 L1 LPT 调度与 L3 Case 级内容哈希增量缓存
+
+- **L1 全局 LPT 调度**：`LptScheduler` 按预估耗时降序（优先消化长尾重负载任务，如 `CraftZero` 高充能 case 与 `Raphael-RS` 独占内存测量任务）在 `(CorePoolAllocator, max_ram_gib)` 双约束下动态派发，无僵硬的 Wave 全局栅栏；对 `raphael-optimal` 等大内存求解器使用 `exclusive_rss = True` 单独运行，避免峰值内存采样互相干扰。
+- **L3 内容哈希增量缓存**：宇宙扫测按单个 `(profile, solver_id, case_key)` 计算 SHA-256 指纹，缓存于 `results/.case_cache/<suite_kind>/<solver_id>/<hash[0..2]>/<hash>.json`（临时文件 + `os.replace` 原子写入，支持 `--prune-cache-days` 清理）。指纹完整纳入：
+  - `cache_format`、`suite_kind`、`runner_bin_sha256`
+  - `solver_id`、`solver_cmd_args`（规范化参数）、`adapter_tree_sha256`（编译二进制直接哈希，脚本/.NET/Python 哈希适配器目录 + 对应上游源码树 + `solvers/manifest.json`）、`model_weights_sha256`
+  - `solver_args`、`threads`、`budget_ms`、`macro_budget_ms`、`max_sims`、`isolate_per_case`、`force_specialist`、`condition_model_override`
+  - `dataset_seed_protocol`、`dataset_timing_models`、完整 `case_payload`（配方与工匠属性 + `max_steps`）、`episodes`、`seed`、`env_salt`、`orb_model_override`、`duty_charge_cap`
+  - 上述任一维度变化均自动失效，确保复现结果与全新重跑完全一致。
+
+### 3.3 异常熔断与客观中立原则
+
+- **`prepare_timeout` 连续 2 次熔断**：在 `cosmic-sweep` 的 `step` 模式下，若同一 case 连续 2 局在 `episode_start` 阶段触及 `prepare_timeout_ms`（如高充能下初始化耗时超过时限），runner 终止该 case 剩余局数的重复重试，将剩余局记为 `outcome = "prepare_timeout"`（`completed = false`，`timeouts = 1`），并**保留 `supported = true` 与完整分母**，避免将运行期超时归类为“不支持”而改变支持子集分母。进程连续 2 次拉起失败同样触发 `spawn_circuit_breaker` 并保留分母。
+- **零改动上游算法与中立披露**：所有适配器仅负责数据格式与动作名转换，不修改任何上游求解器算法逻辑；在报告中如实披露每个求解器的线程数、时间预算、内存上限、版本适用范围以及部分覆盖子集口径，不做主观评价。
