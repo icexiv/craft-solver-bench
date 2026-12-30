@@ -47,6 +47,7 @@ from bench_scheduler import (  # noqa: E402
     estimate_craftzero_oracle_prep_sec,
     format_core_list,
     merge_sweep_cases_to_report,
+    pin_self_to_cores,
 )
 from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_ENV_SALT,
@@ -713,6 +714,16 @@ def main() -> int:
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
 
+    if not args.no_pin:
+        if core_pool.control_logical_cpus:
+            pin_self_to_cores(core_pool.control_logical_cpus)
+        else:
+            print(
+                "[cosmic-sweep-suite] WARN: no dedicated control cores (e.g. 16P full pool); "
+                "skipping scheduler/runner control-core pinning.",
+                flush=True,
+            )
+
     base_env = os.environ.copy()
     for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
         base_env.pop(k, None)
@@ -771,6 +782,8 @@ def main() -> int:
             cmd.append("--isolate-per-recipe")
         if not args.no_pin and cores:
             cmd.extend(["--pin-cores", format_core_list(cores)])
+        if not args.no_pin and core_pool.control_logical_cpus:
+            cmd.extend(["--runner-pin-cores", format_core_list(core_pool.control_logical_cpus)])
 
         try:
             proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)

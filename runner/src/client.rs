@@ -5,8 +5,9 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -106,6 +107,80 @@ pub fn parse_core_list(spec: &str) -> Result<Vec<usize>> {
     Ok(cores)
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+struct CpuSetCopy(libc::cpu_set_t);
+
+#[cfg(target_os = "linux")]
+unsafe impl Send for CpuSetCopy {}
+#[cfg(target_os = "linux")]
+unsafe impl Sync for CpuSetCopy {}
+
+#[cfg(target_os = "linux")]
+static ORIGINAL_AFFINITY: OnceLock<Option<CpuSetCopy>> = OnceLock::new();
+static RUNNER_PINNED: AtomicBool = AtomicBool::new(false);
+
+/// Read the calling thread's current Linux CPU affinity mask.
+#[cfg(target_os = "linux")]
+pub fn get_current_affinity() -> Result<libc::cpu_set_t> {
+    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set)
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error()).context("sched_getaffinity failed");
+    }
+    Ok(set)
+}
+
+/// Apply an explicit Linux CPU affinity mask to the calling thread.
+#[cfg(target_os = "linux")]
+pub fn apply_cpu_affinity(cores: &[usize]) -> Result<()> {
+    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::CPU_ZERO(&mut set);
+        for &c in cores {
+            if c < libc::CPU_SETSIZE as usize {
+                libc::CPU_SET(c, &mut set);
+            }
+        }
+    }
+    let rc = unsafe { libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set) };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("sched_setaffinity failed for cores {cores:?}"));
+    }
+    Ok(())
+}
+
+/// Pin `bench-runner` itself to control-plane cores after snapshotting its original affinity mask.
+/// Child solver processes with `--pin-cores` override this mask; children without `--pin-cores`
+/// automatically restore the original pre-pin mask in `pre_exec`.
+pub fn pin_runner_to_cores(spec: &str) -> Result<Vec<usize>> {
+    let cores = parse_core_list(spec)?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        return Err(anyhow!(
+            "--runner-pin-cores is only supported on Linux (got '{spec}')"
+        ));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = ORIGINAL_AFFINITY.get_or_init(|| get_current_affinity().ok().map(CpuSetCopy));
+        apply_cpu_affinity(&cores)?;
+        RUNNER_PINNED.store(true, Ordering::Release);
+        Ok(cores)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn saved_original_affinity_if_runner_pinned() -> Option<CpuSetCopy> {
+    if !RUNNER_PINNED.load(Ordering::Acquire) {
+        return None;
+    }
+    ORIGINAL_AFFINITY.get().copied().flatten()
+}
+
 /// Manages an NDJSON v1 solver adapter child process with strict timeouts and process-group cleanup.
 pub struct SolverClient {
     child: Child,
@@ -133,6 +208,13 @@ impl SolverClient {
             ));
         }
 
+        #[cfg(target_os = "linux")]
+        let restore_affinity: Option<CpuSetCopy> = if pinned_cores.is_none() {
+            saved_original_affinity_if_runner_pinned()
+        } else {
+            None
+        };
+
         let mut command = Command::new("sh");
         command
             .arg("-c")
@@ -145,8 +227,9 @@ impl SolverClient {
             .stderr(Stdio::piped());
 
         // Put child in its own process group so timeouts/shutdown kill the whole subtree cleanly.
-        // Optionally pin ONLY the child solver process (and its descendants) to `pinned_cores`,
-        // leaving `bench-runner` itself on OS/control cores.
+        // Pin the child solver process to `pinned_cores` if provided; otherwise, if `bench-runner`
+        // itself was pinned via `--runner-pin-cores`, restore the original pre-pin mask so the
+        // child solver is not inadvertently restricted to control cores.
         unsafe {
             command.pre_exec(move || {
                 if libc::setpgid(0, 0) != 0 {
@@ -163,6 +246,15 @@ impl SolverClient {
                     }
                     if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set)
                         != 0
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                } else if let Some(orig) = restore_affinity {
+                    if libc::sched_setaffinity(
+                        0,
+                        std::mem::size_of::<libc::cpu_set_t>(),
+                        &orig.0,
+                    ) != 0
                     {
                         return Err(std::io::Error::last_os_error());
                     }
@@ -190,47 +282,53 @@ impl SolverClient {
             .ok_or_else(|| anyhow!("failed to open child stderr"))?;
 
         let (tx, rx) = mpsc::channel::<std::io::Result<String>>();
-        let stdout_thread = thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) => break, // EOF
-                    Ok(_) => {
-                        if tx.send(Ok(line)).is_err() {
+        let stdout_thread = thread::Builder::new()
+            .name("stdout-reader".to_string())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break, // EOF
+                        Ok(_) => {
+                            if tx.send(Ok(line)).is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
                             break;
                         }
                     }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        break;
-                    }
                 }
-            }
-        });
+            })
+            .context("failed to spawn stdout-reader thread")?;
 
         let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let stderr_tail_clone = Arc::clone(&stderr_tail);
-        let stderr_thread = thread::spawn(move || {
-            let mut reader = BufReader::new(stderr);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        let trimmed = line.trim_end().to_string();
-                        if !trimmed.is_empty()
-                            && let Ok(mut buf) = stderr_tail_clone.lock()
-                        {
-                            if buf.len() >= 32 {
-                                buf.remove(0);
+        let stderr_thread = thread::Builder::new()
+            .name("stderr-reader".to_string())
+            .spawn(move || {
+                let mut reader = BufReader::new(stderr);
+                loop {
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {
+                            let trimmed = line.trim_end().to_string();
+                            if !trimmed.is_empty()
+                                && let Ok(mut buf) = stderr_tail_clone.lock()
+                            {
+                                if buf.len() >= 32 {
+                                    buf.remove(0);
+                                }
+                                buf.push(trimmed);
                             }
-                            buf.push(trimmed);
                         }
                     }
                 }
-            }
-        });
+            })
+            .context("failed to spawn stderr-reader thread")?;
 
         let mut client = Self {
             child,
@@ -549,7 +647,7 @@ impl Drop for SolverClient {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_core_list;
+    use super::*;
 
     #[test]
     fn parse_core_list_valid_and_rejects_huge_or_out_of_bounds_ids() {
@@ -558,5 +656,83 @@ mod tests {
         assert!(parse_core_list("99999").is_err());
         assert!(parse_core_list("5-2").is_err());
         assert!(parse_core_list("").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn cpus_allowed_list_for_self() -> Vec<usize> {
+        let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+        let line = status
+            .lines()
+            .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+            .unwrap()
+            .trim();
+        parse_core_list(line).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runner_pin_cores_isolates_parent_and_restores_or_overrides_child() {
+        let orig_set = get_current_affinity().unwrap();
+        let orig_cores = cpus_allowed_list_for_self();
+        if orig_cores.len() < 2 {
+            return;
+        }
+        let runner_core = orig_cores[0];
+        let child_core = orig_cores[1];
+
+        struct RestoreGuard(libc::cpu_set_t);
+        impl Drop for RestoreGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = libc::sched_setaffinity(
+                        0,
+                        std::mem::size_of::<libc::cpu_set_t>(),
+                        &self.0,
+                    );
+                }
+                RUNNER_PINNED.store(false, Ordering::Release);
+            }
+        }
+        let _guard = RestoreGuard(orig_set);
+
+        pin_runner_to_cores(&runner_core.to_string()).unwrap();
+        assert_eq!(cpus_allowed_list_for_self(), vec![runner_core]);
+
+        // Fake NDJSON adapter that reports its own Cpus_allowed_list in hello.version
+        let fake_cmd = r#"read _line; cpus=$(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status); printf '{"ok":true,"solver_id":"fake","solver_name":"fake","mode":"step","device":"cpu","supported_actions":[],"version":"%s"}\n' "$cpus"; read _line2; printf '{"ok":true}\n'"#;
+
+        // Case 1: explicit --pin-cores overrides runner affinity
+        let cfg_pinned = SolverConfig {
+            cmd: fake_cmd.to_string(),
+            threads: 1,
+            budget_ms: 50,
+            max_sims: None,
+            seed: 42,
+            solver_args: Value::Object(Default::default()),
+            hello_timeout_ms: 5000,
+            pin_cores: Some(child_core.to_string()),
+        };
+        let client_pinned = SolverClient::spawn_and_hello(&cfg_pinned).unwrap();
+        let child_allowed = parse_core_list(&client_pinned.hello.version).unwrap();
+        assert_eq!(child_allowed, vec![child_core]);
+        client_pinned.shutdown();
+        // Parent stays pinned to runner_core
+        assert_eq!(cpus_allowed_list_for_self(), vec![runner_core]);
+
+        // Case 2: --pin-cores unset restores original affinity mask instead of inheriting runner_core
+        let cfg_unpinned = SolverConfig {
+            cmd: fake_cmd.to_string(),
+            threads: 1,
+            budget_ms: 50,
+            max_sims: None,
+            seed: 42,
+            solver_args: Value::Object(Default::default()),
+            hello_timeout_ms: 5000,
+            pin_cores: None,
+        };
+        let client_unpinned = SolverClient::spawn_and_hello(&cfg_unpinned).unwrap();
+        let restored_allowed = parse_core_list(&client_unpinned.hello.version).unwrap();
+        assert_eq!(restored_allowed, orig_cores);
+        client_unpinned.shutdown();
     }
 }

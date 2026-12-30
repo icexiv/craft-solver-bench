@@ -133,6 +133,11 @@ struct Cli {
     #[arg(long)]
     pin_cores: Option<String>,
 
+    /// Optional Linux CPU core list pinned to `bench-runner` itself (control-plane cores).
+    /// Solver child processes still obey `--pin-cores` (or restore the original pre-pin affinity mask if `--pin-cores` is unset).
+    #[arg(long)]
+    runner_pin_cores: Option<String>,
+
     /// Output JSON path
     #[arg(long)]
     out: PathBuf,
@@ -170,7 +175,7 @@ struct Cli {
     hello_timeout_ms: u64,
 
     /// /proc resource polling interval in milliseconds
-    #[arg(long, default_value_t = 15)]
+    #[arg(long, default_value_t = 50)]
     sample_interval_ms: u64,
 
     /// Force specialist status on all recipes (overrides profile specialist flag)
@@ -209,6 +214,11 @@ fn write_json_output<T: serde::Serialize>(out: &PathBuf, report: &T) -> Result<(
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(ref spec) = cli.runner_pin_cores
+        && !spec.trim().is_empty()
+    {
+        bench_runner::client::pin_runner_to_cores(spec)?;
+    }
     let solver_args: Value = serde_json::from_str(&cli.solver_args)
         .with_context(|| format!("invalid JSON for --solver-args: {}", cli.solver_args))?;
 

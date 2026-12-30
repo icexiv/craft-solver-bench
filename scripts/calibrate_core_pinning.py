@@ -8,10 +8,10 @@ concurrent load on `dt_7_55_aqueduct_5star` (or a chosen recipe) across represen
   - craftimizer-step-50ms (2T .NET timed search)
   - craftzero-v2-512 (fixed 512-sim table-free neural MCTS)
 
-Gate thresholds:
-  - |drift(step_ms_p50)| < 2.0%
-  - |drift(iterations_mean)| < 2.0% (when reported by solver)
-  - |drift(step_ms_p95)| < 5.0%
+Gate thresholds (one-sided degradation gates):
+  - drift(step_ms_p50) < +2.0%
+  - drift(iterations_mean) > -2.0% (when reported by solver)
+  - drift(step_ms_p95) < +5.0%
 
 Writes machine-readable calibration results to `results/.host_calibration.json`.
 """
@@ -37,6 +37,7 @@ from bench_scheduler import (  # noqa: E402
     HostCpuTopology,
     default_safe_max_cores,
     format_core_list,
+    pin_self_to_cores,
 )
 from run_cosmic_mission_suite import RUNNER, build_cosmic_solver_catalog  # noqa: E402
 
@@ -52,6 +53,7 @@ def run_probe(
     budget_ms: int,
     threads: int,
     cores: list[int],
+    runner_pin_cores: list[int] | None,
     recipe_id: str,
     episodes: int,
     prepare_timeout_ms: int = 90000,
@@ -98,6 +100,8 @@ def run_probe(
         "--out",
         str(out_path),
     ]
+    if runner_pin_cores:
+        cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
     t0 = time.monotonic()
     try:
         proc = subprocess.run(cmd, cwd=str(BASE), env=env, capture_output=True, text=True)
@@ -107,7 +111,9 @@ def run_probe(
             return {"ok": False, "cores": cores, "wall_s": wall_s, "error": " | ".join(err)}
         rep = json.loads(out_path.read_text(encoding="utf-8"))
         row = rep["per_recipe"][0]
-        raw_iters = row.get("iterations_mean")
+        raw_iters = row.get("iterations")
+        if raw_iters is None:
+            raw_iters = row.get("iterations_mean")
         if raw_iters is None:
             raw_iters = row.get("mean_iterations")
         return {
@@ -137,7 +143,7 @@ def parse_args() -> argparse.Namespace:
     topo = HostCpuTopology.detect()
     ap = argparse.ArgumentParser(description="30-second CCD0 vs CCD1 vs full-load core pinning calibration.")
     ap.add_argument("--recipe", default=DEFAULT_RECIPE, help=f"Expert recipe ID (default: {DEFAULT_RECIPE}).")
-    ap.add_argument("--episodes", type=int, default=3, help="Episodes per probe (default: 3 to fit ~30s).")
+    ap.add_argument("--episodes", type=int, default=8, help="Episodes per probe (default: 8 for low-variance p50/p95).")
     ap.add_argument(
         "--max-cores",
         type=int,
@@ -162,17 +168,19 @@ def main() -> int:
     t_all0 = time.monotonic()
     topo = HostCpuTopology.detect()
     pool = CorePoolAllocator(max_cores=args.max_cores, topo=topo)
+    if pool.control_logical_cpus:
+        pin_self_to_cores(pool.control_logical_cpus)
+    else:
+        print("[calibrate] WARN: no dedicated control cores; skipping control-core pinning.")
     catalog = build_cosmic_solver_catalog(max_cores=args.max_cores, max_ram_gib=14.0)
-
-    ccd0_cores = pool.ccd_pools[0] if len(pool.ccd_pools) >= 1 and pool.ccd_pools[0] else pool.managed_cores
-    ccd1_cores = pool.ccd_pools[1] if len(pool.ccd_pools) >= 2 and pool.ccd_pools[1] else ccd0_cores
 
     probe_ids = [s.strip() for s in args.solvers.split(",") if s.strip()]
     results: dict[str, Any] = {}
 
     print(
         f"[calibrate] host_phys_cores={len(topo.all_physical_cores)} ccds={topo.ccds} | "
-        f"pool={pool.managed_cores} (control={pool.control_cores}) | recipe={args.recipe} ep={args.episodes}"
+        f"pool={pool.managed_cores} (control={pool.control_cores}, ctrl_logical={pool.control_logical_cpus}) | "
+        f"recipe={args.recipe} ep={args.episodes}"
     )
 
     for sid in probe_ids:
@@ -182,8 +190,10 @@ def main() -> int:
         spec = catalog[sid]
         # Use 1T for 1T solvers, 2T for Craftimizer/CraftZero (ssh=0) during calibration
         req_t = 1 if spec.threads == 1 else 2
-        c0 = ccd0_cores[:req_t]
-        c1 = ccd1_cores[:req_t]
+        probe_pool_a = CorePoolAllocator(max_cores=args.max_cores, topo=topo)
+        c0 = probe_pool_a.try_allocate(req_t, prefer_ccd=0) or pool.managed_cores[:req_t]
+        probe_pool_b = CorePoolAllocator(max_cores=args.max_cores, topo=topo)
+        c1 = probe_pool_b.try_allocate(req_t, prefer_ccd=1 if len(pool.ccd_pools) >= 2 else 0) or c0
 
         print(f"\n=== Calibrating {sid} ({req_t}T, budget={spec.budget_ms}ms) ===")
         pa = run_probe(
@@ -192,6 +202,7 @@ def main() -> int:
             budget_ms=spec.budget_ms,
             threads=req_t,
             cores=c0,
+            runner_pin_cores=pool.control_logical_cpus,
             recipe_id=args.recipe,
             episodes=args.episodes,
             prepare_timeout_ms=spec.prepare_timeout_ms,
@@ -203,6 +214,7 @@ def main() -> int:
             budget_ms=spec.budget_ms,
             threads=req_t,
             cores=c1,
+            runner_pin_cores=pool.control_logical_cpus,
             recipe_id=args.recipe,
             episodes=args.episodes,
             prepare_timeout_ms=spec.prepare_timeout_ms,
@@ -230,6 +242,7 @@ def main() -> int:
                     budget_ms=spec.budget_ms,
                     threads=req_t,
                     cores=slot,
+                    runner_pin_cores=pool.control_logical_cpus,
                     recipe_id=args.recipe,
                     episodes=args.episodes,
                     prepare_timeout_ms=spec.prepare_timeout_ms,
@@ -259,7 +272,8 @@ def main() -> int:
         load_iter_med = statistics.median(ok_c_iters) if ok_c_iters else None
         if base_iter is not None and base_iter > 0.0 and load_iter_med is not None:
             load_iter_drift: float | None = pct_drift(load_iter_med, base_iter)
-            passed_iter = abs(load_iter_drift) < 2.0
+            # One-sided degradation gate: only a drop > 2% signals search-throughput contention
+            passed_iter = load_iter_drift > -2.0
         else:
             load_iter_drift = None
             passed_iter = True
@@ -267,8 +281,9 @@ def main() -> int:
         ccd_p50_drift = pct_drift(ccd1_p50, base_p50)
         load_p50_drift = pct_drift(load_p50_med, base_p50)
         load_p95_drift = pct_drift(load_p95_med, base_p95)
-        passed_p50 = probes_ok and abs(load_p50_drift) < 2.0
-        passed_p95 = probes_ok and abs(load_p95_drift) < 5.0
+        # One-sided degradation gates: faster-than-baseline negative drift is never congestion
+        passed_p50 = probes_ok and load_p50_drift < 2.0
+        passed_p95 = probes_ok and load_p95_drift < 5.0
         gate_passed = probes_ok and passed_p50 and passed_p95 and passed_iter
 
         iter_note = f" iter_drift={load_iter_drift:+.2f}%" if load_iter_drift is not None else ""

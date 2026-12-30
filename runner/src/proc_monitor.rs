@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
 use std::fs;
+use std::io::Read;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -141,8 +143,138 @@ pub fn clock_ticks_per_sec() -> f64 {
     if hz > 0 { hz as f64 } else { 100.0 }
 }
 
-/// Snapshot the entire live process tree rooted at `root_pid` by reading `/proc`.
-pub fn sample_process_tree(root_pid: u32) -> TreeSnapshot {
+/// Probe once whether the running kernel exposes `/proc/<pid>/task/<tid>/children`
+/// (`CONFIG_PROC_CHILDREN=y`). Older kernels without it fall back to full `/proc` scanning.
+fn has_proc_children_support() -> bool {
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            let tid = unsafe { libc::syscall(libc::SYS_gettid) };
+            if tid > 0 {
+                let p = format!("/proc/self/task/{tid}/children");
+                return std::path::Path::new(&p).exists();
+            }
+            false
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    })
+}
+
+fn read_file_into(path: &str, buf: &mut String) -> std::io::Result<()> {
+    let mut f = fs::File::open(path)?;
+    buf.clear();
+    f.read_to_string(buf)?;
+    Ok(())
+}
+
+fn push_children_from_file(
+    path: &str,
+    buf: &mut String,
+    visited: &mut Vec<u32>,
+    queue: &mut VecDeque<u32>,
+) -> std::io::Result<()> {
+    read_file_into(path, buf)?;
+    for tok in buf.split_whitespace() {
+        if let Ok(cid) = tok.parse::<u32>()
+            && !visited.contains(&cid)
+        {
+            visited.push(cid);
+            queue.push_back(cid);
+        }
+    }
+    Ok(())
+}
+
+/// Fast O(subtree_size) process-tree snapshot via `/proc/<pid>/task/*/children`.
+pub fn sample_process_tree_fast(root_pid: u32) -> TreeSnapshot {
+    let mut visited: Vec<u32> = Vec::with_capacity(8);
+    let mut queue: VecDeque<u32> = VecDeque::with_capacity(8);
+    let mut path_buf = String::with_capacity(64);
+    let mut content_buf = String::with_capacity(2048);
+
+    visited.push(root_pid);
+    queue.push_back(root_pid);
+
+    let mut snap = TreeSnapshot::default();
+
+    while let Some(pid) = queue.pop_front() {
+        path_buf.clear();
+        let _ = write!(&mut path_buf, "/proc/{pid}/stat");
+        if read_file_into(&path_buf, &mut content_buf).is_err() {
+            if pid == root_pid {
+                return TreeSnapshot::default();
+            }
+            continue;
+        }
+        let Some(st) = parse_proc_stat(&content_buf) else {
+            if pid == root_pid {
+                return TreeSnapshot::default();
+            }
+            continue;
+        };
+
+        snap.alive = true;
+        snap.process_count += 1;
+        snap.total_cpu_ticks = snap
+            .total_cpu_ticks
+            .saturating_add(st.utime)
+            .saturating_add(st.stime)
+            .saturating_add(st.cutime)
+            .saturating_add(st.cstime);
+
+        let mut threads: u32 = 1;
+        path_buf.clear();
+        let _ = write!(&mut path_buf, "/proc/{pid}/status");
+        if read_file_into(&path_buf, &mut content_buf).is_ok() {
+            let (rss, hwm, t) = parse_proc_status(&content_buf);
+            snap.total_rss_kib = snap.total_rss_kib.saturating_add(rss);
+            snap.total_hwm_kib = snap.total_hwm_kib.saturating_add(hwm);
+            snap.total_threads = snap.total_threads.saturating_add(t);
+            threads = t;
+        }
+
+        // Fast path for single-threaded processes: avoid `read_dir("/proc/{pid}/task")`.
+        let mut children_read = false;
+        if threads <= 1 {
+            path_buf.clear();
+            let _ = write!(&mut path_buf, "/proc/{pid}/task/{pid}/children");
+            if push_children_from_file(&path_buf, &mut content_buf, &mut visited, &mut queue).is_ok()
+            {
+                children_read = true;
+            }
+        }
+        if !children_read {
+            path_buf.clear();
+            let _ = write!(&mut path_buf, "/proc/{pid}/task");
+            if let Ok(entries) = fs::read_dir(&path_buf) {
+                let mut child_path = String::with_capacity(64);
+                for entry in entries.flatten() {
+                    let tid_os = entry.file_name();
+                    let Some(tid_str) = tid_os.to_str() else {
+                        continue;
+                    };
+                    child_path.clear();
+                    let _ = write!(&mut child_path, "/proc/{pid}/task/{tid_str}/children");
+                    let _ = push_children_from_file(
+                        &child_path,
+                        &mut content_buf,
+                        &mut visited,
+                        &mut queue,
+                    );
+                }
+            }
+        }
+    }
+
+    snap
+}
+
+/// Fallback full `/proc` scan used only on kernels without `CONFIG_PROC_CHILDREN`.
+pub fn sample_process_tree_full_scan(root_pid: u32) -> TreeSnapshot {
     let Ok(entries) = fs::read_dir("/proc") else {
         return TreeSnapshot::default();
     };
@@ -211,6 +343,16 @@ pub fn sample_process_tree(root_pid: u32) -> TreeSnapshot {
     }
 
     snap
+}
+
+/// Snapshot the entire live process tree rooted at `root_pid` by reading `/proc`.
+/// Uses O(subtree_size) traversal via `/proc/<pid>/task/*/children` when supported by the kernel.
+pub fn sample_process_tree(root_pid: u32) -> TreeSnapshot {
+    if has_proc_children_support() {
+        sample_process_tree_fast(root_pid)
+    } else {
+        sample_process_tree_full_scan(root_pid)
+    }
 }
 
 /// Resource metrics aggregated over one recipe evaluation window.
@@ -333,7 +475,9 @@ impl ProcWindowMonitor {
         let shared_clone = Arc::clone(&shared);
         let interval = Duration::from_millis(interval_ms.max(1));
 
-        let handle = thread::spawn(move || {
+        let handle = thread::Builder::new()
+            .name("proc-monitor".to_string())
+            .spawn(move || {
             let (lock, cvar) = &*shared_clone;
             loop {
                 {
@@ -361,7 +505,8 @@ impl ProcWindowMonitor {
                     guard.accum.record(snap);
                 }
             }
-        });
+        })
+        .expect("failed to spawn proc-monitor thread");
 
         Self {
             root_pid: root_pid_atomic,
@@ -482,5 +627,79 @@ impl Drop for ProcWindowMonitor {
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn sample_process_tree_fast_matches_full_scan_single_process() {
+        let mut child = Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .expect("spawn single sleep process");
+        let pid = child.id();
+        let fast = sample_process_tree_fast(pid);
+        let full = sample_process_tree_full_scan(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert!(fast.alive);
+        assert!(full.alive);
+        assert_eq!(fast.process_count, 1);
+        assert_eq!(fast.process_count, full.process_count);
+        assert!(fast.total_rss_kib > 0);
+        assert!(fast.total_hwm_kib >= fast.total_rss_kib);
+        assert_eq!(fast.total_threads, full.total_threads);
+        assert!(full.total_cpu_ticks >= fast.total_cpu_ticks);
+    }
+
+    #[test]
+    fn sample_process_tree_fast_matches_full_scan_with_children() {
+        if !has_proc_children_support() {
+            return;
+        }
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg("sleep 5 & sleep 5 & wait")
+            .spawn()
+            .expect("spawn shell with children");
+        let root_pid = child.id();
+
+        // Wait briefly for both background sleeps to spawn
+        let mut fast = TreeSnapshot::default();
+        let mut full = TreeSnapshot::default();
+        for _ in 0..40 {
+            fast = sample_process_tree_fast(root_pid);
+            if fast.process_count >= 3 {
+                full = sample_process_tree_full_scan(root_pid);
+                if full.process_count == fast.process_count {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        // Clean up process subtree
+        let _ = Command::new("pkill")
+            .arg("-P")
+            .arg(root_pid.to_string())
+            .status();
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert!(fast.alive && full.alive);
+        assert!(
+            fast.process_count >= 3,
+            "expected >= 3 processes in subtree, got {}",
+            fast.process_count
+        );
+        assert_eq!(fast.process_count, full.process_count);
+        assert!(fast.total_rss_kib > 0 && full.total_rss_kib > 0);
+        assert!(fast.total_hwm_kib > 0 && full.total_hwm_kib > 0);
+        assert_eq!(fast.total_threads, full.total_threads);
     }
 }

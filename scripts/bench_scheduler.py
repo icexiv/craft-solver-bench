@@ -43,11 +43,13 @@ class HostCpuTopology:
     ccds: list[list[int]]
     all_physical_cores: list[int]
     total_logical_cpus: int
+    siblings_by_phys: dict[int, list[int]] = field(default_factory=dict)
 
     @classmethod
     def detect(cls) -> "HostCpuTopology":
         sys_cpu = Path("/sys/devices/system/cpu")
         physical_by_l3: dict[str, list[int]] = {}
+        siblings_by_phys: dict[int, list[int]] = {}
         seen_physical: set[int] = set()
         logical_count = os.cpu_count() or 1
 
@@ -59,15 +61,20 @@ class HostCpuTopology:
             for p in cpu_dirs:
                 cid = int(p.name[3:])
                 sib_file = p / "topology/thread_siblings_list"
+                sibs = [cid]
                 if sib_file.is_file():
                     raw = sib_file.read_text(encoding="utf-8", errors="ignore").strip()
-                    first_sib = _parse_cpu_list(raw)[0]
+                    parsed_sibs = _parse_cpu_list(raw)
+                    if parsed_sibs:
+                        sibs = parsed_sibs
+                    first_sib = sibs[0]
                     if first_sib != cid:
                         # Skip SMT sibling
                         continue
                 if cid in seen_physical:
                     continue
                 seen_physical.add(cid)
+                siblings_by_phys[cid] = sibs
 
                 l3_file = p / "cache/index3/shared_cpu_list"
                 if l3_file.is_file():
@@ -78,11 +85,21 @@ class HostCpuTopology:
 
         if not seen_physical:
             phys = list(range(max(1, logical_count // 2)))
-            return cls(ccds=[phys], all_physical_cores=phys, total_logical_cpus=logical_count)
+            return cls(
+                ccds=[phys],
+                all_physical_cores=phys,
+                total_logical_cpus=logical_count,
+                siblings_by_phys={c: [c] for c in phys},
+            )
 
         ccds = sorted((sorted(cores) for cores in physical_by_l3.values()), key=lambda xs: xs[0])
         all_phys = sorted(seen_physical)
-        return cls(ccds=ccds, all_physical_cores=all_phys, total_logical_cpus=logical_count)
+        return cls(
+            ccds=ccds,
+            all_physical_cores=all_phys,
+            total_logical_cpus=logical_count,
+            siblings_by_phys=siblings_by_phys,
+        )
 
 
 def _parse_cpu_list(spec: str) -> list[int]:
@@ -103,6 +120,17 @@ def format_core_list(cores: list[int]) -> str:
     return ",".join(str(c) for c in sorted(cores))
 
 
+def pin_self_to_cores(cores: list[int]) -> bool:
+    """Bind current Python scheduler process (and threads spawned afterwards) to control CPUs."""
+    if not cores or not hasattr(os, "sched_setaffinity"):
+        return False
+    try:
+        os.sched_setaffinity(0, set(cores))
+        return True
+    except OSError:
+        return False
+
+
 def default_safe_max_cores(topo: HostCpuTopology | None = None) -> int:
     """Default interactive physical-core budget: 12 on 16-core dual-CCD 9950X3D2."""
     t = topo or HostCpuTopology.detect()
@@ -118,10 +146,14 @@ class CorePoolAllocator:
     """CCD-aware exclusive physical-core allocator (strictly zero SMT siblings).
 
     On 16C dual-CCD (e.g. 9950X3D2: CCD0=[0..7], CCD1=[8..15]):
-      - max_cores=12 (interactive default): CCD0=[2,3,4,5,6,7], CCD1=[8,9,10,11,12,13],
+      - max_cores=12 (interactive default): CCD0=[2..7], CCD1=[8..13],
         reserving [0,1,14,15] for desktop / OS / bench-runner control plane.
-      - max_cores=14 (overnight): CCD0=[1..7], CCD1=[8..14], reserving [0,15].
-      - 2T / 4T allocations are always contiguous within a single CCD (never split across CCDs).
+      - max_cores=14 (interactive asymmetric 6+8): CCD0=[2..7], CCD1=[8..15],
+        reserving [0,1] on CCD0 (zero cross-CCD control traffic; 7x2T or 3x4T+2x1T).
+      - max_cores=15 (overnight asymmetric 7+8): CCD0=[1..7], CCD1=[8..15],
+        reserving [0] for IRQ0 / OS / bench-runner (never allocates core 0 to solvers).
+      - max_cores=16 (deterministic throughput 8+8): CCD0=[0..7], CCD1=[8..15], control=[].
+      - Opposite-ends packing: 4T/2T prefer CCD1 aligned left-to-right; 1T fills CCD0 orphan/right end first.
     """
 
     def __init__(
@@ -141,13 +173,17 @@ class CorePoolAllocator:
             if budget == 12:
                 ccd_pools = [c0[2:8], c1[0:6]]  # [2..7] + [8..13], reserving 0,1,14,15
             elif budget == 14:
-                ccd_pools = [c0[1:8], c1[0:7]]  # [1..7] + [8..14], reserving 0,15
+                ccd_pools = [c0[2:8], c1[0:8]]  # 6+8 asymmetric: [2..7] + [8..15], reserving 0,1
+            elif budget == 15:
+                ccd_pools = [c0[1:8], c1[0:8]]  # 7+8 asymmetric: [1..7] + [8..15], reserving 0
+            elif budget == 16:
+                ccd_pools = [c0[0:8], c1[0:8]]  # 8+8 deterministic pool, control=[]
             else:
-                half0 = min(8, (budget + 1) // 2)
-                half1 = min(8, budget - half0)
-                # Prefer skipping core 0 on CCD0 and tail cores on CCD1
-                start0 = max(0, 8 - half0)
-                ccd_pools = [c0[start0 : start0 + half0], c1[0:half1]]
+                # For any other budget < 16, prefer CCD1 and high-end of CCD0, never assigning core 0.
+                half1 = min(8, (budget + 1) // 2)
+                half0 = min(7, budget - half1)
+                start0 = max(1, 8 - half0)
+                ccd_pools = [c0[start0:8], c1[0:half1]]
         else:
             rem = budget
             for ccd in self.topo.ccds:
@@ -168,6 +204,14 @@ class CorePoolAllocator:
         self.managed_cores: list[int] = sorted(c for p in ccd_pools for c in p)
         managed_set = set(self.managed_cores)
         self.control_cores: list[int] = [c for c in self.topo.all_physical_cores if c not in managed_set]
+        # Control physical cores plus their SMT siblings: 100% disjoint from solver physical cores & SMT siblings.
+        self.control_logical_cpus: list[int] = sorted(
+            {
+                sib
+                for phys in self.control_cores
+                for sib in (self.topo.siblings_by_phys.get(phys) or [phys])
+            }
+        )
         self._busy: set[int] = set()
         self._lock = threading.Lock()
 
@@ -178,17 +222,47 @@ class CorePoolAllocator:
     def try_allocate(self, req_cores: int, prefer_ccd: int | None = None) -> list[int] | None:
         req = max(1, req_cores)
         with self._lock:
-            ccd_order = list(range(len(self.ccd_pools)))
-            if prefer_ccd is not None and 0 <= prefer_ccd < len(self.ccd_pools):
-                ccd_order.remove(prefer_ccd)
-                ccd_order.insert(0, prefer_ccd)
+            n_ccds = len(self.ccd_pools)
+            if prefer_ccd is not None and 0 <= prefer_ccd < n_ccds:
+                ccd_order = [prefer_ccd] + [i for i in range(n_ccds) if i != prefer_ccd]
             elif req == 1:
-                # Balance 1T allocations across CCDs (pick CCD with more free cores first)
-                ccd_order.sort(
-                    key=lambda idx: -sum(1 for c in self.ccd_pools[idx] if c not in self._busy)
-                )
+                # 1T opposite-ends packing: fill CCD0 first (orphan odd core, then right-to-left)
+                # so CCD1's 8-core pure block stays intact for 4T/2T slots.
+                ccd_order = list(range(n_ccds))
+            else:
+                # 2T/4T prefer CCD1 (8C pure compute domain) first, left-to-right aligned.
+                ccd_order = list(reversed(range(n_ccds)))
 
-            # First try contiguous same-CCD block (required for 2T/4T to avoid cross-CCD L3 traffic)
+            if req == 1:
+                for idx in ccd_order:
+                    pool = self.ccd_pools[idx]
+                    if not pool:
+                        continue
+                    # Consume odd-aligned leading orphan core first (e.g. core 1 in 15P [1..7])
+                    if len(pool) % 2 == 1 and pool[0] % 2 == 1 and pool[0] not in self._busy:
+                        self._busy.add(pool[0])
+                        return [pool[0]]
+                    for c in reversed(pool):
+                        if c not in self._busy:
+                            self._busy.add(c)
+                            return [c]
+                return None
+
+            # Pass 1: req-aligned contiguous same-CCD block (e.g. [8..11], [12..15], [4..7] for 4T;
+            # [8,9],[10,11],[12,13],[14,15],[2,3],[4,5],[6,7] for 2T)
+            if req in (2, 4):
+                for idx in ccd_order:
+                    pool = self.ccd_pools[idx]
+                    for i in range(0, len(pool) - req + 1):
+                        start_c = pool[i]
+                        if start_c % req != 0:
+                            continue
+                        cand = pool[i : i + req]
+                        if cand[-1] - cand[0] == req - 1 and all(c not in self._busy for c in cand):
+                            self._busy.update(cand)
+                            return list(cand)
+
+            # Pass 2: any contiguous same-CCD block (left-to-right)
             for idx in ccd_order:
                 pool = self.ccd_pools[idx]
                 free_run: list[int] = []
@@ -201,7 +275,7 @@ class CorePoolAllocator:
                     else:
                         free_run.clear()
 
-            # Fallback within a single CCD (non-contiguous free cores on the same CCD)
+            # Pass 3: non-contiguous free cores within a single CCD
             for idx in ccd_order:
                 free_in_ccd = [c for c in self.ccd_pools[idx] if c not in self._busy]
                 if len(free_in_ccd) >= req:
@@ -209,7 +283,7 @@ class CorePoolAllocator:
                     self._busy.update(chosen)
                     return chosen
 
-            # Last resort when req > largest single CCD size (e.g. small host)
+            # Pass 4: last resort when req > largest single CCD size (e.g. small host)
             if all(len(p) < req for p in self.ccd_pools):
                 all_free = [c for c in self.managed_cores if c not in self._busy]
                 if len(all_free) >= req:
@@ -295,6 +369,8 @@ class ContentHasher:
             self._file_cache[resolved] = digest
         return digest
 
+    _SKIP_DIRS = frozenset({"target", "bin", "obj", "__pycache__", ".git", ".venv", "node_modules"})
+
     def sha256_tree(self, paths: list[Path]) -> str:
         key = "|".join(str(p.resolve()) for p in paths)
         with self._lock:
@@ -303,20 +379,18 @@ class ContentHasher:
                 return cached
 
         files: list[Path] = []
+        skip_dirs = self._SKIP_DIRS
         for p in paths:
             if p.is_file():
                 files.append(p)
             elif p.is_dir():
-                for child in sorted(p.rglob("*")):
-                    if not child.is_file():
-                        continue
-                    rel_parts = child.relative_to(p).parts
-                    if any(
-                        part in ("target", "bin", "obj", "__pycache__", ".git", ".venv", "node_modules")
-                        for part in rel_parts
-                    ):
-                        continue
-                    files.append(child)
+                for root, dirnames, filenames in os.walk(p):
+                    dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+                    root_path = Path(root)
+                    for fname in sorted(filenames):
+                        fpath = root_path / fname
+                        if fpath.is_file():
+                            files.append(fpath)
 
         h = hashlib.sha256()
         for f in sorted(set(files), key=lambda x: str(x)):
@@ -469,16 +543,21 @@ class CaseCache:
         if not self.enabled:
             return None
         path = self.entry_path(suite_kind, solver_id, digest)
-        if not path.is_file() or path.stat().st_size == 0:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        if st.st_size == 0:
             return None
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and data.get("cache_hash") == digest and "case_result" in data:
-                # Touch mtime lazily for LRU pruning accuracy
-                try:
-                    os.utime(path, None)
-                except OSError:
-                    pass
+                # Lazy mtime touch (>24h stale) for LRU pruning without hot inode dirtying
+                if (time.time() - st.st_mtime) > 86400.0:
+                    try:
+                        os.utime(path, None)
+                    except OSError:
+                        pass
                 return data["case_result"]
         except (OSError, json.JSONDecodeError):
             return None

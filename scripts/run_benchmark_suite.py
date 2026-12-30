@@ -80,6 +80,7 @@ from bench_scheduler import (  # noqa: E402
     HostCpuTopology,
     default_safe_max_cores,
     format_core_list,
+    pin_self_to_cores,
 )
 
 
@@ -414,6 +415,7 @@ def build_runner_cmd(
     profile: str = "era_bis",
     only_recipes: list[str] | None = None,
     pin_cores: list[int] | None = None,
+    runner_pin_cores: list[int] | None = None,
 ) -> list[str]:
     cmd = [
         str(RUNNER),
@@ -443,6 +445,8 @@ def build_runner_cmd(
         cmd.extend(["--max-sims", str(spec.max_sims)])
     if pin_cores:
         cmd.extend(["--pin-cores", format_core_list(pin_cores)])
+    if runner_pin_cores:
+        cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
     return cmd
 
 
@@ -754,6 +758,7 @@ def execute_single_job(
 
         print(f"[START] {job.job_key} (recipes={len(job.recipe_ids)}, orb={job.orb_model_override})", flush=True)
         log_path = log_dir / f"{job.job_key}.log"
+        ctrl_cores = core_pool.control_logical_cpus if core_pool is not None else None
         _, rc, dt = _run_with_pin(
             lambda pin: build_runner_cmd(
                 job.spec,
@@ -766,6 +771,7 @@ def execute_single_job(
                 profile=profile,
                 only_recipes=job.recipe_ids if is_subset else None,
                 pin_cores=pin,
+                runner_pin_cores=ctrl_cores,
             ),
             job.job_key,
             log_path,
@@ -808,6 +814,7 @@ def execute_single_job(
         flush=True,
     )
     t0 = time.monotonic()
+    ctrl_cores = core_pool.control_logical_cpus if core_pool is not None else None
     with concurrent.futures.ThreadPoolExecutor(max_workers=shard_workers) as ex:
         futs: dict[concurrent.futures.Future[tuple[str, int, float]], tuple[int, Path]] = {}
         for i, ids in enumerate(shards):
@@ -826,6 +833,7 @@ def execute_single_job(
                     profile=profile,
                     only_recipes=ids,
                     pin_cores=pin,
+                    runner_pin_cores=ctrl_cores,
                 ),
                 f"{job.job_key}#s{i}",
                 lp,
@@ -1212,6 +1220,15 @@ def main(argv: list[str] | None = None) -> int:
         log_dir.mkdir(parents=True, exist_ok=True)
 
     core_pool = None if args.no_pin else CorePoolAllocator(max_cores=args.max_cores, topo=HostCpuTopology.detect())
+    if core_pool is not None and not args.dry_run:
+        if core_pool.control_logical_cpus:
+            pin_self_to_cores(core_pool.control_logical_cpus)
+        else:
+            print(
+                "[WARN] core_pool has no dedicated control cores (e.g. 16P full pool); "
+                "skipping scheduler/runner control-core pinning.",
+                flush=True,
+            )
     t0 = time.monotonic()
     for wave_name, concurrency, jobs in waves:
         run_wave_jobs(

@@ -34,6 +34,7 @@ from bench_scheduler import (  # noqa: E402
     WorkUnit,
     default_safe_max_cores,
     format_core_list,
+    pin_self_to_cores,
 )
 from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_ENV_SALT,
@@ -293,6 +294,16 @@ def main() -> int:
     if not RUNNER.is_file():
         raise SystemExit(f"ERROR: bench-runner not found at {RUNNER}; build runner release first")
 
+    if not args.no_pin:
+        if allocator.control_logical_cpus:
+            pin_self_to_cores(allocator.control_logical_cpus)
+        else:
+            print(
+                "[Pass2 Native] WARN: no dedicated control cores (e.g. 16P full pool); "
+                "skipping scheduler/runner control-core pinning.",
+                flush=True,
+            )
+
     stop_event = threading.Event()
     active_procs: set[subprocess.Popen[bytes]] = set()
     procs_lock = threading.Lock()
@@ -360,6 +371,8 @@ def main() -> int:
             cmd.extend(["--only-missions", args.only_missions])
         if not args.no_pin and pinned_cores:
             cmd.extend(["--pin-cores", format_core_list(pinned_cores)])
+        if not args.no_pin and allocator.control_logical_cpus:
+            cmd.extend(["--runner-pin-cores", format_core_list(allocator.control_logical_cpus)])
 
         base_env = os.environ.copy()
         for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
