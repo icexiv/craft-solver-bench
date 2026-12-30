@@ -1,34 +1,34 @@
 ﻿section,solver_id,solver_label,scope,n_items,dataset_pct,community_pct,delta_comm_minus_ds_pp,ci_lo,ci_hi,verdict_or_note,dataset_steps,community_steps,max_steps_hits
-orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),expert,11,93.27,93.09,-0.18,-0.91,0.55,无显著差异,,,
-orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),overall,45,97.61,98.31,0.70,0.04,1.51,社区更高（显著）,,,
-orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),expert,11,91.82,92.18,0.36,-0.73,1.64,无显著差异,,,
-orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),overall,45,97.26,98.01,0.76,0.12,1.54,社区更高（显著）,,,
-orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),expert,11,90.91,91.64,0.73,-0.18,1.82,无显著差异,,,
-orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),overall,45,96.96,97.88,0.92,0.27,1.73,社区更高（显著）,,,
-orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),expert,11,86.73,86.18,-0.55,-1.64,0.00,无显著差异,,,
-orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),overall,45,94.46,96.18,1.72,0.43,3.30,社区更高（显著）,,,
-orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,expert,11,62.91,59.27,-3.64,-6.00,-1.09,校准更高（显著）,,,
-orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,overall,45,86.27,88.86,2.59,-0.03,5.85,无显著差异,,,
-orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,expert,11,96.73,96.91,0.18,0.00,0.55,无显著差异,,,
-orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,overall,45,98.01,99.10,1.08,0.27,2.16,社区更高（显著）,,,
-orb_sensitivity,craftzero-192,CraftZero 192,expert,11,89.27,89.27,0.00,-1.45,1.27,无显著差异,,,
-orb_sensitivity,craftzero-192,CraftZero 192,overall,45,95.67,96.56,0.89,0.06,1.90,社区更高（显著）,,,
-orb_sensitivity,artisan-expert,Artisan Expert,expert,5,47.20,43.60,-3.60,-8.40,0.40,无显著差异,,,
-orb_sensitivity,artisan-expert,Artisan Expert,overall,5,47.20,43.60,-3.60,-8.40,0.40,无显著差异,,,
+orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),expert,11,93.05,92.91,-0.14,-0.95,0.77,无显著差异,,,
+orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),overall,45,97.56,98.27,0.71,0.04,1.51,社区更高（显著）,,,
+orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),expert,11,92.86,92.59,-0.27,-0.86,0.32,无显著差异,,,
+orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),overall,45,97.51,98.11,0.60,0.02,1.36,社区更高（显著）,,,
+orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),expert,11,91.68,92.27,0.59,-0.14,1.68,无显著差异,,,
+orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),overall,45,97.15,98.04,0.89,0.24,1.67,社区更高（显著）,,,
+orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),expert,11,86.05,85.73,-0.32,-0.95,0.00,无显著差异,,,
+orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),overall,45,94.29,96.07,1.77,0.52,3.33,社区更高（显著）,,,
+orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,expert,11,59.59,59.50,-0.09,-3.09,2.41,无显著差异,,,
+orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,overall,45,85.46,88.91,3.46,0.99,6.61,社区更高（显著）,,,
+orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,expert,11,96.23,96.32,0.09,0.00,0.27,无显著差异,,,
+orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,overall,45,97.89,98.95,1.06,0.24,2.15,社区更高（显著）,,,
+orb_sensitivity,craftzero-192,CraftZero 192,expert,11,88.45,88.95,0.50,-0.32,1.50,无显著差异,,,
+orb_sensitivity,craftzero-192,CraftZero 192,overall,45,95.47,96.49,1.01,0.22,1.98,社区更高（显著）,,,
+orb_sensitivity,artisan-expert,Artisan Expert,expert,5,45.20,42.50,-2.70,-5.40,-1.10,校准更高（显著）,,,
+orb_sensitivity,artisan-expert,Artisan Expert,overall,5,45.20,42.50,-2.70,-5.40,-1.10,校准更高（显著）,,,
 orb_sensitivity,artisan-standard,Artisan Standard,overall,34,91.37,98.53,7.16,2.55,13.04,社区更高（显著）,,,
 orb_sensitivity,raphael-optimal,Raphael-RS Optimal,expert,11,0.00,0.00,0.00,0.00,0.00,无显著差异,,,
 orb_sensitivity,raphael-optimal,Raphael-RS Optimal,overall,45,62.30,64.81,2.52,0.67,4.74,社区更高（显著）,,,
-waterway_200ep,artisan-expert,Artisan Expert,dt_7_55_aqueduct_5star:dataset,200,32.00,,,25.93,38.75,Wilson 95% CI (comp=99.5%),61.54,,0
-waterway_200ep,artisan-expert,Artisan Expert,dt_7_55_aqueduct_5star:community,200,,23.00,,17.71,29.31,Wilson 95% CI (comp=100.0%),,60.22,0
-waterway_200ep,craftzero-192,CraftZero 192,dt_7_55_aqueduct_5star:dataset,200,95.50,,,91.67,97.61,Wilson 95% CI (comp=100.0%),64.03,,0
-waterway_200ep,craftzero-192,CraftZero 192,dt_7_55_aqueduct_5star:community,200,,95.00,,91.04,97.26,Wilson 95% CI (comp=100.0%),,64.41,0
-waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),63.33,,0
-waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:community,200,,96.00,,92.31,97.96,Wilson 95% CI (comp=99.5%),,65.47,0
+waterway_200ep,artisan-expert,Artisan Expert,dt_7_55_aqueduct_5star:dataset,200,29.00,,,23.15,35.64,Wilson 95% CI (comp=99.5%),60.45,,0
+waterway_200ep,artisan-expert,Artisan Expert,dt_7_55_aqueduct_5star:community,200,,21.00,,15.93,27.16,Wilson 95% CI (comp=99.0%),,60.19,0
+waterway_200ep,craftzero-192,CraftZero 192,dt_7_55_aqueduct_5star:dataset,200,96.50,,,92.95,98.29,Wilson 95% CI (comp=100.0%),63.60,,0
+waterway_200ep,craftzero-192,CraftZero 192,dt_7_55_aqueduct_5star:community,200,,95.00,,91.04,97.26,Wilson 95% CI (comp=100.0%),,64.54,0
+waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:dataset,200,96.00,,,92.31,97.96,Wilson 95% CI (comp=99.5%),63.34,,0
+waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:community,200,,95.00,,91.04,97.26,Wilson 95% CI (comp=100.0%),,65.95,0
 waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),63.85,,0
 waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),dt_7_55_aqueduct_5star:community,200,,94.00,,89.81,96.53,Wilson 95% CI (comp=100.0%),,65.86,0
-waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:dataset,200,98.00,,,94.97,99.22,Wilson 95% CI (comp=100.0%),65.53,,0
-waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:community,200,,97.50,,94.28,98.93,Wilson 95% CI (comp=99.5%),,67.86,0
-waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),65.49,,0
-waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:community,200,,97.00,,93.61,98.62,Wilson 95% CI (comp=100.0%),,67.07,0
+waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),64.52,,0
+waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:community,200,,97.50,,94.28,98.93,Wilson 95% CI (comp=100.0%),,68.38,0
+waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),65.25,,0
+waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:community,200,,97.00,,93.61,98.62,Wilson 95% CI (comp=100.0%),,67.81,0
 waterway_200ep,sirencraft-2ply,SirenCraft 2-ply,dt_7_55_aqueduct_5star:dataset,200,98.50,,,95.68,99.49,Wilson 95% CI (comp=98.5%),59.66,,0
 waterway_200ep,sirencraft-2ply,SirenCraft 2-ply,dt_7_55_aqueduct_5star:community,200,,99.50,,97.22,99.91,Wilson 95% CI (comp=99.5%),,60.66,0

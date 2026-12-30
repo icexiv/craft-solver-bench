@@ -78,7 +78,7 @@
 ## 固定随机种子（SHA-256 域分离）与状态球转移约定
 
 - **PRNG 算法**：`splitmix64`（64 位无符号整数，Rust / C# / Python / TS 实现完全一致）。
-- **主种子与局数**：`master_seed = 20260755`，提供 `episode_seeds` 共 **200** 个固定种子；标准主评测统一使用 **普通配方 30 局 / 高难配方 50 局**，7.55 水道专项高精对照使用 **200 局**（SE ≈ 2%）。
+- **主种子与局数**：`master_seed = 20260755`，提供 `episode_seeds` 共 **200** 个固定种子；标准主评测统一使用 **普通配方 30 局 / 高难配方 200 局**（7.55 水道专项对照与主评测同口径 200 局，SE ≈ 2%）。
 - **单配方基础派生公式（`dataset_seed`）**：`SplitMix64::mix(episode_seeds[ep] ^ (recipe_id * 0x9E3779B97F4A7C15 & 0xFFFFFFFFFFFFFFFF))`（与 `runner/src/rng.rs` 中 `EpisodeRng::derive_seed` 一致：`SplitMix64::mix` 直接做混洗，**不**在混洗前额外加 `0x9E3779B97F4A7C15`；若 `recipe_id == 0` 则改用 `fnv1a_64(case_id_utf8)`）。注：`episode_seeds[ep]` 由 `splitmix64_next((master_seed << 32) ^ ep)` 生成。
 - **域分离随机流（`sha256_domain_separated_v2`）**：
   - Runner 在本地通过 SHA-256 域分离从 `dataset_seed` 派生两路独立 64 位种子，输入中的配方标识为 UTF-8 字符串 `case_id_utf8`（例如 `"dt_7_55_aqueduct_5star"`，而非整数 `recipe_id`），且两路均混入 `env_salt_le`：

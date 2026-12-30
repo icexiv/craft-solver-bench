@@ -300,7 +300,7 @@
 | `--only-missions <id\|Utag,...>` | 无 | 任务、扫测或离线 DP 模式下按任务 ID / `U1067` 标签 / 数字编号过滤 |
 | `--only-cases <case_key,...>` | 无 | 仅 `cosmic-sweep` 模式；按规范 case 键名分片执行（见 5.5 节） |
 | `--isolate-per-recipe` | `false` | 每道配方 / 每个任务 / 每个 sweep case 独立启停子进程 |
-| `--episodes-normal` / `--episodes-expert` | `20` / `50` | 单炉模式局数（批量套件 `run_benchmark_suite.py` 统一传 `30` / `50`） |
+| `--episodes-normal` / `--episodes-expert` | `20` / `50` | 单炉模式局数（批量套件 `run_benchmark_suite.py` 统一传 `30` / `200`） |
 | `--episodes-mission` / `--episodes` (`--episodes-sweep`) | `50` / `50` | 在线任务模式与宇宙扫测模式局数 |
 | `--budget-ms` / `--macro-budget-ms` | `50` / `15000` | 单步预算与单宏预算（ms） |
 | `--prepare-timeout-ms` / `--hello-timeout-ms` | `60000` / `30000` | `episode_start`/`mission_start` 准备超时与 `hello` 握手超时（ms） |

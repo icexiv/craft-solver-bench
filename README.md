@@ -15,9 +15,9 @@
 
 ## 常规单炉评测概览（45 道非宇宙配方）
 
-- **全集与高难达标率**：在统一 30 普通 / 50 高难局、`era_bis` 同期属性下，`SirenCraft 2-ply` 全集达标率 **98.0%** / 高难 11 题 **96.7%**，`icexiv` 三档在线搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集 **97.6% / 97.3% / 97.0%**（高难 **93.3% / 91.8% / 90.9%**），`CraftZero 192` 全集 **95.7%** / 高难 **89.3%**。
-- **资源开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03 ms**、峰值内存 **5.4 MiB**、高难达标率 **86.7%**；叠加 20–50ms 在线搜索后峰值内存保持在 **7.8–10.2 MiB**；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **0.43 ms**、高难单局 CPU **25 ms/局**、峰值内存 **111.4 MiB**；`CraftZero 192`（4 线程）峰值内存 **1.49 GiB**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
-- **真实品质规则得分与敏感性**：按 FF14 官方 HQ 概率与收藏品阶梯得分（`mean_utility`），`SirenCraft 2-ply` 为 **98.8%**，`icexiv` 四档位于 **97.2%–98.5%**，`CraftZero 192` 为 **96.4%**，`Artisan Standard` 在 34 道常规配方上为 **98.7%**；`dataset` 与 `community` 两套球色权重下 10 个核心求解器排序一致。
+- **全集与高难达标率**：在统一 30 普通 / 200 高难局、`era_bis` 同期属性下，`SirenCraft 2-ply` 全集达标率 **97.9%** / 高难 11 题 **96.2%**，`icexiv` 三档在线搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集 **97.6% / 97.5% / 97.2%**（高难 **93.0% / 92.9% / 91.7%**），`CraftZero 192` 全集 **95.5%** / 高难 **88.5%**。
+- **资源开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03 ms**、峰值内存 **5.4 MiB**、高难达标率 **86.0%**；叠加 20–50ms 在线搜索后峰值内存保持在 **7.8–9.9 MiB**；`SirenCraft 2-ply`（单线程 C#/.NET 10）单步延迟 **0.47 ms**、高难单局 CPU **30 ms/局**、峰值内存 **111.5 MiB**；`CraftZero 192` 峰值内存 **878.3 MiB**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
+- **真实品质规则得分与敏感性**：按 FF14 官方 HQ 概率与收藏品阶梯得分（`mean_utility`），`SirenCraft 2-ply` 为 **98.7%**，`icexiv` 四档位于 **96.9%–98.4%**，`CraftZero 192` 为 **96.3%**，`Artisan Standard` 在 34 道常规配方上为 **98.7%**；`dataset` 与 `community` 两套球色权重下 10 个核心求解器排序一致（高难 9 求解器平均绝对变化仅 **0.5 pp**）。
 - **完整数据与图表**：21 求解器总榜、Paired Bootstrap（`B=4000`）+ Holm-Bonferroni 检验、7.55 水道 200 局配对 McNemar 对照与全部 9 张图表见 **[docs/reports/single-craft.md](docs/reports/single-craft.md)**，交互式离线看板见 **[viz/dashboard.html](viz/dashboard.html)**。
 
 ![2.0-7.55 双轨目标达标率时间轴](viz/charts/fig1_hero_timeline_target_success.png)
@@ -98,7 +98,7 @@ python3 scripts/calibrate_core_pinning.py --max-cores 12 --solvers icexiv-sh-det
 ### 3. 常规单炉评测（45 题）与出图
 
 ```bash
-# 主基准（21 求解器 × 45 配方，30 普通 / 50 高难，dataset 球色）-> results/final/
+# 主基准（21 求解器 × 45 配方，30 普通 / 200 高难，dataset 球色）-> results/final/
 python3 scripts/run_benchmark_suite.py --suite main
 
 # 社区球色敏感性对照（10 求解器 × 45 配方，community 权重）-> results/sensitivity_community/
@@ -118,7 +118,7 @@ python3 viz/generate_all.py
   --mode single \
   --dataset dataset/recipes_2x_to_7x.json \
   --profile era_bis \
-  --episodes-normal 30 --episodes-expert 50 \
+  --episodes-normal 30 --episodes-expert 200 \
   --pin-cores 2 \
   --solver-cmd "./adapters/icexiv-craft/target/release/adapter-icexiv --engine sh-det --budget-ms 20" \
   --solver-id icexiv-sh-det-20ms --solver-label "icexiv craft-rl-v1 (SH-Det 20ms)" \

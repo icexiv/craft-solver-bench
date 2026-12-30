@@ -822,7 +822,7 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             "broken_expansions": broken_exps,
             "max_steps_cap": int(meta.get("max_steps") or 250),
             "episodes_normal": int(meta.get("episodes_normal") or 30),
-            "episodes_expert": int(meta.get("episodes_expert") or 50),
+            "episodes_expert": int(meta.get("episodes_expert") or 200),
             "seed_isolation": str(meta.get("seed_isolation") or "sha256_domain_separated_v2"),
             "orb_model_override": str(meta.get("orb_model_override") or "dataset"),
             "solver_version": str(meta.get("solver_version") or "—"),
@@ -2600,7 +2600,7 @@ def build_fig3_expert_triple(
                 "4. 按品质规则综合得分（mean_utility，详见图 9）",
                 [
                     f"craft-rl-v1 Pure RL 全集 {pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%，",
-                    f"对比 4T CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
+                    f"对比 CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
                 ],
             ))
 
@@ -4416,14 +4416,18 @@ def write_report(
     p_sc_sh50_exp = _top_pair("expert", "sirencraft-2ply", "icexiv-sh-det-50ms")
 
     if sh50 and sh20 and puct20 and cz:
-        all_sig = f"（Holm 校正 `p={p_sh50_cz_all['p_holm']:.4f}`，{p_sh50_cz_all['verdict_holm']}）" if p_sh50_cz_all else ""
-        exp_sig = f"（差值 {fmt_diff_pp(p_sh50_cz_exp['diff_pp'])}，Holm 校正 `p={p_sh50_cz_exp['p_holm']:.4f}`，{p_sh50_cz_exp['verdict_holm']}）" if p_sh50_cz_exp else ""
+        cz_cmp_clause = ""
+        if p_sh50_cz_all and p_sh50_cz_exp:
+            cz_cmp_clause = (
+                f"（`SH-Det 50ms` 相对 `CraftZero 192` 全集 {fmt_diff_pp(p_sh50_cz_all['diff_pp'])} `p_holm={p_sh50_cz_all['p_holm']:.4f}`、"
+                f"高难 {fmt_diff_pp(p_sh50_cz_exp['diff_pp'])} `p_holm={p_sh50_cz_exp['p_holm']:.4f}`）"
+            )
         sc_clause = ""
         if sc2:
             sc_exp_sig = f"（相对 `SH-Det 50ms` 高难 {fmt_diff_pp(p_sc_sh50_exp['diff_pp'])}，`p_holm={p_sc_sh50_exp['p_holm']:.4f}`，{p_sc_sh50_exp['verdict_holm']}）" if p_sc_sh50_exp else ""
             sc_clause = f"`SirenCraft 2-ply` 全集 **{md_pct(sc2['target_success_rate'])}** / 高难 **{md_pct(sc2['expert_target_success'])}**{sc_exp_sig}；"
         lines.append(
-            f"- **全集与高难达标率分层**：在全部 {n_total} 道互异配方（{n_normal} 常规 + {n_expert} 高难）上，{sc_clause}`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **{md_pct(sh50['target_success_rate'])} / {md_pct(sh20['target_success_rate'])} / {md_pct(puct20['target_success_rate'])}**（高难 **{md_pct(sh50['expert_target_success'])} / {md_pct(sh20['expert_target_success'])} / {md_pct(puct20['expert_target_success'])}**），`CraftZero 192` 为全集 **{md_pct(cz['target_success_rate'])}** / 高难 **{md_pct(cz['expert_target_success'])}**{all_sig}{exp_sig}。"
+            f"- **全集与高难达标率分层**：在全部 {n_total} 道互异配方（{n_normal} 常规 + {n_expert} 高难）上，{sc_clause}`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **{md_pct(sh50['target_success_rate'])} / {md_pct(sh20['target_success_rate'])} / {md_pct(puct20['target_success_rate'])}**（高难 **{md_pct(sh50['expert_target_success'])} / {md_pct(sh20['expert_target_success'])} / {md_pct(puct20['expert_target_success'])}**），`CraftZero 192` 为全集 **{md_pct(cz['target_success_rate'])}** / 高难 **{md_pct(cz['expert_target_success'])}**{cz_cmp_clause}。"
         )
     if pure_rl and sh50 and cz and ro:
         sc_res = (
@@ -4431,7 +4435,7 @@ def write_report(
             if sc2 else ""
         )
         lines.append(
-            f"- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **{fmt_ms_short(pure_rl['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pure_rl['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(pure_rl['expert_cpu_per_episode_ms'], '/局')}**，高难达标率 **{md_pct(pure_rl['expert_target_success'])}**；叠加 20–50ms 在线搜索后内存保持在 **{fmt_rss_short(sh20['peak_rss_mib_max'])}–{fmt_rss_short(sh50['peak_rss_mib_max'])}**{sc_res}；`CraftZero 192`（4 线程）峰值内存 **{fmt_rss_short(cz['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(cz['expert_cpu_per_episode_ms'], '/局')}**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **{fmt_rss_short(ro['peak_rss_mib_max'])}**。"
+            f"- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **{fmt_ms_short(pure_rl['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pure_rl['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(pure_rl['expert_cpu_per_episode_ms'], '/局')}**，高难达标率 **{md_pct(pure_rl['expert_target_success'])}**；叠加 20–50ms 在线搜索后内存保持在 **{fmt_rss_short(sh20['peak_rss_mib_max'])}–{fmt_rss_short(sh50['peak_rss_mib_max'])}**{sc_res}；`CraftZero 192` 峰值内存 **{fmt_rss_short(cz['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(cz['expert_cpu_per_episode_ms'], '/局')}**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **{fmt_rss_short(ro['peak_rss_mib_max'])}**。"
         )
     if pure_rl and cz:
         sc_util = f"、`SirenCraft 2-ply` 为 **{md_pct(sc2['mean_utility'])}**" if sc2 else ""
@@ -4454,7 +4458,7 @@ def write_report(
     lines.append(f"- **统计置信区间与多重比较**：单求解器均达标率与头部两两对比采用按配方配对自助法（Paired Bootstrap，`B={BOOTSTRAP_B}`，`seed={BOOTSTRAP_SEED}`）计算名义 95% CI，并按范围执行 Holm-Bonferroni 校正；200 局水道单项采用 Wilson 95% CI，两两检验对头部在线求解器（4 档 `icexiv` 与 `SirenCraft 2-ply`）统一对比 `CraftZero 192` 执行精确配对 McNemar 检验与 Holm-Bonferroni 校正（每球色口径 `m={len(WATERWAY_COMPARE_VARIANTS)}`），不以 Wilson 区间是否重叠推论显著性。")
     lines.append("- **各求解器评测配置与约束透明披露**：")
     lines.append(f"  - **属性档位与动作触发范围（`era_bis`）**：38 动作协议完整启用，但在 `era_bis` 同期档位下全部 {n_total} 道非宇宙常规与高难配方均设 `specialist=false`、`splendorous_good_bonus=false` 且玩家等级与配方等级同级，因此 4 个技能（`HeartAndSoul`、`CarefulObservation`、`QuickInnovation`、`TrainedEye`）以及宇宙任务限定技能（`MaterialMiracle`、`StellarSteadyHand`）不在此 45 题单炉基准中触发；宇宙探索全部任务与限定技能独立归属宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`）。")
-    lines.append("  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`SirenCraft 2-ply`（`extrant/SirenCraft` 锁定 `07ef816`，纯 C# / .NET 10，权重 `expert.net` 394,248 B）采用官方默认单线程 2 层 Expectimax（`depth=2`、`width=6`、`Inner=2`、80% 剪枝，多档收藏品/HQ 启用分层阶梯估值）；`CraftZero 192` 采用 `--sims 192 --threads 4`（服务端默认 `512` 模拟，评测以 `192` 控制批量总时长并开放 `max_steps=250`，目标函数为单阈值 `target_quality`）；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。")
+    lines.append("  - **预算与线程配置**：`icexiv-craft`（锁定 `6b0e8f1`，权重 `craft-rl-v1.icxv`）单线程，分 `Pure RL`、`PUCT 20ms`、`SH-Det 20ms`、`SH-Det 50ms` 与无权重 `Heuristic 20ms`；`SirenCraft 2-ply`（`extrant/SirenCraft` 锁定 `07ef816`，纯 C# / .NET 10，权重 `expert.net` 394,248 B）采用官方默认单线程 2 层 Expectimax（`depth=2`、`width=6`、`Inner=2`、80% 剪枝，多档收藏品/HQ 启用分层阶梯估值）；`CraftZero 192` 采用 `--sims 192`（启用适配器 LRU 缓存，高难 200 局配 2 线程、常规 30 局配 4 线程，服务端默认 `512` 模拟，评测以 `192` 控制批量总时长并开放 `max_steps=250`，目标函数为单阈值 `target_quality`）；`Artisan Standard` / `Artisan Expert` 采用默认 Lookahead 配置（4 线程）；`Craftimizer Step` 采用 `2 线程 / 50ms/步 / max_steps=60` 搜索深度上限；`Craftimizer Macro` 采用 `StepwiseGenetic / 4 线程 / 15s / max_steps=60`；`RURI C# Search` 采用单线程 `150ms/步` 上限；`BestCraft DP` 采用单线程 `use_waste_not=0` 与 `15s` 单宏超时；`Raphael-RS` 采用 `4 线程 / 20s` 超时（`Optimal` 8 GiB、`Backload` 6 GiB 内存上限）。")
     lines.append("  - **训练分布范围差异**：`icexiv craft-rl-v1` 与 `SirenCraft`（`expert.net`）权重训练均覆盖全版本多等级/多属性配方；`CraftZero`（`exit44_soup`）权重主要针对 7.x Lv100 配方训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。\n")
 
     # --- Section 2 ---
@@ -4551,11 +4555,22 @@ def write_report(
             sc_res_tail = f"`SirenCraft 2-ply` **{fmt_rss_short(sc_s['peak_rss_mib_max'])} / {fmt_ms_short(sc_s['expert_cpu_per_episode_ms'], '/局')}**、"
         else:
             sc_stat = ""
+        sh50_sh20_e = _pair("expert", "icexiv-sh-det-50ms", "icexiv-sh-det-20ms")
+        sh50_ip_e = _pair("expert", "icexiv-sh-det-50ms", "icexiv-puct-20ms")
+        sh20_ip_e = _pair("expert", "icexiv-sh-det-20ms", "icexiv-puct-20ms")
+        if sh50_sh20_e and sh50_ip_e and sh20_ip_e and (sh50_ip_e.get("significant_holm") or sh20_ip_e.get("significant_holm")):
+            icexiv_inner = (
+                f"`SH-Det 50ms` 与 `20ms` 统计不可分辨（`p_holm={sh50_sh20_e['p_holm']:.4f}`），"
+                f"二者在高难上相对 `PUCT 20ms` 差值分别为 **{fmt_diff_pp(sh50_ip_e['diff_pp'])}**（`p_holm={sh50_ip_e['p_holm']:.4f}`）"
+                f"与 **{fmt_diff_pp(sh20_ip_e['diff_pp'])}**（`p_holm={sh20_ip_e['p_holm']:.4f}`）。"
+            )
+        else:
+            icexiv_inner = "三档 `icexiv` 搜索之间两两统计不可分辨。"
         lines.append(
             f"1. **头部实测结果与统计检验**：在 `max_steps={rmeta['max_steps_str']}` 下，各主要在线搜索配置的全集 {n_total} 题 / 高难 {n_expert} 题达标率分别为：{sc_lead}`icexiv craft-rl-v1 (SH-Det 50ms)` **{sh_s['target_success_rate']*100:.1f}% / {sh_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (SH-Det 20ms)` **{sh2_s['target_success_rate']*100:.1f}% / {sh2_s['expert_target_success']*100:.1f}%**、`icexiv craft-rl-v1 (PUCT 20ms)` **{ip_s['target_success_rate']*100:.1f}% / {ip_s['expert_target_success']*100:.1f}%**、`CraftZero 192` **{cz_s['target_success_rate']*100:.1f}% / {cz_s['expert_target_success']*100:.1f}%**。"
             f"{sc_stat}全集 {n_total} 题配对自助法（Holm-Bonferroni 校正）下，三档 `icexiv` 搜索相对 `CraftZero 192` 差值分别为 **{fmt_diff_pp(sh50_cz_o['diff_pp'])}**（`p_holm={sh50_cz_o['p_holm']:.4f}`，{sh50_cz_o['verdict_holm']}）、**{fmt_diff_pp(sh20_cz_o['diff_pp'])}**（`p_holm={sh20_cz_o['p_holm']:.4f}`，{sh20_cz_o['verdict_holm']}）与 **{fmt_diff_pp(ip_cz_o['diff_pp'])}**（`p_holm={ip_cz_o['p_holm']:.4f}`，{ip_cz_o['verdict_holm']}）；"
-            f"高难 {n_expert} 题上分别为 `SH-Det 50ms` **{fmt_diff_pp(sh50_cz_e['diff_pp'])}**（95% CI `[{sh50_cz_e['ci_lo_pp']:+.2f}, {sh50_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh50_cz_e['p_holm']:.4f}`，{sh50_cz_e['verdict_holm']}）、`SH-Det 20ms` **{fmt_diff_pp(sh20_cz_e['diff_pp'])}**（95% CI `[{sh20_cz_e['ci_lo_pp']:+.2f}, {sh20_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh20_cz_e['p_holm']:.4f}`，{sh20_cz_e['verdict_holm']}）与 `PUCT 20ms` **{fmt_diff_pp(ip_cz_e['diff_pp'])}**（95% CI `[{ip_cz_e['ci_lo_pp']:+.2f}, {ip_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={ip_cz_e['p_holm']:.4f}`，{ip_cz_e['verdict_holm']}）；三档 `icexiv` 搜索之间两两统计不可分辨。"
-            f"各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：{sc_res_tail}`SH-Det 50ms` **{fmt_rss_short(sh_s['peak_rss_mib_max'])} / {fmt_ms_short(sh_s['expert_cpu_per_episode_ms'], '/局')}**、`SH-Det 20ms` **{fmt_rss_short(sh2_s['peak_rss_mib_max'])} / {fmt_ms_short(sh2_s['expert_cpu_per_episode_ms'], '/局')}**、`PUCT 20ms` **{fmt_rss_short(ip_s['peak_rss_mib_max'])} / {fmt_ms_short(ip_s['expert_cpu_per_episode_ms'], '/局')}**、`CraftZero 192`（4 线程）**{fmt_rss_short(cz_s['peak_rss_mib_max'])} / {fmt_ms_short(cz_s['expert_cpu_per_episode_ms'], '/局')}**。"
+            f"高难 {n_expert} 题上分别为 `SH-Det 50ms` **{fmt_diff_pp(sh50_cz_e['diff_pp'])}**（95% CI `[{sh50_cz_e['ci_lo_pp']:+.2f}, {sh50_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh50_cz_e['p_holm']:.4f}`，{sh50_cz_e['verdict_holm']}）、`SH-Det 20ms` **{fmt_diff_pp(sh20_cz_e['diff_pp'])}**（95% CI `[{sh20_cz_e['ci_lo_pp']:+.2f}, {sh20_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={sh20_cz_e['p_holm']:.4f}`，{sh20_cz_e['verdict_holm']}）与 `PUCT 20ms` **{fmt_diff_pp(ip_cz_e['diff_pp'])}**（95% CI `[{ip_cz_e['ci_lo_pp']:+.2f}, {ip_cz_e['ci_hi_pp']:+.2f}]pp`，`p_holm={ip_cz_e['p_holm']:.4f}`，{ip_cz_e['verdict_holm']}）；{icexiv_inner}"
+            f"各自实测资源开销（峰值 RSS / 高难单局 CPU 核时）分别为：{sc_res_tail}`SH-Det 50ms` **{fmt_rss_short(sh_s['peak_rss_mib_max'])} / {fmt_ms_short(sh_s['expert_cpu_per_episode_ms'], '/局')}**、`SH-Det 20ms` **{fmt_rss_short(sh2_s['peak_rss_mib_max'])} / {fmt_ms_short(sh2_s['expert_cpu_per_episode_ms'], '/局')}**、`PUCT 20ms` **{fmt_rss_short(ip_s['peak_rss_mib_max'])} / {fmt_ms_short(ip_s['expert_cpu_per_episode_ms'], '/局')}**、`CraftZero 192` **{fmt_rss_short(cz_s['peak_rss_mib_max'])} / {fmt_ms_short(cz_s['expert_cpu_per_episode_ms'], '/局')}**。"
         )
     if "icexiv-pure-rl" in by_id:
         pr = by_id["icexiv-pure-rl"]["stats"]

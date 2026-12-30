@@ -3,11 +3,11 @@
 Orchestrate the FFXIV 2.x -> 7.55 crafting solver benchmark suites.
 
 Supports three reproducible suites:
-  - main        : All 20 solvers x 56 distinct recipes, unified 30 normal / 50 expert
+  - main        : All 21 solvers x 45 distinct non-cosmic recipes, unified 30 normal / 200 expert
                   episodes, max_steps=250, orb_model=dataset, v2 env-salt -> results/final/
-  - community   : 9 core solvers x 56 recipes, 30 normal / 50 expert, max_steps=250,
+  - community   : 10 core solvers x 45 recipes, 30 normal / 200 expert, max_steps=250,
                   orb_model=community (classic community weights with 11-state observable Robust) -> results/sensitivity_community/
-  - waterway200 : Top 6 solvers x dt_7_55_aqueduct_5star (200 expert episodes, max_steps=250),
+  - waterway200 : Top 7 solvers x dt_7_55_aqueduct_5star (200 expert episodes, max_steps=250),
                   both dataset (cn_live_755) and community (r/ffxiv row 16) rounds -> results/waterway_200ep/
 
 Adapts CPU/RAM wave concurrency and shard counts automatically to the host (configurable via
@@ -1054,9 +1054,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--suite",
         choices=("main", "community", "waterway200"),
         default="main",
-        help="Benchmark suite to run: main (20 solvers, dataset orbs -> results/final), "
-        "community (9 core solvers, community orbs -> results/sensitivity_community), "
-        "waterway200 (top 6 solvers x 200ep on dt_7_55_aqueduct_5star, dataset + community -> results/waterway_200ep).",
+        help="Benchmark suite to run: main (21 solvers, dataset orbs -> results/final), "
+        "community (10 core solvers, community orbs -> results/sensitivity_community), "
+        "waterway200 (top 7 solvers x 200ep on dt_7_55_aqueduct_5star, dataset + community -> results/waterway_200ep).",
     )
     parser.add_argument(
         "--only",
@@ -1081,7 +1081,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--episodes-expert",
         type=int,
         default=None,
-        help="Unified episodes per expert recipe (defaults to 50 for main/community, 200 for waterway200).",
+        help="Unified episodes per expert recipe (defaults to 200 for all suites).",
     )
     parser.add_argument(
         "--max-steps",
@@ -1168,7 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
     episodes_expert = (
         args.episodes_expert
         if args.episodes_expert is not None
-        else (200 if args.suite == "waterway200" else 50)
+        else 200
     )
 
     out_dir, shard_dir, log_dir, waves = build_suite_waves(
