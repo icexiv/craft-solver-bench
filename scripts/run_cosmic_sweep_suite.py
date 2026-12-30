@@ -17,6 +17,8 @@ Default outputs land in (ignored by .gitignore):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import copy
 import json
 import os
 import signal
@@ -237,25 +239,99 @@ def compute_sweep_case_hash(
     return CaseCache.compute_hash(key_dict)
 
 
+def probe_solver_hello(
+    spec: SolverSpec,
+    *,
+    base_env: dict[str, str],
+    runner_pin_cores: list[int] | None = None,
+) -> dict[str, Any]:
+    """Probe live adapter `hello` response via `bench-runner --probe-hello` (zero solver_id hardcoding)."""
+    cmd = [
+        str(RUNNER),
+        "--probe-hello",
+        "--solver-cmd",
+        spec.solver_cmd,
+        "--threads",
+        str(max(1, spec.threads)),
+        "--budget-ms",
+        str(spec.budget_ms),
+    ]
+    if runner_pin_cores:
+        cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
+    proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+        raise RuntimeError(f"probe-hello failed for {spec.solver_id}: {' | '.join(err)}")
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError(f"probe-hello returned empty stdout for {spec.solver_id}")
+    return json.loads(lines[-1])
+
+
+def clone_sweep_case_result(src_case: dict[str, Any], dst_cinfo: DerivedCaseInfo) -> dict[str, Any]:
+    """Zero-bias clone of a sweep case result to an equivalent charge cap `c`."""
+    cloned = copy.deepcopy(src_case)
+    cloned["case_key"] = dst_cinfo.case_key
+    cloned["charge_cap"] = dst_cinfo.charge_cap
+    cloned["cpu_core_ms"] = 0.0
+    cloned["cpu_pct"] = 0.0
+    for ep in cloned.get("episodes") or []:
+        ep["charges_cap"] = dst_cinfo.charge_cap
+    return cloned
+
+
+def make_reused_macro_entry(src_case: dict[str, Any]) -> dict[str, Any]:
+    """Build a `ReusedMacroEntry` payload for `bench-runner --reuse-macro-from`."""
+    eps = src_case.get("episodes") or []
+    is_timeout = bool(
+        src_case.get("supported")
+        and not (src_case.get("macro_actions") or [])
+        and eps
+        and all(ep.get("outcome") == "timeout" for ep in eps)
+    )
+    return {
+        "supported": bool(src_case.get("supported")),
+        "unsupported_reason": src_case.get("unsupported_reason"),
+        "actions": list(src_case.get("macro_actions") or []),
+        "solve_wall_ms": src_case.get("macro_solve_wall_ms"),
+        "timed_out": True if is_timeout else None,
+        "truncated": True if is_timeout else None,
+        "reason": "timeout" if is_timeout else None,
+        "peak_rss_mib": src_case.get("peak_rss_mib"),
+    }
+
+
 def estimate_case_wall_s(spec: SolverSpec, case_info: DerivedCaseInfo, episodes: int) -> float:
     sid = spec.solver_id
+    pkey = case_info.profile_key
+    prof_mult = 1.35 if "unm_" in pkey else (1.20 if "_no_" in pkey else 1.0)
+    max_prog = float(case_info.canonical_payload.get("max_progress") or 8000.0)
+    prog_mult = max(0.65, min(1.80, max_prog / 8000.0))
+
     if sid == "craftzero-v2-0":
         return max(0.05, episodes * 0.004)
     if sid.startswith("craftzero-v2-"):
-        return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid) + episodes * 35.0 * 0.035
+        return (
+            estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid)
+            + episodes * 35.0 * 0.035 * prof_mult * prog_mult
+        )
     if sid.startswith("craftzero"):
-        return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid) + episodes * 33.0 * 0.025
+        return (
+            estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid)
+            + episodes * 33.0 * 0.025 * prof_mult * prog_mult
+        )
     if sid in ("icexiv-pure-rl", "ruri-g1-onnx"):
         return max(0.05, episodes * 0.004)
     if sid.startswith("sirencraft"):
-        return max(0.2, episodes * 0.06)
+        return max(0.2, episodes * 0.06 * prof_mult)
     if sid.startswith("artisan"):
-        return max(0.2, episodes * 0.08)
+        return max(0.2, episodes * 0.08 * prof_mult)
     if sid.startswith("raphael") or sid == "craftimizer-macro":
-        return 6.0 if case_info.charge_cap <= 1 else 14.0
+        base = 6.0 if case_info.charge_cap <= 1 else 14.0
+        return base * prof_mult * prog_mult
     # Timed step search solvers
     eff_step_ms = spec.budget_ms * (0.55 if "puct" in sid else 0.85)
-    return max(0.5, episodes * 33.0 * eff_step_ms / 1000.0)
+    return max(0.5, episodes * 33.0 * eff_step_ms / 1000.0 * prof_mult * prog_mult)
 
 
 def build_shards_for_job(
@@ -265,6 +341,7 @@ def build_shards_for_job(
     *,
     episodes: int,
     max_cores: int,
+    calibrate_rss_profile: str = "pen_fp_sp_175",
 ) -> list[WorkUnit]:
     """Partition uncached cases into sticky LPT work units (same case episodes never split)."""
     if not missing_cases:
@@ -373,21 +450,43 @@ def build_shards_for_job(
         return units
 
     if sid == "raphael-optimal":
-        # Exclusive RSS measurement for Raphael Exact Optimal
-        units.append(
-            WorkUnit(
-                unit_id=f"{group_key}#all",
-                group_key=group_key,
-                solver_id=sid,
-                profile=profile,
-                case_keys=[c.case_key for c in missing_cases],
-                req_cores=min(spec.threads, max_cores),
-                est_ram_gib=spec.est_ram_gib,
-                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
-                exclusive_rss=True,
-                payload={"threads": min(spec.threads, max_cores), "cases": missing_cases},
+        # Keep exclusive RSS measurement only on the representative calibration profile;
+        # run the remaining 15 profiles concurrently under RAM budget (est_ram_gib=4.0).
+        if profile == calibrate_rss_profile:
+            units.append(
+                WorkUnit(
+                    unit_id=f"{group_key}#all",
+                    group_key=group_key,
+                    solver_id=sid,
+                    profile=profile,
+                    case_keys=[c.case_key for c in missing_cases],
+                    req_cores=min(spec.threads, max_cores),
+                    est_ram_gib=spec.est_ram_gib,
+                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
+                    exclusive_rss=True,
+                    payload={"threads": min(spec.threads, max_cores), "cases": missing_cases},
+                )
             )
-        )
+            return units
+        target_chunk = 10
+        ordered = sorted(missing_cases, key=lambda c: (-estimate_case_wall_s(spec, c, episodes), c.case_key))
+        for idx in range(0, len(ordered), target_chunk):
+            grp = ordered[idx : idx + target_chunk]
+            t_req = min(spec.threads, max_cores)
+            units.append(
+                WorkUnit(
+                    unit_id=f"{group_key}#s{idx // target_chunk}",
+                    group_key=group_key,
+                    solver_id=sid,
+                    profile=profile,
+                    case_keys=[c.case_key for c in grp],
+                    req_cores=t_req,
+                    est_ram_gib=4.0,
+                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                    exclusive_rss=False,
+                    payload={"threads": t_req, "cases": grp},
+                )
+            )
         return units
 
     # Search / macro solvers (icexiv-sh-det-*, icexiv-puct-*, icexiv-heuristic-*, craftimizer-*, raphael-backload):
@@ -541,6 +640,16 @@ def parse_args() -> argparse.Namespace:
         help="Only recompute offline DP JSONs from existing sweep JSONs.",
     )
     ap.add_argument(
+        "--no-capability-dedup",
+        action="store_true",
+        help="Disable declarative hello.capabilities zero-bias deduplication and run every (profile, recipe, c) case directly.",
+    )
+    ap.add_argument(
+        "--calibrate-rss-profile",
+        default="pen_fp_sp_175",
+        help="Single representative profile that retains exclusive_rss=True for raphael-optimal (default: pen_fp_sp_175).",
+    )
+    ap.add_argument(
         "--dry-run",
         action="store_true",
         help="Print planned L1/L2/L3 schedule without executing.",
@@ -616,16 +725,42 @@ def main() -> int:
         sid: hasher.fingerprint_solver_cmd(catalog[sid].solver_cmd) for sid in solver_ids
     }
 
+    base_env = os.environ.copy()
+    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+        base_env.pop(k, None)
+    base_env["BENCH_ROOT"] = str(BASE)
+
+    # Probe live adapter hello.capabilities via bench-runner --probe-hello (never hardcode by solver_id)
+    probed_hello: dict[str, dict[str, Any]] = {}
+    if not args.dp_only and not args.no_capability_dedup and RUNNER.is_file():
+        probe_ctrl = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(solver_ids)))) as pex:
+            fmap = {
+                pex.submit(probe_solver_hello, catalog[sid], base_env=base_env, runner_pin_cores=probe_ctrl): sid
+                for sid in solver_ids
+            }
+            for fut, sid in fmap.items():
+                probed_hello[sid] = fut.result()
+
     # Plan all (profile, solver_id) groups and check L3 case cache
     group_info: dict[str, dict[str, Any]] = {}
     all_units: list[WorkUnit] = []
     total_cases_planned = 0
     total_cases_cached = 0
+    total_cases_dedup_clones = 0
+    total_cases_macro_replays = 0
+    total_cases_bool_only_deferred = 0
 
-    for profile in profiles:
-        derived_cases = derive_cosmic_sweep_cases(
+    derived_by_profile: dict[str, list[DerivedCaseInfo]] = {
+        profile: derive_cosmic_sweep_cases(
             ds, profile, only_missions=only_missions, only_recipes=only_recipes
         )
+        for profile in profiles
+    }
+
+    # Pre-initialize group_info and check L3 cache for all (profile, solver_id)
+    for profile in profiles:
+        derived_cases = derived_by_profile[profile]
         for sid in solver_ids:
             spec = catalog[sid]
             group_key = f"{profile}/{sid}"
@@ -636,9 +771,10 @@ def main() -> int:
 
             cases_by_key: dict[str, dict[str, Any]] = {}
             hashes_by_key: dict[str, str] = {}
-            missing: list[DerivedCaseInfo] = []
+            cinfo_by_key: dict[str, DerivedCaseInfo] = {}
 
             for cinfo in derived_cases:
+                cinfo_by_key[cinfo.case_key] = cinfo
                 t_eff = (
                     estimate_craftzero_case_threads(cinfo.ssh_charges, args.max_cores, sid)
                     if sid.startswith("craftzero")
@@ -669,8 +805,6 @@ def main() -> int:
                 if cached_case is not None:
                     cases_by_key[cinfo.case_key] = cached_case
                     total_cases_cached += 1
-                else:
-                    missing.append(cinfo)
 
             group_info[group_key] = {
                 "profile": profile,
@@ -678,6 +812,7 @@ def main() -> int:
                 "sweep_path": sweep_path,
                 "dp_path": dp_path,
                 "ordered_keys": [c.case_key for c in derived_cases],
+                "cinfo_by_key": cinfo_by_key,
                 "cases_by_key": cases_by_key,
                 "hashes_by_key": hashes_by_key,
                 "base_meta": None,
@@ -686,18 +821,252 @@ def main() -> int:
                 "failed": False,
             }
 
-            if not args.dp_only:
-                all_units.extend(
-                    build_shards_for_job(
-                        spec, profile, missing, episodes=args.episodes, max_cores=args.max_cores
+    # Declarative capability-based dedup structures (keyed solely by hello.mode & hello.capabilities)
+    # 1) Direct clone map: (src_group_key, src_case_key) -> list[(dst_group_key, dst_cinfo)]
+    clone_dependents: dict[tuple[str, str], list[tuple[str, DerivedCaseInfo]]] = {}
+    # 2) Macro replay map (for !macro_reads_good_bonus):
+    #    (src_group_key, src_case_key) -> list[(dst_group_key, dst_cinfo)]
+    macro_replay_dependents: dict[tuple[str, str], list[tuple[str, DerivedCaseInfo]]] = {}
+    # 3) Ascending bool_only MM chains: (group_key, case_key) -> list[DerivedCaseInfo] (remaining c > current)
+    bool_only_mm_chains: dict[tuple[str, str], list[DerivedCaseInfo]] = {}
+
+    if not args.dp_only:
+        for sid in solver_ids:
+            spec = catalog[sid]
+            hello = probed_hello.get(sid)
+            if args.no_capability_dedup or hello is None:
+                for profile in profiles:
+                    gkey = f"{profile}/{sid}"
+                    g = group_info[gkey]
+                    missing = [
+                        g["cinfo_by_key"][k]
+                        for k in g["ordered_keys"]
+                        if k not in g["cases_by_key"]
+                    ]
+                    all_units.extend(
+                        build_shards_for_job(
+                            spec,
+                            profile,
+                            missing,
+                            episodes=args.episodes,
+                            max_cores=args.max_cores,
+                            calibrate_rss_profile=args.calibrate_rss_profile,
+                        )
                     )
-                )
+                continue
+
+            mode = str(hello.get("mode") or "step")
+            caps = hello.get("capabilities") or {}
+            supports_ssh = bool(caps.get("supports_stellar_steady_hand", True))
+            mm_support = str(caps.get("supports_material_miracle", "full"))
+            macro_reads_good_bonus = bool(caps.get("macro_reads_good_bonus", True))
+
+            if mode == "macro" and not macro_reads_good_bonus:
+                # Group across ALL selected profiles by canonical macro equivalence key:
+                # identical (recipe_id, init_quality, crafter stats excluding splendorous_good_bonus,
+                # duty_action, effective_ssh_charges, effective_mm_charges).
+                # Note: NEVER skip descending SSH charge caps on SSH-capable solvers (e.g. raphael)
+                # because higher c may hit memory limits while lower c finds optimal solutions.
+                eq_groups: dict[tuple[Any, ...], list[tuple[str, DerivedCaseInfo]]] = {}
+                for profile in profiles:
+                    gkey = f"{profile}/{sid}"
+                    for cinfo in derived_by_profile[profile]:
+                        eff_ssh = cinfo.ssh_charges if supports_ssh else 0
+                        eff_mm = cinfo.mm_charges if mm_support != "none" else 0
+                        crafter_no_good = {
+                            k: v
+                            for k, v in (cinfo.canonical_payload.get("crafter") or {}).items()
+                            if k != "splendorous_good_bonus"
+                        }
+                        eq_key = (
+                            cinfo.recipe_id,
+                            int(cinfo.canonical_payload.get("initial_quality") or 0),
+                            json.dumps(crafter_no_good, sort_keys=True),
+                            cinfo.duty_action,
+                            eff_ssh,
+                            eff_mm,
+                        )
+                        eq_groups.setdefault(eq_key, []).append((gkey, cinfo))
+
+                missing_by_group: dict[str, list[DerivedCaseInfo]] = {
+                    f"{p}/{sid}": [] for p in profiles
+                }
+                for members in eq_groups.values():
+                    # Prefer non-splendorous (_150) & smallest charge_cap as canonical macro solver case
+                    members_sorted = sorted(
+                        members,
+                        key=lambda it: (
+                            bool((it[1].canonical_payload.get("crafter") or {}).get("splendorous_good_bonus", False)),
+                            it[1].charge_cap,
+                            it[0],
+                        ),
+                    )
+                    src_gkey, src_cinfo = members_sorted[0]
+                    src_g = group_info[src_gkey]
+                    deps_missing = [
+                        (dg, dc)
+                        for (dg, dc) in members_sorted[1:]
+                        if dc.case_key not in group_info[dg]["cases_by_key"]
+                    ]
+                    if deps_missing:
+                        macro_replay_dependents[(src_gkey, src_cinfo.case_key)] = deps_missing
+                        total_cases_macro_replays += len(deps_missing)
+                    src_cached = src_g["cases_by_key"].get(src_cinfo.case_key)
+                    # If canonical is cached from a legacy entry without macro_actions AND dependents
+                    # with different splendorous_good_bonus need real replay, re-solve canonical once.
+                    need_replay_actions = any(
+                        bool((dc.canonical_payload.get("crafter") or {}).get("splendorous_good_bonus", False))
+                        != bool((src_cinfo.canonical_payload.get("crafter") or {}).get("splendorous_good_bonus", False))
+                        for (_, dc) in deps_missing
+                    )
+                    if src_cached is None or (
+                        need_replay_actions
+                        and src_cached.get("supported")
+                        and src_cached.get("macro_actions") is None
+                    ):
+                        if src_cached is not None:
+                            # Invalidate legacy entry lacking macro_actions from in-memory map
+                            del src_g["cases_by_key"][src_cinfo.case_key]
+                            total_cases_cached = max(0, total_cases_cached - 1)
+                        missing_by_group[src_gkey].append(src_cinfo)
+
+                for profile in profiles:
+                    gkey = f"{profile}/{sid}"
+                    all_units.extend(
+                        build_shards_for_job(
+                            spec,
+                            profile,
+                            missing_by_group[gkey],
+                            episodes=args.episodes,
+                            max_cores=args.max_cores,
+                            calibrate_rss_profile=args.calibrate_rss_profile,
+                        )
+                    )
+            else:
+                # Step mode (or macro mode with macro_reads_good_bonus=True)
+                for profile in profiles:
+                    gkey = f"{profile}/{sid}"
+                    g = group_info[gkey]
+                    derived_cases = derived_by_profile[profile]
+                    by_recipe_duty: dict[tuple[int, int, str], list[DerivedCaseInfo]] = {}
+                    for cinfo in derived_cases:
+                        rk = (
+                            cinfo.recipe_id,
+                            int(cinfo.canonical_payload.get("initial_quality") or 0),
+                            cinfo.duty_action,
+                        )
+                        by_recipe_duty.setdefault(rk, []).append(cinfo)
+
+                    normal_missing: list[DerivedCaseInfo] = []
+                    for (_rid, _iq, duty), clist in by_recipe_duty.items():
+                        clist_sorted = sorted(clist, key=lambda x: x.charge_cap)
+                        unsupported_duty = (
+                            (duty == "stellar_steady_hand" and not supports_ssh)
+                            or (duty == "material_miracle" and mm_support == "none")
+                        )
+                        if unsupported_duty and clist_sorted[0].charge_cap == 0:
+                            c0 = clist_sorted[0]
+                            deps_missing = [
+                                (gkey, dc)
+                                for dc in clist_sorted[1:]
+                                if dc.case_key not in g["cases_by_key"]
+                            ]
+                            if deps_missing:
+                                clone_dependents[(gkey, c0.case_key)] = deps_missing
+                                total_cases_dedup_clones += len(deps_missing)
+                            if c0.case_key not in g["cases_by_key"]:
+                                normal_missing.append(c0)
+                        elif duty == "material_miracle" and mm_support == "bool_only":
+                            # c=0 runs independently; c=1..c_max run in ascending chain, cloning c>k
+                            # whenever c=k observes mm_idle_exhausted_episodes == 0.
+                            chain_pos: list[DerivedCaseInfo] = []
+                            for cinfo in clist_sorted:
+                                if cinfo.charge_cap == 0:
+                                    if cinfo.case_key not in g["cases_by_key"]:
+                                        normal_missing.append(cinfo)
+                                else:
+                                    chain_pos.append(cinfo)
+                            # Walk ascending c >= 1 through cache hits first
+                            start_idx = None
+                            for idx_c, cinfo in enumerate(chain_pos):
+                                cached = g["cases_by_key"].get(cinfo.case_key)
+                                if cached is not None:
+                                    if (
+                                        cached.get("supported")
+                                        and cached.get("mm_idle_exhausted_episodes") == 0
+                                    ):
+                                        rem = [
+                                            (gkey, dc)
+                                            for dc in chain_pos[idx_c + 1 :]
+                                            if dc.case_key not in g["cases_by_key"]
+                                        ]
+                                        if rem:
+                                            clone_dependents[(gkey, cinfo.case_key)] = rem
+                                            total_cases_dedup_clones += len(rem)
+                                        start_idx = None
+                                        break
+                                else:
+                                    start_idx = idx_c
+                                    break
+                            if start_idx is not None:
+                                head_c = chain_pos[start_idx]
+                                tail_cs = [
+                                    dc
+                                    for dc in chain_pos[start_idx + 1 :]
+                                    if dc.case_key not in g["cases_by_key"]
+                                ]
+                                if tail_cs:
+                                    bool_only_mm_chains[(gkey, head_c.case_key)] = tail_cs
+                                    total_cases_bool_only_deferred += len(tail_cs)
+                                # Emit head_c as its own priority unit so c=k+1 unlocks without waiting on a large shard
+                                t_req = (
+                                    estimate_craftzero_case_threads(head_c.ssh_charges, args.max_cores, sid)
+                                    if sid.startswith("craftzero")
+                                    else min(spec.threads, args.max_cores)
+                                )
+                                est_ram = (
+                                    estimate_craftzero_case_ram_gib(head_c.ssh_charges, sid)
+                                    if sid.startswith("craftzero")
+                                    else spec.est_ram_gib
+                                )
+                                all_units.append(
+                                    WorkUnit(
+                                        unit_id=f"{gkey}#mm_chain({head_c.case_key})",
+                                        group_key=gkey,
+                                        solver_id=sid,
+                                        profile=profile,
+                                        case_keys=[head_c.case_key],
+                                        req_cores=t_req,
+                                        est_ram_gib=est_ram,
+                                        # Slight priority boost so ascending MM chains finish early
+                                        est_wall_s=estimate_case_wall_s(spec, head_c, args.episodes) + 50.0,
+                                        payload={"threads": t_req, "cases": [head_c], "mm_chain": True},
+                                    )
+                                )
+                        else:
+                            for cinfo in clist_sorted:
+                                if cinfo.case_key not in g["cases_by_key"]:
+                                    normal_missing.append(cinfo)
+
+                    all_units.extend(
+                        build_shards_for_job(
+                            spec,
+                            profile,
+                            normal_missing,
+                            episodes=args.episodes,
+                            max_cores=args.max_cores,
+                            calibrate_rss_profile=args.calibrate_rss_profile,
+                        )
+                    )
 
     print(
         f"[cosmic-sweep-suite] groups={len(group_info)} | cases={total_cases_planned} "
-        f"(L3 cached={total_cases_cached}, to_run={total_cases_planned - total_cases_cached}) | "
+        f"(L3 cached={total_cases_cached}, cap_clones={total_cases_dedup_clones}, "
+        f"macro_replays={total_cases_macro_replays}, mm_bool_deferred={total_cases_bool_only_deferred}, "
+        f"to_run={sum(len(u.case_keys) for u in all_units)}) | "
         f"L1_units={len(all_units)} | L2_cores={core_pool.managed_cores} "
-        f"(control={core_pool.control_cores}) | max_ram={args.max_ram_gib:.1f}GiB | out={args.out_dir}"
+        f"(control={core_pool.control_cores}) | max_ram={args.max_ram_gib:.1f}GiB | "
+        f"cap_dedup={'OFF' if args.no_capability_dedup else 'ON'} | out={args.out_dir}"
     )
 
     if args.dry_run:
@@ -723,11 +1092,6 @@ def main() -> int:
                 "skipping scheduler/runner control-core pinning.",
                 flush=True,
             )
-
-    base_env = os.environ.copy()
-    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
-        base_env.pop(k, None)
-    base_env["BENCH_ROOT"] = str(BASE)
 
     def execute_unit(unit: WorkUnit, cores: list[int]) -> tuple[bool, str, Any]:
         g = group_info[unit.group_key]
@@ -832,11 +1196,35 @@ def main() -> int:
 
     t_suite0 = time.monotonic()
     failures: list[tuple[str, str]] = []
+    mm_bool_skipped_total = 0
+
+    def _store_cloned_case(dst_gkey: str, dst_cinfo: DerivedCaseInfo, src_case: dict[str, Any]) -> None:
+        dg = group_info[dst_gkey]
+        cloned = clone_sweep_case_result(src_case, dst_cinfo)
+        with dg["lock"]:
+            dg["cases_by_key"][dst_cinfo.case_key] = cloned
+        digest = dg["hashes_by_key"].get(dst_cinfo.case_key)
+        if digest is not None and not args.no_cache:
+            dspec: SolverSpec = dg["spec"]
+            cache.put(
+                "cosmic_sweep",
+                dspec.solver_id,
+                digest,
+                cloned,
+                cache_meta={
+                    "solver_id": dspec.solver_id,
+                    "solver_label": dspec.solver_label,
+                    "profile": dg["profile"],
+                    "case_key": dst_cinfo.case_key,
+                    "cloned_from": src_case.get("case_key"),
+                },
+            )
 
     if all_units:
         scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
 
-        def on_done(res, done_n: int, tot_n: int) -> None:
+        def on_done(res, done_n: int, tot_n: int) -> list[WorkUnit] | None:
+            nonlocal mm_bool_skipped_total
             mark = "OK" if res.ok else "FAIL"
             print(
                 f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:50s} "
@@ -845,13 +1233,208 @@ def main() -> int:
             )
             if not res.ok:
                 failures.append((res.unit.unit_id, res.message))
+                return None
+
+            # Check if this completed unit is part of an ascending bool_only MM chain
+            if res.unit.payload and res.unit.payload.get("mm_chain") and len(res.unit.case_keys) == 1:
+                ck = res.unit.case_keys[0]
+                chain_key = (res.unit.group_key, ck)
+                tail_cs = bool_only_mm_chains.pop(chain_key, None)
+                if tail_cs:
+                    g = group_info[res.unit.group_key]
+                    with g["lock"]:
+                        c_res = g["cases_by_key"].get(ck)
+                    if (
+                        c_res is not None
+                        and c_res.get("supported")
+                        and c_res.get("mm_idle_exhausted_episodes") == 0
+                    ):
+                        # Zero-bias saturation: solver never observed (mm_left==0 && mm_charges==0)
+                        for dc in tail_cs:
+                            _store_cloned_case(res.unit.group_key, dc, c_res)
+                        mm_bool_skipped_total += len(tail_cs)
+                        print(
+                            f"    [MM-SAT] {res.unit.group_key} {ck}: mm_idle_exhausted=0 -> cloned {len(tail_cs)} higher-c case(s)",
+                            flush=True,
+                        )
+                        return None
+                    # Otherwise dynamically enqueue the next c level immediately (zero barrier)
+                    next_c = tail_cs[0]
+                    rest_cs = tail_cs[1:]
+                    if rest_cs:
+                        bool_only_mm_chains[(res.unit.group_key, next_c.case_key)] = rest_cs
+                    spec_u: SolverSpec = g["spec"]
+                    sid_u = spec_u.solver_id
+                    t_req = (
+                        estimate_craftzero_case_threads(next_c.ssh_charges, args.max_cores, sid_u)
+                        if sid_u.startswith("craftzero")
+                        else min(spec_u.threads, args.max_cores)
+                    )
+                    est_ram = (
+                        estimate_craftzero_case_ram_gib(next_c.ssh_charges, sid_u)
+                        if sid_u.startswith("craftzero")
+                        else spec_u.est_ram_gib
+                    )
+                    return [
+                        WorkUnit(
+                            unit_id=f"{res.unit.group_key}#mm_chain({next_c.case_key})",
+                            group_key=res.unit.group_key,
+                            solver_id=sid_u,
+                            profile=res.unit.profile,
+                            case_keys=[next_c.case_key],
+                            req_cores=t_req,
+                            est_ram_gib=est_ram,
+                            est_wall_s=estimate_case_wall_s(spec_u, next_c, args.episodes) + 50.0,
+                            payload={"threads": t_req, "cases": [next_c], "mm_chain": True},
+                        )
+                    ]
+            return None
 
         scheduler.run_all(all_units, execute_unit, on_complete=on_done)
 
-    # Assemble complete sweep JSONs from cache + new shard results and run offline DP
-    for group_key, g in group_info.items():
+    # Materialize direct capability clones (from both freshly run and L3-cached canonical cases)
+    if not args.dp_only and clone_dependents:
+        for (src_gkey, src_ck), dep_list in clone_dependents.items():
+            src_g = group_info[src_gkey]
+            if src_g["failed"]:
+                continue
+            src_case = src_g["cases_by_key"].get(src_ck)
+            if src_case is None:
+                continue
+            for dst_gkey, dst_cinfo in dep_list:
+                _store_cloned_case(dst_gkey, dst_cinfo, src_case)
+
+    # Materialize macro reuse via real Rust SimEngine replay (`--reuse-macro-from`) across all episodes
+    if not args.dp_only and macro_replay_dependents:
+        replay_batches: dict[str, dict[str, dict[str, Any]]] = {}
+        for (src_gkey, src_ck), dep_list in macro_replay_dependents.items():
+            src_g = group_info[src_gkey]
+            if src_g["failed"]:
+                continue
+            src_case = src_g["cases_by_key"].get(src_ck)
+            if src_case is None:
+                continue
+            src_cinfo = src_g["cinfo_by_key"][src_ck]
+            src_good_bonus = bool((src_cinfo.canonical_payload.get("crafter") or {}).get("splendorous_good_bonus", False))
+            for dst_gkey, dst_cinfo in dep_list:
+                dst_good_bonus = bool((dst_cinfo.canonical_payload.get("crafter") or {}).get("splendorous_good_bonus", False))
+                if not src_case.get("supported"):
+                    _store_cloned_case(dst_gkey, dst_cinfo, src_case)
+                elif dst_good_bonus == src_good_bonus and src_case.get("macro_actions") is None:
+                    # Same profile & legacy cache without macro_actions -> identical replay
+                    _store_cloned_case(dst_gkey, dst_cinfo, src_case)
+                else:
+                    replay_batches.setdefault(dst_gkey, {})[dst_cinfo.case_key] = make_reused_macro_entry(src_case)
+
+        def _run_macro_replay_batch(dst_gkey: str, reuse_map: dict[str, dict[str, Any]]) -> tuple[str, bool, str]:
+            dg = group_info[dst_gkey]
+            dspec: SolverSpec = dg["spec"]
+            with tempfile.NamedTemporaryFile(
+                prefix=f"macro_reuse_map_{dspec.solver_id}_", suffix=".json", delete=False
+            ) as mf:
+                map_path = Path(mf.name)
+            with tempfile.NamedTemporaryFile(
+                prefix=f"macro_replay_out_{dspec.solver_id}_", suffix=".json", delete=False
+            ) as of:
+                out_path = Path(of.name)
+            try:
+                map_path.write_text(json.dumps(reuse_map, ensure_ascii=False), encoding="utf-8")
+                cmd = [
+                    str(RUNNER),
+                    "--mode",
+                    "cosmic-sweep",
+                    "--mission-dataset",
+                    str(MISSION_DATASET),
+                    "--profile",
+                    dg["profile"],
+                    "--solver-cmd",
+                    dspec.solver_cmd,
+                    "--solver-id",
+                    dspec.solver_id,
+                    "--solver-label",
+                    dspec.solver_label,
+                    "--episodes",
+                    str(args.episodes),
+                    "--budget-ms",
+                    str(dspec.budget_ms),
+                    "--macro-budget-ms",
+                    str(dspec.macro_budget_ms),
+                    "--threads",
+                    str(min(dspec.threads, args.max_cores)),
+                    "--max-steps",
+                    str(args.max_steps),
+                    "--env-salt",
+                    hex(env_salt),
+                    "--orb-model-override",
+                    args.orb_model,
+                    "--only-cases",
+                    ",".join(reuse_map.keys()),
+                    "--reuse-macro-from",
+                    str(map_path),
+                    "--out",
+                    str(out_path),
+                ]
+                if not args.no_pin and core_pool.control_logical_cpus:
+                    cmd.extend(["--runner-pin-cores", format_core_list(core_pool.control_logical_cpus)])
+                proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+                if proc.returncode != 0:
+                    err = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+                    with dg["lock"]:
+                        dg["failed"] = True
+                    return (dst_gkey, False, f"macro replay rc={proc.returncode}: {' | '.join(err)}")
+                rep = json.loads(out_path.read_text(encoding="utf-8"))
+                rep_meta = rep.get("meta", {})
+                with dg["lock"]:
+                    if dg["base_meta"] is None:
+                        dg["base_meta"] = rep_meta
+                    for c_res in rep.get("cases", []):
+                        ck = c_res["case_key"]
+                        dg["cases_by_key"][ck] = c_res
+                        digest = dg["hashes_by_key"].get(ck)
+                        if digest is not None and not args.no_cache:
+                            cache.put(
+                                "cosmic_sweep",
+                                dspec.solver_id,
+                                digest,
+                                c_res,
+                                cache_meta={
+                                    "solver_id": dspec.solver_id,
+                                    "solver_label": dspec.solver_label,
+                                    "solver_name": rep_meta.get("solver_name"),
+                                    "solver_mode": rep_meta.get("solver_mode"),
+                                    "solver_device": rep_meta.get("solver_device"),
+                                    "solver_version": rep_meta.get("solver_version"),
+                                    "solver_capabilities": rep_meta.get("solver_capabilities"),
+                                    "hardware": rep_meta.get("hardware"),
+                                    "profile": dg["profile"],
+                                    "case_key": ck,
+                                    "reused_macro": True,
+                                },
+                            )
+                return (dst_gkey, True, f"replayed {len(reuse_map)} macro case(s)")
+            finally:
+                map_path.unlink(missing_ok=True)
+                out_path.unlink(missing_ok=True)
+
+        if replay_batches:
+            max_rw = min(8, max(1, core_pool.capacity), len(replay_batches))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_rw) as rex:
+                futs = [
+                    rex.submit(_run_macro_replay_batch, dg_k, rmap)
+                    for dg_k, rmap in replay_batches.items()
+                ]
+                for fut in concurrent.futures.as_completed(futs):
+                    dg_k, ok_r, msg_r = fut.result()
+                    if not ok_r:
+                        failures.append((dg_k, msg_r))
+                        print(f"  [REPLAY FAIL] {dg_k}: {msg_r}", file=sys.stderr, flush=True)
+                    else:
+                        print(f"  [REPLAY OK]   {dg_k:42s} {msg_r}", flush=True)
+
+    # Assemble complete sweep JSONs from cache + new shard results and run offline DP in parallel
+    def _assemble_and_dp(group_key: str, g: dict[str, Any]) -> tuple[str, bool, str]:
         if g["failed"]:
-            continue
+            return (group_key, False, "skipped due to sweep failure")
         spec: SolverSpec = g["spec"]
         sweep_path: Path = g["sweep_path"]
         dp_path: Path = g["dp_path"]
@@ -860,8 +1443,7 @@ def main() -> int:
         if not args.dp_only:
             missing_after = [k for k in g["ordered_keys"] if k not in g["cases_by_key"]]
             if missing_after:
-                failures.append((group_key, f"missing {len(missing_after)} case(s) after sweep"))
-                continue
+                return (group_key, False, f"missing {len(missing_after)} case(s) after sweep")
 
             base_meta = g["base_meta"]
             if base_meta is None:
@@ -885,16 +1467,19 @@ def main() -> int:
                                 break
                         except (OSError, json.JSONDecodeError):
                             continue
+                    probed = probed_hello.get(spec.solver_id) or {}
                     base_meta = {
                         "schema_version": "cosmic_sweep_v1",
                         "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "solver_id": spec.solver_id,
                         "solver_label": spec.solver_label,
-                        "solver_name": cmeta.get("solver_name") or spec.solver_label,
-                        "solver_mode": cmeta.get("solver_mode") or "step",
-                        "solver_device": cmeta.get("solver_device") or "cpu",
-                        "solver_version": cmeta.get("solver_version") or "cached",
-                        "solver_capabilities": cmeta.get("solver_capabilities") or {"mission_context": False},
+                        "solver_name": cmeta.get("solver_name") or probed.get("solver_name") or spec.solver_label,
+                        "solver_mode": cmeta.get("solver_mode") or probed.get("mode") or "step",
+                        "solver_device": cmeta.get("solver_device") or probed.get("device") or "cpu",
+                        "solver_version": cmeta.get("solver_version") or probed.get("version") or "cached",
+                        "solver_capabilities": cmeta.get("solver_capabilities")
+                        or probed.get("capabilities")
+                        or {"mission_context": False},
                         "solver_cmd": spec.solver_cmd,
                         "mission_dataset_path": str(MISSION_DATASET),
                         "profile": g["profile"],
@@ -923,8 +1508,6 @@ def main() -> int:
                         },
                     }
             else:
-                # Explicitly normalize shard-merged metadata so --only-cases shards never drop
-                # top-level filters or race on per-shard thread counts.
                 base_meta = dict(base_meta)
                 base_meta["only_missions"] = only_missions
                 base_meta["only_recipes"] = only_recipes
@@ -933,7 +1516,6 @@ def main() -> int:
                 base_meta.setdefault("condition_model_override", None)
                 base_meta.setdefault("macro_shadow_policy", "subsequent_uncached_solve_overrun")
 
-            # Preserve clear wall-time semantics: distinguish freshly executed shard time vs cached replay
             total_wall_ms = g["wall_ms"] if g["base_meta"] is not None else 0.0
             merged = merge_sweep_cases_to_report(
                 base_meta=base_meta,
@@ -942,13 +1524,12 @@ def main() -> int:
                 total_wall_ms=total_wall_ms,
             )
             merged["meta"]["assembled_from_l3_cache_only"] = g["base_meta"] is None
-            tmp_sw = sweep_path.with_suffix(f".json.tmp.{os.getpid()}")
+            tmp_sw = sweep_path.with_suffix(f".json.tmp.{os.getpid()}.{threading.get_ident()}")
             tmp_sw.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp_sw, sweep_path)
 
         if not sweep_path.is_file():
-            failures.append((group_key, f"missing sweep JSON {sweep_path}"))
-            continue
+            return (group_key, False, f"missing sweep JSON {sweep_path}")
 
         cmd_dp = [
             str(RUNNER),
@@ -966,15 +1547,30 @@ def main() -> int:
         proc_dp = subprocess.run(cmd_dp, cwd=str(BASE), env=base_env, capture_output=True, text=True)
         if proc_dp.returncode != 0:
             err = (proc_dp.stderr or proc_dp.stdout or "").strip().splitlines()[-4:]
-            failures.append((group_key, f"DP failed: {' | '.join(err)}"))
-        else:
-            last = (proc_dp.stderr or "").strip().splitlines()
-            print(f"  [DP OK] {group_key:42s} {last[-1] if last else ''}")
+            return (group_key, False, f"DP failed: {' | '.join(err)}")
+        last = (proc_dp.stderr or "").strip().splitlines()
+        return (group_key, True, last[-1] if last else "")
+
+    dp_workers = min(12, max(1, core_pool.capacity), max(1, len(group_info)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=dp_workers) as dp_ex:
+        dp_futs = [
+            dp_ex.submit(_assemble_and_dp, gk, gv)
+            for gk, gv in group_info.items()
+            if not gv["failed"]
+        ]
+        for fut in concurrent.futures.as_completed(dp_futs):
+            gk, ok_dp, msg_dp = fut.result()
+            if not ok_dp:
+                failures.append((gk, msg_dp))
+            else:
+                print(f"  [DP OK] {gk:42s} {msg_dp}", flush=True)
 
     total_sec = time.monotonic() - t_suite0
     print(
         f"\n[cosmic-sweep-suite] finished {len(group_info)} group(s) in {total_sec:.2f}s "
-        f"(L3 cached={total_cases_cached}/{total_cases_planned}) | failures={len(failures)}"
+        f"(L3 cached={total_cases_cached}/{total_cases_planned}, cap_clones={total_cases_dedup_clones}, "
+        f"macro_replays={total_cases_macro_replays}, mm_bool_sat_skipped={mm_bool_skipped_total}) "
+        f"| failures={len(failures)}"
     )
     if failures:
         for k, m in failures:

@@ -336,7 +336,11 @@ fn test_all_five_wrapped_policy_allocations_unit() {
 
     // Policy resolution with capabilities
     let v1_caps = SolverCapabilities::default();
-    let v2_caps = SolverCapabilities { mission_context: true, time_budget_aware: true };
+    let v2_caps = SolverCapabilities {
+        mission_context: true,
+        time_budget_aware: true,
+        ..SolverCapabilities::default()
+    };
     assert_eq!(EffectiveMissionPolicy::resolve(MissionPolicy::Auto, v1_caps).unwrap(), EffectiveMissionPolicy::Passthrough);
     assert_eq!(EffectiveMissionPolicy::resolve(MissionPolicy::Auto, v2_caps).unwrap(), EffectiveMissionPolicy::Native);
     assert!(EffectiveMissionPolicy::resolve(MissionPolicy::Native, v1_caps).is_err());
@@ -2876,6 +2880,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let rep_step = run_cosmic_sweep(&cfg_step).expect("step sweep failed");
     // U31: 36205 (c=0,1 unsupported) + 36206 (c=0,1 supported) + U1392: 37984 (c=0,1,2 supported) = 7 cases
@@ -3065,6 +3070,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let sweep = run_cosmic_sweep(&sweep_cfg).expect("parity sweep failed");
     let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
@@ -3312,6 +3318,8 @@ fn test_cosmic_dp_optimality_shadow_clock_and_unclamped_charges() {
             mean_gcd_overrun_sec: overrun_sec,
             mean_wall_ms: 10.0,
             macro_solve_wall_ms: None,
+            macro_actions: None,
+            mm_idle_exhausted_episodes: None,
             illegal_count: 0,
             timeout_count: 0,
             max_steps_hits: 0,
@@ -3608,6 +3616,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: Some("0".to_string()),
+        reuse_macro_from: None,
     };
 
     let rep = run_cosmic_sweep(&cfg).expect("pin-cores only-cases sweep failed");
@@ -3719,6 +3728,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let sweep = run_cosmic_sweep(&s_cfg).expect("sweep m1 test failed");
     let loaded_ds = MissionDatasetFile::load(&tmp_ds).unwrap();
@@ -3822,6 +3832,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let step_sweep = run_cosmic_sweep(&cfg).expect("H1 step sweep failed");
     let ep0 = &step_sweep.cases[0].episodes[0];
@@ -3933,6 +3944,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let crash_sweep = run_cosmic_sweep(&cfg).expect("H2 crash sweep failed");
     assert_eq!(crash_sweep.cases.len(), 2);
@@ -4057,6 +4069,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let to_sweep = run_cosmic_sweep(&cfg).expect("M3 timeout sweep failed");
     let ds = MissionDatasetFile::load(&mission_dataset_path()).unwrap();
@@ -4274,6 +4287,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let s_rep = run_cosmic_sweep(&sweep_cfg).expect("specialist sweep failed");
     assert_eq!(s_rep.cases.len(), 2);
@@ -4346,6 +4360,7 @@ for line in sys.stdin:
         random_env_salt: false,
         orb_model_override: OrbModelOverride::Dataset,
         pin_cores: None,
+        reuse_macro_from: None,
     };
     let rep = run_cosmic_sweep(&cfg).expect("sweep with prepare timeout should succeed");
     let elapsed_ms = t0.elapsed().as_millis();

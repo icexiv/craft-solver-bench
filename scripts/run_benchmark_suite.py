@@ -47,6 +47,34 @@ ALL_IDS: list[str] = [r["id"] for r in ALL_RECIPES]
 RECIPE_INDEX: dict[str, int] = {rid: idx for idx, rid in enumerate(ALL_IDS)}
 RECIPE_BY_ID: dict[str, dict[str, Any]] = {r["id"]: r for r in ALL_RECIPES}
 
+
+def recipe_changes_under_community_orb(r: dict[str, Any]) -> bool:
+    """Mirror `runner/src/sim/condition.rs::from_dataset_spec_with_override(Community)`."""
+    model = r.get("condition_transition_model") or ""
+    if model == "deterministic_normal":
+        return False
+    probs = r.get("condition_probs") or {}
+    if model == "standard_markov":
+        good = float(probs.get("Good") or 0.0)
+        if 0.0 < good <= 0.15:
+            return True
+    eff_flag = int(r.get("effective_conditions_flag") or r.get("conditions_flag") or 0)
+    if eff_flag == 1523:
+        if (
+            abs(float(probs.get("Normal") or 0.0) - 0.1835) < 0.01
+            and abs(float(probs.get("Robust") or 0.0) - 0.0924) < 0.01
+        ):
+            return True
+    return False
+
+
+COMMUNITY_CHANGED_IDS: list[str] = [
+    r["id"] for r in ALL_RECIPES if recipe_changes_under_community_orb(r)
+]
+COMMUNITY_UNCHANGED_IDS: list[str] = [
+    r["id"] for r in ALL_RECIPES if not recipe_changes_under_community_orb(r)
+]
+
 COMMUNITY_SOLVERS: tuple[str, ...] = (
     "craftzero-v2-512",
     "craftzero-v2-0",
@@ -581,11 +609,124 @@ def recompute_group_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def assemble_single_report(
+    meta: dict[str, Any],
+    all_rows: list[dict[str, Any]],
+    expected_ids: list[str],
+    out_path: Path,
+) -> None:
+    """Write a canonical single-craft benchmark report with recomputed group summaries."""
+    all_rows = sorted(all_rows, key=lambda r: RECIPE_INDEX[r["id"]])
+    meta_out = dict(meta)
+    meta_out["only_recipes"] = None if expected_ids == ALL_IDS else list(expected_ids)
+
+    by_exp: dict[str, list[dict[str, Any]]] = {}
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    by_zone: dict[str, list[dict[str, Any]]] = {}
+    for r in all_rows:
+        by_exp.setdefault(r["expansion"], []).append(r)
+        by_cat.setdefault(r["category"], []).append(r)
+        if r.get("highlight_zone"):
+            by_zone.setdefault(r["highlight_zone"], []).append(r)
+
+    overall_stats = recompute_group_stats(all_rows)
+    merged = {
+        "meta": meta_out,
+        "summary": {
+            "recipes_effective_supported": overall_stats["recipes_effective_supported"],
+            "recipes_broken": overall_stats["recipes_broken"],
+            "overall": overall_stats,
+            "by_expansion": {k: recompute_group_stats(v) for k, v in sorted(by_exp.items())},
+            "by_category": {k: recompute_group_stats(v) for k, v in sorted(by_cat.items())},
+            "by_highlight_zone": {k: recompute_group_stats(v) for k, v in sorted(by_zone.items())},
+        },
+        "per_recipe": all_rows,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(f".json.tmp.{os.getpid()}")
+    tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp_path, out_path)
+
+
+def _load_matching_single_report(
+    src_path: Path,
+    *,
+    episodes_normal: int,
+    episodes_expert: int,
+    max_steps: int,
+    profile: str,
+    required_ids: list[str],
+) -> dict[str, Any] | None:
+    if not src_path.is_file():
+        return None
+    try:
+        data = json.loads(src_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    meta = data.get("meta") or {}
+    if (
+        meta.get("profile") != profile
+        or int(meta.get("max_steps") or 0) != max_steps
+        or int(meta.get("episodes_normal") or 0) != episodes_normal
+        or int(meta.get("episodes_expert") or 0) != episodes_expert
+    ):
+        return None
+    rows_by_id = {r["id"]: r for r in data.get("per_recipe") or []}
+    for rid in required_ids:
+        if rid not in rows_by_id:
+            return None
+        r = rows_by_id[rid]
+        exp_ep = episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else episodes_normal
+        if r.get("supported") and int(r.get("episodes_run") or 0) != exp_ep:
+            return None
+    return data
+
+
+def try_slice_waterway200_from_existing(
+    job: PlannedJob,
+    *,
+    episodes_normal: int,
+    episodes_expert: int,
+    max_steps: int,
+    profile: str,
+    final_dir: Path | None = None,
+    community_dir: Path | None = None,
+) -> bool:
+    """Slice `dt_7_55_aqueduct_5star` from results/final or results/sensitivity_community (zero rerun)."""
+    src_dir = (
+        (final_dir or (BASE / "results/final"))
+        if job.orb_model_override == "dataset"
+        else (community_dir or (BASE / "results/sensitivity_community"))
+    )
+    src_path = src_dir / f"{job.spec.solver_id}.json"
+    src = _load_matching_single_report(
+        src_path,
+        episodes_normal=episodes_normal,
+        episodes_expert=episodes_expert,
+        max_steps=max_steps,
+        profile=profile,
+        required_ids=[WATERWAY_RECIPE_ID],
+    )
+    if src is None:
+        return False
+    row = next(r for r in src["per_recipe"] if r["id"] == WATERWAY_RECIPE_ID)
+    meta = dict(src["meta"])
+    meta["orb_model_override"] = job.orb_model_override
+    meta["only_recipes"] = [WATERWAY_RECIPE_ID]
+    meta["total_wall_ms"] = float(row.get("episode_wall_ms_mean") or 0.0) * float(row.get("episodes_run") or 0)
+    meta["global_peak_rss_mib"] = float(row.get("peak_rss_mib") or 0.0)
+    meta["total_cpu_core_ms"] = float(row.get("cpu_core_ms_per_recipe") or 0.0)
+    meta["total_cpu_core_hours"] = meta["total_cpu_core_ms"] / 3_600_000.0
+    assemble_single_report(meta, [dict(row)], [WATERWAY_RECIPE_ID], job.out_path)
+    return True
+
+
 def merge_shards(
     job_key: str,
     shard_paths: list[Path],
     out_path: Path,
     expected_ids: list[str],
+    extra_rows: list[dict[str, Any]] | None = None,
 ) -> None:
     """Merge per-shard runner outputs while preserving every per_recipe field verbatim."""
     datas = [json.loads(p.read_text(encoding="utf-8")) for p in shard_paths]
@@ -598,6 +739,13 @@ def merge_shards(
                 raise RuntimeError(f"{job_key}: duplicate recipe '{rid}' across shards")
             seen.add(rid)
             # Keep every field emitted by bench-runner (e.g. episode_target_success, runner_mean_step_ms)
+            all_rows.append(dict(row))
+    if extra_rows:
+        for row in extra_rows:
+            rid = row["id"]
+            if rid in seen:
+                raise RuntimeError(f"{job_key}: duplicate recipe '{rid}' in reused rows")
+            seen.add(rid)
             all_rows.append(dict(row))
 
     all_rows.sort(key=lambda r: RECIPE_INDEX[r["id"]])
@@ -613,39 +761,12 @@ def merge_shards(
     meta["sharded_count"] = len(datas)
     meta["total_wall_ms"] = sum(float(d["meta"].get("total_wall_ms") or 0.0) for d in datas)
     meta["global_peak_rss_mib"] = max(
-        (float(d["meta"].get("global_peak_rss_mib") or 0.0) for d in datas),
+        (float(r.get("peak_rss_mib") or 0.0) for r in all_rows),
         default=0.0,
     )
-    meta["total_cpu_core_ms"] = sum(float(d["meta"].get("total_cpu_core_ms") or 0.0) for d in datas)
+    meta["total_cpu_core_ms"] = sum(float(r.get("cpu_core_ms_per_recipe") or 0.0) for r in all_rows)
     meta["total_cpu_core_hours"] = meta["total_cpu_core_ms"] / 3_600_000.0
-    meta["only_recipes"] = None if expected_ids == ALL_IDS else list(expected_ids)
-
-    by_exp: dict[str, list[dict[str, Any]]] = {}
-    by_cat: dict[str, list[dict[str, Any]]] = {}
-    by_zone: dict[str, list[dict[str, Any]]] = {}
-    for r in all_rows:
-        by_exp.setdefault(r["expansion"], []).append(r)
-        by_cat.setdefault(r["category"], []).append(r)
-        if r.get("highlight_zone"):
-            by_zone.setdefault(r["highlight_zone"], []).append(r)
-
-    overall_stats = recompute_group_stats(all_rows)
-    merged = {
-        "meta": meta,
-        "summary": {
-            "recipes_effective_supported": overall_stats["recipes_effective_supported"],
-            "recipes_broken": overall_stats["recipes_broken"],
-            "overall": overall_stats,
-            "by_expansion": {k: recompute_group_stats(v) for k, v in sorted(by_exp.items())},
-            "by_category": {k: recompute_group_stats(v) for k, v in sorted(by_cat.items())},
-            "by_highlight_zone": {k: recompute_group_stats(v) for k, v in sorted(by_zone.items())},
-        },
-        "per_recipe": all_rows,
-    }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp_path, out_path)
+    assemble_single_report(meta, all_rows, expected_ids, out_path)
 
 
 def format_done_line(job_key: str, dt: float, out_path: Path) -> str:
@@ -704,6 +825,7 @@ def preflight_check_executables(waves: list[tuple[str, int, list[PlannedJob]]]) 
 def execute_single_job(
     job: PlannedJob,
     *,
+    suite: str = "main",
     shard_dir: Path,
     log_dir: Path,
     episodes_normal: int,
@@ -713,14 +835,68 @@ def execute_single_job(
     profile: str,
     force: bool,
     dry_run: bool,
+    full_community: bool = False,
+    force_rerun_waterway200: bool = False,
     core_pool: CorePoolAllocator | None = None,
 ) -> None:
     if job.out_path.exists() and not force:
         print(f"[SKIP] {job.job_key} -> {job.out_path} (already exists; pass --force to rerun)", flush=True)
         return
 
-    n_shards = max(1, min(job.n_shards, len(job.recipe_ids)))
-    is_subset = job.recipe_ids != ALL_IDS
+    # Waterway200 zero-rerun view export from results/final & results/sensitivity_community
+    if suite == "waterway200" and not force_rerun_waterway200:
+        if dry_run:
+            src_dir = (BASE / "results/final") if job.orb_model_override == "dataset" else (BASE / "results/sensitivity_community")
+            src_ok = _load_matching_single_report(
+                src_dir / f"{job.spec.solver_id}.json",
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=max_steps,
+                profile=profile,
+                required_ids=[WATERWAY_RECIPE_ID],
+            ) is not None
+            if src_ok:
+                print(f"  [DRY-RUN SLICE] {job.job_key} <- {src_dir / (job.spec.solver_id + '.json')} -> {job.out_path}", flush=True)
+                return
+        else:
+            t0 = time.monotonic()
+            if try_slice_waterway200_from_existing(
+                job,
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=max_steps,
+                profile=profile,
+            ):
+                print(f"[SLICE] {format_done_line(job.job_key, time.monotonic() - t0, job.out_path)}", flush=True)
+                return
+
+    # Community zero-bias dedup: run only the 15 orb-changed recipes and merge 30 unchanged from results/final
+    active_recipe_ids = list(job.recipe_ids)
+    reused_unchanged_rows: list[dict[str, Any]] | None = None
+    if (
+        suite == "community"
+        and not full_community
+        and job.orb_model_override == "community"
+        and job.recipe_ids == ALL_IDS
+        and env_salt == DEFAULT_ENV_SALT
+    ):
+        final_src = _load_matching_single_report(
+            BASE / "results/final" / f"{job.spec.solver_id}.json",
+            episodes_normal=episodes_normal,
+            episodes_expert=episodes_expert,
+            max_steps=max_steps,
+            profile=profile,
+            required_ids=COMMUNITY_UNCHANGED_IDS,
+        )
+        if final_src is not None:
+            unchanged_set = set(COMMUNITY_UNCHANGED_IDS)
+            reused_unchanged_rows = [
+                dict(r) for r in final_src["per_recipe"] if r["id"] in unchanged_set
+            ]
+            active_recipe_ids = list(COMMUNITY_CHANGED_IDS)
+
+    n_shards = max(1, min(job.n_shards, len(active_recipe_ids)))
+    is_subset = active_recipe_ids != ALL_IDS
 
     def _run_with_pin(
         cmd_builder,
@@ -740,36 +916,41 @@ def execute_single_job(
                 core_pool.release(allocated)
 
     if n_shards == 1:
+        target_out = (shard_dir / f"{job.job_key}_changed15.json") if reused_unchanged_rows is not None else job.out_path
         cmd = build_runner_cmd(
             job.spec,
-            job.out_path,
+            target_out,
             episodes_normal=episodes_normal,
             episodes_expert=episodes_expert,
             max_steps=max_steps,
             orb_model_override=job.orb_model_override,
             env_salt=env_salt,
             profile=profile,
-            only_recipes=job.recipe_ids if is_subset else None,
+            only_recipes=active_recipe_ids if is_subset else None,
         )
         if dry_run:
-            print(f"  [DRY-RUN] {job.job_key} (1 proc, threads={job.spec.threads}, recipes={len(job.recipe_ids)})", flush=True)
+            reuse_note = f" + merge {len(reused_unchanged_rows)} from final" if reused_unchanged_rows else ""
+            print(f"  [DRY-RUN] {job.job_key} (1 proc, threads={job.spec.threads}, recipes={len(active_recipe_ids)}{reuse_note})", flush=True)
             print(f"    {shlex.join(cmd)}", flush=True)
             return
 
-        print(f"[START] {job.job_key} (recipes={len(job.recipe_ids)}, orb={job.orb_model_override})", flush=True)
+        reuse_note = f", +merge {len(reused_unchanged_rows)} unchanged from final" if reused_unchanged_rows else ""
+        print(f"[START] {job.job_key} (recipes={len(active_recipe_ids)}, orb={job.orb_model_override}{reuse_note})", flush=True)
         log_path = log_dir / f"{job.job_key}.log"
         ctrl_cores = core_pool.control_logical_cpus if core_pool is not None else None
+        if reused_unchanged_rows is not None:
+            shard_dir.mkdir(parents=True, exist_ok=True)
         _, rc, dt = _run_with_pin(
             lambda pin: build_runner_cmd(
                 job.spec,
-                job.out_path,
+                target_out,
                 episodes_normal=episodes_normal,
                 episodes_expert=episodes_expert,
                 max_steps=max_steps,
                 orb_model_override=job.orb_model_override,
                 env_salt=env_salt,
                 profile=profile,
-                only_recipes=job.recipe_ids if is_subset else None,
+                only_recipes=active_recipe_ids if is_subset else None,
                 pin_cores=pin,
                 runner_pin_cores=ctrl_cores,
             ),
@@ -778,19 +959,22 @@ def execute_single_job(
         )
         if rc != 0:
             raise RuntimeError(f"Job '{job.job_key}' failed with rc={rc} (see {log_path})")
+        if reused_unchanged_rows is not None:
+            merge_shards(job.job_key, [target_out], job.out_path, job.recipe_ids, extra_rows=reused_unchanged_rows)
         print(format_done_line(job.job_key, dt, job.out_path), flush=True)
         return
 
-    shards = make_shards(job.recipe_ids, n_shards)
+    shards = make_shards(active_recipe_ids, n_shards)
     shard_paths = [shard_dir / f"{job.job_key}_s{i}.json" for i in range(len(shards))]
     shard_workers = max(1, min(job.shard_workers, len(shards)))
 
     if dry_run:
         sizes = [len(s) for s in shards]
         exp_sizes = [sum(1 for r in s if RECIPE_BY_ID[r].get("is_expert")) for s in shards]
+        reuse_note = f" + merge {len(reused_unchanged_rows)} from final" if reused_unchanged_rows else ""
         print(
             f"  [DRY-RUN SHARDED] {job.job_key} ({len(shards)} shards, shard_workers={shard_workers}, "
-            f"threads/shard={job.spec.threads}, recipes/shard={sizes}, experts/shard={exp_sizes}) -> {job.out_path}",
+            f"threads/shard={job.spec.threads}, recipes/shard={sizes}, experts/shard={exp_sizes}{reuse_note}) -> {job.out_path}",
             flush=True,
         )
         sample_cmd = build_runner_cmd(
@@ -808,9 +992,10 @@ def execute_single_job(
         return
 
     shard_dir.mkdir(parents=True, exist_ok=True)
+    reuse_note = f", +merge {len(reused_unchanged_rows)} unchanged from final" if reused_unchanged_rows else ""
     print(
         f"[START SHARDED] {job.job_key} ({len(shards)} shards, concurrency={shard_workers}, "
-        f"threads/shard={job.spec.threads}, orb={job.orb_model_override})",
+        f"threads/shard={job.spec.threads}, orb={job.orb_model_override}{reuse_note})",
         flush=True,
     )
     t0 = time.monotonic()
@@ -850,7 +1035,7 @@ def execute_single_job(
     if failures:
         raise RuntimeError(f"Sharded job '{job.job_key}' failed: {'; '.join(failures)}")
 
-    merge_shards(job.job_key, shard_paths, job.out_path, job.recipe_ids)
+    merge_shards(job.job_key, shard_paths, job.out_path, job.recipe_ids, extra_rows=reused_unchanged_rows)
     print(format_done_line(job.job_key, time.monotonic() - t0, job.out_path), flush=True)
 
 
@@ -954,6 +1139,7 @@ def build_suite_waves(
     max_cores: int,
     max_ram_gib: float,
     raphael_memory_limit_mib: int | None,
+    out_dir_override: Path | None = None,
 ) -> tuple[Path, Path, Path, list[tuple[str, int, list[PlannedJob]]]]:
     """Return (out_dir, shard_dir, log_dir, waves) where each wave is (name, concurrency, jobs)."""
     catalog = build_solver_catalog(
@@ -963,23 +1149,23 @@ def build_suite_waves(
     )
 
     if suite == "main":
-        out_dir = BASE / "results/final"
-        shard_dir = BASE / "results/shards/main"
-        log_dir = BASE / "results/logs/main"
+        out_dir = out_dir_override or (BASE / "results/final")
+        shard_dir = (out_dir_override / "_shards") if out_dir_override else (BASE / "results/shards/main")
+        log_dir = (out_dir_override / "_logs") if out_dir_override else (BASE / "results/logs/main")
         allowed = set(catalog.keys())
         orb_model = orb_filter or "dataset"
         recipe_ids = ALL_IDS
     elif suite == "community":
-        out_dir = BASE / "results/sensitivity_community"
-        shard_dir = BASE / "results/shards/community"
-        log_dir = BASE / "results/logs/community"
+        out_dir = out_dir_override or (BASE / "results/sensitivity_community")
+        shard_dir = (out_dir_override / "_shards") if out_dir_override else (BASE / "results/shards/community")
+        log_dir = (out_dir_override / "_logs") if out_dir_override else (BASE / "results/logs/community")
         allowed = set(COMMUNITY_SOLVERS)
         orb_model = orb_filter or "community"
         recipe_ids = ALL_IDS
     elif suite == "waterway200":
-        out_dir = BASE / "results/waterway_200ep"
-        shard_dir = BASE / "results/shards/waterway200"
-        log_dir = BASE / "results/logs/waterway200"
+        out_dir = out_dir_override or (BASE / "results/waterway_200ep")
+        shard_dir = (out_dir_override / "_shards") if out_dir_override else (BASE / "results/shards/waterway200")
+        log_dir = (out_dir_override / "_logs") if out_dir_override else (BASE / "results/logs/waterway200")
         if WATERWAY_RECIPE_ID not in RECIPE_BY_ID:
             raise RuntimeError(f"Expected waterway recipe '{WATERWAY_RECIPE_ID}' in {DATASET}")
         orb_models = [orb_filter] if orb_filter else ["dataset", "community"]
@@ -1140,6 +1326,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Explicit --memory-limit-mib override passed to raphael-backload and raphael-optimal.",
     )
     parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Optional output directory override (defaults to suite-specific results/ path).",
+    )
+    parser.add_argument(
+        "--full-community",
+        action="store_true",
+        help="Run all 45 recipes in community suite instead of only the 15 orb-changed recipes merged with results/final.",
+    )
+    parser.add_argument(
+        "--force-rerun-waterway200",
+        action="store_true",
+        help="Force running bench-runner for waterway200 instead of slicing from results/final and results/sensitivity_community.",
+    )
+    parser.add_argument(
         "--no-pin",
         action="store_true",
         help="Disable L2 child physical-core pinning.",
@@ -1198,6 +1400,7 @@ def main(argv: list[str] | None = None) -> int:
         max_cores=args.max_cores,
         max_ram_gib=args.max_ram_gib,
         raphael_memory_limit_mib=args.raphael_memory_limit_mib,
+        out_dir_override=args.out_dir,
     )
     total_jobs = sum(len(jobs) for _, _, jobs in waves)
     if total_jobs == 0:
@@ -1235,6 +1438,7 @@ def main(argv: list[str] | None = None) -> int:
             wave_name,
             jobs,
             max_concurrent_jobs=concurrency,
+            suite=args.suite,
             shard_dir=shard_dir,
             log_dir=log_dir,
             episodes_normal=args.episodes_normal,
@@ -1244,6 +1448,8 @@ def main(argv: list[str] | None = None) -> int:
             profile=args.profile,
             force=args.force,
             dry_run=args.dry_run,
+            full_community=args.full_community,
+            force_rerun_waterway200=args.force_rerun_waterway200,
             core_pool=core_pool,
         )
 

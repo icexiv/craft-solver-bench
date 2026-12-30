@@ -376,6 +376,13 @@ impl CraftZeroAdapter {
             device: "cpu",
             supported_actions: all_canonical_action_names(),
             version: format!("2.0.0+{}", info.schema),
+            capabilities: crate::protocol::HelloCapabilities {
+                mission_context: false,
+                time_budget_aware: false,
+                supports_stellar_steady_hand: true,
+                supports_material_miracle: "bool_only",
+                macro_reads_good_bonus: true,
+            },
         }
     }
 

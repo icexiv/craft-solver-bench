@@ -124,6 +124,13 @@ def main() -> None:
                     "device": "cpu",
                     "supported_actions": supported_actions,
                     "version": release_version,
+                    "capabilities": {
+                        "mission_context": False,
+                        "time_budget_aware": False,
+                        "supports_stellar_steady_hand": False,
+                        "supports_material_miracle": "none",
+                        "macro_reads_good_bonus": True,
+                    },
                 }
                 if req_id is not None:
                     hello_resp["req_id"] = req_id

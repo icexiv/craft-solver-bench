@@ -204,6 +204,14 @@ internal static class Program
                 w.WriteStringValue(actionName);
             w.WriteEndArray();
             w.WriteString("version", CraftimizerVersion);
+            w.WritePropertyName("capabilities");
+            w.WriteStartObject();
+            w.WriteBoolean("mission_context", false);
+            w.WriteBoolean("time_budget_aware", false);
+            w.WriteBoolean("supports_stellar_steady_hand", false);
+            w.WriteString("supports_material_miracle", "none");
+            w.WriteBoolean("macro_reads_good_bonus", false);
+            w.WriteEndObject();
             w.WriteEndObject();
         });
     }

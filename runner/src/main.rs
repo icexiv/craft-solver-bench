@@ -138,9 +138,17 @@ struct Cli {
     #[arg(long)]
     runner_pin_cores: Option<String>,
 
-    /// Output JSON path
+    /// Output JSON path (optional when `--probe-hello` is set, printing JSON to stdout)
     #[arg(long)]
-    out: PathBuf,
+    out: Option<PathBuf>,
+
+    /// Perform a single `hello` handshake with `--solver-cmd`, output normalized hello JSON (including capabilities), and exit
+    #[arg(long, default_value_t = false)]
+    probe_hello: bool,
+
+    /// Optional JSON map (`case_key -> ReusedMacroEntry`) for cosmic-sweep Macro mode: skips `solve_macro` RPC on hits and replays all episodes under the current profile
+    #[arg(long)]
+    reuse_macro_from: Option<PathBuf>,
 
     /// Optional simulation count cap passed in hello
     #[arg(long)]
@@ -222,6 +230,35 @@ fn main() -> Result<()> {
     let solver_args: Value = serde_json::from_str(&cli.solver_args)
         .with_context(|| format!("invalid JSON for --solver-args: {}", cli.solver_args))?;
 
+    if cli.probe_hello {
+        let solver_cmd = cli
+            .solver_cmd
+            .ok_or_else(|| anyhow!("--probe-hello requires --solver-cmd"))?;
+        let solver_cfg = bench_runner::client::SolverConfig {
+            cmd: solver_cmd,
+            threads: cli.threads,
+            budget_ms: cli.budget_ms,
+            max_sims: cli.max_sims,
+            seed: cli.seed,
+            solver_args,
+            hello_timeout_ms: cli.hello_timeout_ms,
+            pin_cores: cli.pin_cores.clone(),
+        };
+        let client = bench_runner::client::SolverClient::spawn_and_hello(&solver_cfg)?;
+        let hello = client.hello.clone();
+        client.shutdown();
+        if let Some(ref out_path) = cli.out {
+            write_json_output(out_path, &hello)?;
+        } else {
+            println!("{}", serde_json::to_string(&hello)?);
+        }
+        return Ok(());
+    }
+
+    let out_path = cli
+        .out
+        .ok_or_else(|| anyhow!("--out <path> is required unless --probe-hello is set"))?;
+
     let effective_mode = match cli.mode {
         Some(m) => m,
         None => {
@@ -281,7 +318,7 @@ fn main() -> Result<()> {
             };
 
             let report = run_benchmark(&cfg)?;
-            write_json_output(&cli.out, &report)?;
+            write_json_output(&out_path, &report)?;
 
             let ov = &report.summary.overall;
             eprintln!(
@@ -302,7 +339,7 @@ fn main() -> Result<()> {
                 report.meta.duty_charge_cap,
                 report.meta.global_peak_rss_mib,
                 report.meta.total_cpu_core_ms,
-                cli.out.display(),
+                out_path.display(),
             );
         }
         BenchMode::Mission => {
@@ -355,7 +392,7 @@ fn main() -> Result<()> {
             };
 
             let report = run_mission_benchmark(&cfg)?;
-            write_json_output(&cli.out, &report)?;
+            write_json_output(&out_path, &report)?;
 
             let ov = &report.summary.overall;
             eprintln!(
@@ -374,7 +411,7 @@ fn main() -> Result<()> {
                 ov.mean_gcd_overrun_seconds,
                 report.meta.global_peak_rss_mib,
                 report.meta.total_cpu_core_ms,
-                cli.out.display(),
+                out_path.display(),
             );
         }
         BenchMode::CosmicSweep => {
@@ -424,10 +461,11 @@ fn main() -> Result<()> {
                 random_env_salt: cli.random_env_salt,
                 orb_model_override: cli.orb_model_override,
                 pin_cores: cli.pin_cores.clone(),
+                reuse_macro_from: cli.reuse_macro_from.clone(),
             };
 
             let report = run_cosmic_sweep(&cfg)?;
-            write_json_output(&cli.out, &report)?;
+            write_json_output(&out_path, &report)?;
 
             eprintln!(
                 "[bench-runner:cosmic-sweep] {} ({:?}, profile={}) done in {:.1}ms | cases={}/{} supported | ep={} | peak_rss={:.1}MiB | cpu={:.1}ms -> {}",
@@ -440,7 +478,7 @@ fn main() -> Result<()> {
                 report.meta.episodes_per_case,
                 report.meta.global_peak_rss_mib,
                 report.meta.total_cpu_core_ms,
-                cli.out.display(),
+                out_path.display(),
             );
         }
         BenchMode::CosmicDp => {
@@ -459,7 +497,7 @@ fn main() -> Result<()> {
                 &mission_dataset_path,
                 cli.only_missions.as_deref(),
             )?;
-            write_json_output(&cli.out, &report)?;
+            write_json_output(&out_path, &report)?;
 
             if let Some(std_blk) = report.timings.get("standard_live")
                 && let Some(opt_blk) = std_blk.policies.get("dp_optimal")
@@ -476,7 +514,7 @@ fn main() -> Result<()> {
                     ov.mean_stage1_rate * 100.0,
                     ov.mean_stage2_rate * 100.0,
                     ov.mean_expected_score,
-                    cli.out.display(),
+                    out_path.display(),
                 );
             }
         }

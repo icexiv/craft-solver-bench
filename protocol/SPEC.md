@@ -129,14 +129,20 @@
   "version": "2.11.0.2",
   "capabilities": {
     "mission_context": false,
-    "time_budget_aware": false
+    "time_budget_aware": false,
+    "supports_stellar_steady_hand": false,
+    "supports_material_miracle": "none",
+    "macro_reads_good_bonus": false
   },
   "error": null
 }
 ```
 
 > 说明：
-> - `capabilities` 为可选对象，缺省时 `mission_context` 与 `time_budget_aware` 均默认为 `false`（与 Protocol v1 适配器完全兼容）。
+> - `capabilities` 为可选对象；缺省任何字段均按最保守语义处理（`mission_context: false`、`time_budget_aware: false`、`supports_stellar_steady_hand: true`、`supports_material_miracle: "full"`、`macro_reads_good_bonus: true`），与既有 Protocol v1 适配器完全向后兼容：
+>   - `supports_stellar_steady_hand`（`bool`，默认 `true`）：求解器是否实际消费 `stellar_steady_hand_charges` / `steady_hand_left` 并可能施放 `StellarSteadyHand`。
+>   - `supports_material_miracle`（`"full" | "bool_only" | "none"`，默认 `"full"`）：`"full"` 表示消费整数充能次数；`"bool_only"` 表示仅在 `material_miracle_left == 0` 时读取 `material_miracle_charges > 0` 布尔可用位（如 CraftZero）；`"none"` 表示完全忽略 `MaterialMiracle`。
+>   - `macro_reads_good_bonus`（`bool`，默认 `true`，仅 `mode == "macro"` 有意义）：静态宏求解期是否消费 `splendorous_good_bonus`（1.75× 高品质倍率）。声明 `false` 时，调度器可在配对的 `150`/`175` 档位间复用静态宏，并通过 `--reuse-macro-from` 在 Rust `SimEngine` 中分别按当前档位（含 1.75× 红球）完整真实回放全部局。
 > - `device` 缺省时默认为 `"cpu"`；握手失败时返回 `{"ok":false,"mode":"step","error":"..."}`。
 
 ### 3.2 `macro` 模式（离线静态宏求解器）
@@ -295,7 +301,10 @@
 | :--- | :---: | :--- |
 | `--mode <single\|mission\|cosmic-sweep\|cosmic-dp>` | 自动推断 | 有 `--sweep-input` 默认 `cosmic-dp`，否则有 `--mission-dataset` 默认 `mission`，否则 `single` |
 | `--profile` / `--gear-profile` | `era_bis` | 属性档位组、别名或 16 档键名（如 `pen_fp_sp_175`、`pen_no_ns_150`、`unm_no_ns_150`） |
-| `--pin-cores <spec>` | 无 | 仅 Linux；解析如 `"2"`、`"2,3"`、`"8-11"`，在 `pre_exec` 阶段通过 `sched_setaffinity` 仅绑定求解器子进程树，不绑定 `bench-runner` 控制进程 |
+| `--pin-cores <spec>` | 无 | 仅 Linux；解析如 `"2"`、`"2,3"`、`"8-11"`，在 `pre_exec` 阶段通过 `sched_setaffinity` 仅绑定求解器子进程树 |
+| `--runner-pin-cores <spec>` | 无 | 仅 Linux；将 `bench-runner` 控制进程自身（含 `proc-monitor` / 管道读线程）固定到控制核；未传 `--pin-cores` 时子进程自动恢复原始亲和掩码 |
+| `--probe-hello` | `false` | 仅执行一次 `hello` 握手并输出规范化 JSON（含补齐默认值的 `capabilities`），供编排脚本声明式探测能力 |
+| `--reuse-macro-from <path>` | 无 | 仅 `cosmic-sweep` 的 `macro` 模式；命中映射时跳过 `solve_macro` RPC，直接在 Rust `SimEngine` 中按当前档位完整真实回放全部局 |
 | `--only-recipes <id,...>` | 无 | 单炉或扫测模式下按配方 ID 过滤 |
 | `--only-missions <id\|Utag,...>` | 无 | 任务、扫测或离线 DP 模式下按任务 ID / `U1067` 标签 / 数字编号过滤 |
 | `--only-cases <case_key,...>` | 无 | 仅 `cosmic-sweep` 模式；按规范 case 键名分片执行（见 5.5 节） |

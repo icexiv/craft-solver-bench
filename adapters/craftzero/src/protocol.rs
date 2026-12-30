@@ -262,6 +262,15 @@ const fn default_true() -> bool {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
+pub struct HelloCapabilities {
+    pub mission_context: bool,
+    pub time_budget_aware: bool,
+    pub supports_stellar_steady_hand: bool,
+    pub supports_material_miracle: &'static str,
+    pub macro_reads_good_bonus: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct HelloResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -272,6 +281,7 @@ pub struct HelloResponse {
     pub device: &'static str,
     pub supported_actions: Vec<&'static str>,
     pub version: String,
+    pub capabilities: HelloCapabilities,
 }
 
 #[derive(Debug, Serialize)]

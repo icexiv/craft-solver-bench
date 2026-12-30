@@ -2,8 +2,86 @@ use anyhow::{Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::Path;
 use std::time::Instant;
+
+/// Zero-dependency deterministic FxHasher (same multiplier as `rustc-hash`) for fast DP memo tables.
+#[derive(Default)]
+struct FxHasher {
+    hash: u64,
+}
+
+impl FxHasher {
+    const K: u64 = 0x517cc1b727220a95;
+
+    #[inline]
+    fn add_to_hash(&mut self, i: u64) {
+        self.hash = (self.hash.rotate_left(5) ^ i).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            let chunk = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+            self.add_to_hash(chunk);
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            let chunk = u32::from_ne_bytes(bytes[..4].try_into().unwrap());
+            self.add_to_hash(u64::from(chunk));
+            bytes = &bytes[4..];
+        }
+        if bytes.len() >= 2 {
+            let chunk = u16::from_ne_bytes(bytes[..2].try_into().unwrap());
+            self.add_to_hash(u64::from(chunk));
+            bytes = &bytes[2..];
+        }
+        if let Some(&b) = bytes.first() {
+            self.add_to_hash(u64::from(b));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add_to_hash(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add_to_hash(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add_to_hash(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add_to_hash(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add_to_hash(i as u64);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        // Avalanche high bits into low bits so packed u64 DP keys (whose low bits are sparse
+        // rem_charges / 100-multiple scores) get uniform SwissTable bucket & H2 dispersion.
+        let mut h = self.hash;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h
+    }
+}
+
+type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 use crate::mission::dataset::{
     MissionDatasetFile, MissionDutyActionKind, MissionResolutionOptions, MissionType, RecipeRole,
@@ -392,9 +470,17 @@ impl RecipeSweepTable {
         ))
     }
 
-    fn available_caps_up_to(&self, limit: u8) -> Vec<u8> {
+    fn available_caps_up_to(&self, limit: u8) -> ([u8; 8], usize) {
         let clamped = limit.min(self.mission_c_max);
-        self.by_cap.range(..=clamped).map(|(&k, _)| k).collect()
+        let mut buf = [0u8; 8];
+        let mut len = 0usize;
+        for (&k, _) in self.by_cap.range(..=clamped) {
+            if len < buf.len() {
+                buf[len] = k;
+                len += 1;
+            }
+        }
+        (buf, len)
     }
 }
 
@@ -728,7 +814,7 @@ fn eval_mission_dp(
                 ));
             }
             let tbl = &tables[0];
-            let mut memo: HashMap<u64, DpValue> = HashMap::new();
+            let mut memo: FxHashMap<u64, DpValue> = FxHashMap::default();
             let v = solve_timed3(
                 mission,
                 tbl,
@@ -794,7 +880,7 @@ fn eval_mission_dp(
                 (0usize, 0usize)
             };
 
-            let mut memo: HashMap<StdStateKey, DpValue> = HashMap::new();
+            let mut memo: FxHashMap<StdStateKey, DpValue> = FxHashMap::default();
             let init_key = StdStateKey {
                 supply_left: init_supply,
                 inter_have: 0,
@@ -923,7 +1009,7 @@ fn solve_standard(
     policy: DpPolicyKind,
     overhead_ticks: u32,
     state: StdStateKey,
-    memo: &mut HashMap<StdStateKey, DpValue>,
+    memo: &mut FxHashMap<StdStateKey, DpValue>,
     missing_cap_err: &mut Option<String>,
 ) -> DpValue {
     if missing_cap_err.is_some() {
@@ -1044,7 +1130,7 @@ fn solve_standard(
 
     let tbl = &tables[recipe_idx];
     let craft_idx_for_policy = if state.is_first_craft { 0 } else { 1 };
-    let candidate_caps: Vec<u8> = match policy.to_effective_policy() {
+    let (candidate_caps, n_caps): ([u8; 8], usize) = match policy.to_effective_policy() {
         None => tbl.available_caps_up_to(state.rem_charges),
         Some(eff_pol) => {
             let alloc = allocate_craft_charges(
@@ -1056,7 +1142,11 @@ fn solve_standard(
                 rem_crafts_est,
             );
             match tbl.get_strict(alloc) {
-                Ok((c, _)) => vec![c],
+                Ok((c, _)) => {
+                    let mut buf = [0u8; 8];
+                    buf[0] = c;
+                    (buf, 1)
+                }
                 Err(reason) => {
                     *missing_cap_err = Some(reason);
                     return DpValue::default();
@@ -1067,7 +1157,7 @@ fn solve_standard(
 
     let mut best: Option<DpValue> = None;
 
-    for cap in candidate_caps {
+    for &cap in &candidate_caps[..n_caps] {
         let Ok((eff_cap, buckets)) = tbl.get_strict(cap) else {
             continue;
         };
@@ -1201,7 +1291,7 @@ fn solve_timed3(
     score_state: u32,
     rem_charges: u8,
     is_first_craft: bool,
-    memo: &mut HashMap<u64, DpValue>,
+    memo: &mut FxHashMap<u64, DpValue>,
     missing_cap_err: &mut Option<String>,
 ) -> DpValue {
     if missing_cap_err.is_some() {
@@ -1241,7 +1331,7 @@ fn solve_timed3(
         .unwrap_or(100);
 
     let craft_idx_for_policy = if is_first_craft { 0 } else { 1 };
-    let candidate_caps: Vec<u8> = match policy.to_effective_policy() {
+    let (candidate_caps, n_caps): ([u8; 8], usize) = match policy.to_effective_policy() {
         None => tbl.available_caps_up_to(rem_charges),
         Some(eff_pol) => {
             let alloc = allocate_craft_charges(
@@ -1253,7 +1343,11 @@ fn solve_timed3(
                 u32::MAX,
             );
             match tbl.get_strict(alloc) {
-                Ok((c, _)) => vec![c],
+                Ok((c, _)) => {
+                    let mut buf = [0u8; 8];
+                    buf[0] = c;
+                    (buf, 1)
+                }
                 Err(reason) => {
                     *missing_cap_err = Some(reason);
                     return DpValue::default();
@@ -1264,7 +1358,7 @@ fn solve_timed3(
 
     let mut best: Option<DpValue> = None;
 
-    for cap in candidate_caps {
+    for &cap in &candidate_caps[..n_caps] {
         let Ok((eff_cap, buckets)) = tbl.get_strict(cap) else {
             continue;
         };
@@ -1309,14 +1403,14 @@ fn solve_timed3(
                         );
                         next_alloc.min(tbl.mission_c_max) == eff_cap
                     }
-                    None => tbl
-                        .available_caps_up_to(next_charges)
-                        .into_iter()
-                        .all(|c| {
+                    None => {
+                        let (next_caps, next_len) = tbl.available_caps_up_to(next_charges);
+                        next_caps[..next_len].iter().all(|c| {
                             tbl.by_cap
-                                .get(&c)
+                                .get(c)
                                 .is_some_and(|bs| bs.iter().all(|x| x.zero_step_macro_timeout))
-                        }),
+                        })
+                    }
                 };
                 if would_spin {
                     let mut tval = terminal_timed3_value(stage);

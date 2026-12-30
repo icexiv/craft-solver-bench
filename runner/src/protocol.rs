@@ -9,11 +9,38 @@ pub const PROTOCOL_VERSION: u32 = 1;
 // ---------------- Capabilities & Mission v2 Context ----------------
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaterialMiracleSupport {
+    #[default]
+    Full,
+    BoolOnly,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SolverCapabilities {
     #[serde(default)]
     pub mission_context: bool,
     #[serde(default)]
     pub time_budget_aware: bool,
+    #[serde(default = "default_true")]
+    pub supports_stellar_steady_hand: bool,
+    #[serde(default)]
+    pub supports_material_miracle: MaterialMiracleSupport,
+    #[serde(default = "default_true")]
+    pub macro_reads_good_bonus: bool,
+}
+
+impl Default for SolverCapabilities {
+    fn default() -> Self {
+        Self {
+            mission_context: false,
+            time_budget_aware: false,
+            supports_stellar_steady_hand: true,
+            supports_material_miracle: MaterialMiracleSupport::Full,
+            macro_reads_good_bonus: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -459,7 +486,7 @@ pub enum SolverMode {
     Step,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HelloResp {
     pub ok: bool,
     #[serde(default)]

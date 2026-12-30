@@ -32,7 +32,7 @@ pub use scoring::{
 };
 pub use sweep::{
     CosmicSweepCaseResult, CosmicSweepConfig, CosmicSweepEpisode, CosmicSweepMeta,
-    CosmicSweepReport, PlannedSweepCase, SWEEP_ENV_SEED_DOMAIN, SWEEP_SOLVER_SEED_DOMAIN,
-    derive_sweep_cases, derive_sweep_episode_seeds, format_sweep_case_key, run_cosmic_sweep,
-    sweep_max_charges_for_mission,
+    CosmicSweepReport, PlannedSweepCase, ReusedMacroEntry, SWEEP_ENV_SEED_DOMAIN,
+    SWEEP_SOLVER_SEED_DOMAIN, derive_sweep_cases, derive_sweep_episode_seeds,
+    format_sweep_case_key, run_cosmic_sweep, sweep_max_charges_for_mission,
 };

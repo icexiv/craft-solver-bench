@@ -286,6 +286,15 @@ fn estimate_reflect_dp_bytes(
 }
 
 #[derive(Serialize)]
+struct HelloCapabilities {
+    mission_context: bool,
+    time_budget_aware: bool,
+    supports_stellar_steady_hand: bool,
+    supports_material_miracle: &'static str,
+    macro_reads_good_bonus: bool,
+}
+
+#[derive(Serialize)]
 struct HelloResp {
     #[serde(skip_serializing_if = "Option::is_none")]
     req_id: Option<Value>,
@@ -296,6 +305,7 @@ struct HelloResp {
     device: &'static str,
     supported_actions: Vec<&'static str>,
     version: &'static str,
+    capabilities: HelloCapabilities,
 }
 
 #[derive(Serialize)]
@@ -721,6 +731,13 @@ fn main() {
                         device: "cpu",
                         supported_actions: supported_actions_for_config(&cfg),
                         version: VERSION,
+                        capabilities: HelloCapabilities {
+                            mission_context: false,
+                            time_budget_aware: false,
+                            supports_stellar_steady_hand: false,
+                            supports_material_miracle: "none",
+                            macro_reads_good_bonus: false,
+                        },
                     },
                 );
             }

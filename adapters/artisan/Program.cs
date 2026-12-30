@@ -471,6 +471,24 @@ internal static class Program
             ? $"Artisan (ExpertSolver + Lookahead {ExpertSolverLookahead.Samples})"
             : $"Artisan (StandardSolver + Beam {StandardSolverPlanner.BeamWidth} + Lookahead)";
 
+        var capabilities = _mode == SolverMode.Expert
+            ? new
+            {
+                mission_context = false,
+                time_budget_aware = false,
+                supports_stellar_steady_hand = true,
+                supports_material_miracle = "full",
+                macro_reads_good_bonus = true,
+            }
+            : new
+            {
+                mission_context = false,
+                time_budget_aware = false,
+                supports_stellar_steady_hand = false,
+                supports_material_miracle = "none",
+                macro_reads_good_bonus = true,
+            };
+
         if (reqId.HasValue)
         {
             WriteJson(new
@@ -483,6 +501,7 @@ internal static class Program
                 device = "cpu",
                 supported_actions = ProtocolMapping.CanonicalSupportedActions,
                 version = ProtocolMapping.ArtisanVersion,
+                capabilities,
             });
         }
         else
@@ -496,6 +515,7 @@ internal static class Program
                 device = "cpu",
                 supported_actions = ProtocolMapping.CanonicalSupportedActions,
                 version = ProtocolMapping.ArtisanVersion,
+                capabilities,
             });
         }
     }

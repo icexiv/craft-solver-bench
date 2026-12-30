@@ -118,6 +118,15 @@ struct CrafterInput {
 }
 
 #[derive(Debug, Serialize)]
+struct HelloCapabilities {
+    mission_context: bool,
+    time_budget_aware: bool,
+    supports_stellar_steady_hand: bool,
+    supports_material_miracle: &'static str,
+    macro_reads_good_bonus: bool,
+}
+
+#[derive(Debug, Serialize)]
 struct HelloResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     req_id: Option<Value>,
@@ -128,6 +137,7 @@ struct HelloResponse {
     device: &'static str,
     supported_actions: Vec<&'static str>,
     version: &'static str,
+    capabilities: HelloCapabilities,
 }
 
 #[derive(Debug, Serialize)]
@@ -418,6 +428,13 @@ impl AdapterState {
             device: "cpu",
             supported_actions: all_supported_actions(),
             version: RAPHAEL_VERSION,
+            capabilities: HelloCapabilities {
+                mission_context: false,
+                time_budget_aware: false,
+                supports_stellar_steady_hand: true,
+                supports_material_miracle: "none",
+                macro_reads_good_bonus: false,
+            },
         })
     }
 

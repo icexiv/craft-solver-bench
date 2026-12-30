@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -57,6 +57,33 @@ pub struct CosmicSweepConfig {
     pub random_env_salt: bool,
     pub orb_model_override: OrbModelOverride,
     pub pin_cores: Option<String>,
+    pub reuse_macro_from: Option<PathBuf>,
+}
+
+fn default_true_reuse() -> bool {
+    true
+}
+
+/// Pre-solved static macro entry loaded via `--reuse-macro-from` so `Macro` mode
+/// skips `solve_macro` RPC and runs full stochastic episode replay under the current profile.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReusedMacroEntry {
+    #[serde(default = "default_true_reuse")]
+    pub supported: bool,
+    #[serde(default)]
+    pub unsupported_reason: Option<String>,
+    #[serde(default)]
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub solve_wall_ms: Option<f64>,
+    #[serde(default)]
+    pub timed_out: Option<bool>,
+    #[serde(default)]
+    pub truncated: Option<bool>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub peak_rss_mib: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,6 +206,10 @@ pub struct CosmicSweepCaseResult {
     pub mean_wall_ms: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macro_solve_wall_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_actions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mm_idle_exhausted_episodes: Option<u32>,
     pub illegal_count: u32,
     pub timeout_count: u32,
     pub max_steps_hits: u32,
@@ -392,13 +423,27 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
         pin_cores: cfg.pin_cores.clone(),
     };
 
+    let reused_macros: HashMap<String, ReusedMacroEntry> = match &cfg.reuse_macro_from {
+        Some(path) => {
+            let raw = fs::read_to_string(path)?;
+            serde_json::from_str(&raw)?
+        }
+        None => HashMap::new(),
+    };
+
     // Initial hello probe
     let initial_client = SolverClient::spawn_and_hello(&solver_cfg)?;
     let hello_info = initial_client.hello.clone();
     let solver_mode = hello_info.mode;
     let solver_caps = hello_info.capabilities.clone();
 
-    let mut persistent_client = if cfg.isolate_per_case {
+    let all_cases_reused = solver_mode == SolverMode::Macro
+        && !reused_macros.is_empty()
+        && planned
+            .iter()
+            .all(|c| reused_macros.contains_key(&c.case_key));
+
+    let mut persistent_client = if cfg.isolate_per_case || all_cases_reused {
         initial_client.shutdown();
         None
     } else {
@@ -411,6 +456,29 @@ pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
     let mut total_cpu_core_ms = 0.0f64;
 
     for case in &planned {
+        let reused_entry = if solver_mode == SolverMode::Macro {
+            reused_macros.get(&case.case_key)
+        } else {
+            None
+        };
+        if let Some(entry) = reused_entry {
+            let mut res = replay_reused_macro_case(
+                case,
+                entry,
+                &ds,
+                &std_timing,
+                &ideal_timing,
+                cfg,
+                env_salt,
+            );
+            if let Some(rss) = entry.peak_rss_mib {
+                res.peak_rss_mib = rss;
+                global_peak_rss_mib = global_peak_rss_mib.max(rss);
+            }
+            case_results.push(res);
+            continue;
+        }
+
         let mut isolated_client: Option<SolverClient> = None;
         let cold_start = Instant::now();
         let client_slot: &mut Option<SolverClient> = if cfg.isolate_per_case {
@@ -603,6 +671,8 @@ fn eval_sweep_case(
     let mut episodes: Vec<CosmicSweepEpisode> = Vec::with_capacity(cfg.episodes);
     let mut illegal_events: Vec<IllegalActionEvent> = Vec::new();
     let mut macro_solve_wall_ms: Option<f64> = None;
+    let mut macro_actions_out: Option<Vec<String>> = None;
+    let mut mm_idle_exhausted_episodes: Option<u32> = None;
 
     let std_overhead_sec = std_timing.craft_overhead_ms() as f64 / 1000.0;
 
@@ -688,6 +758,8 @@ fn eval_sweep_case(
                                 &recipe_spec,
                                 episodes,
                                 macro_solve_wall_ms,
+                                None,
+                                None,
                                 illegal_events,
                             );
                         }
@@ -714,6 +786,7 @@ fn eval_sweep_case(
                             );
                             None
                         } else {
+                            macro_actions_out = Some(resp.actions.clone());
                             Some(acts)
                         }
                     }
@@ -741,6 +814,8 @@ fn eval_sweep_case(
                         &recipe_spec,
                         episodes,
                         macro_solve_wall_ms,
+                        None,
+                        None,
                         illegal_events,
                     );
                 }
@@ -781,6 +856,8 @@ fn eval_sweep_case(
                     &recipe_spec,
                     episodes,
                     macro_solve_wall_ms,
+                    None,
+                    None,
                     illegal_events,
                 );
             };
@@ -892,6 +969,8 @@ fn eval_sweep_case(
             let mut consecutive_spawn_failures: u32 = 0;
             let mut consecutive_prepare_timeouts: u32 = 0;
             let step_timeout_ms = cfg.budget_ms.saturating_add(cfg.step_timeout_grace_ms);
+            let track_mm_idle = case.duty_action == MissionDutyActionKind::MaterialMiracle;
+            let mut mm_idle_count: u32 = 0;
 
             for ep in 0..cfg.episodes {
                 let ds_seed = ep_ds_seed(ep);
@@ -922,6 +1001,9 @@ fn eval_sweep_case(
                             );
                             if consecutive_spawn_failures >= 2 {
                                 for rem_ep in ep..cfg.episodes {
+                                    if track_mm_idle {
+                                        mm_idle_count += 1;
+                                    }
                                     episodes.push(failed_sweep_episode(
                                         rem_ep,
                                         ep_ds_seed(rem_ep),
@@ -937,6 +1019,9 @@ fn eval_sweep_case(
                                     ));
                                 }
                                 break;
+                            }
+                            if track_mm_idle {
+                                mm_idle_count += 1;
                             }
                             episodes.push(failed_sweep_episode(
                                 ep,
@@ -984,6 +1069,9 @@ fn eval_sweep_case(
                             "<episode_start>",
                             "episode_start_error",
                         );
+                        if track_mm_idle {
+                            mm_idle_count += 1;
+                        }
                         episodes.push(failed_sweep_episode(
                             ep,
                             ds_seed,
@@ -1013,6 +1101,9 @@ fn eval_sweep_case(
                     Err(RpcError::Timeout(_)) => {
                         consecutive_prepare_timeouts += 1;
                         respawn_kill(client_slot, monitor);
+                        if track_mm_idle {
+                            mm_idle_count += 1;
+                        }
                         episodes.push(failed_sweep_episode(
                             ep,
                             ds_seed,
@@ -1028,6 +1119,9 @@ fn eval_sweep_case(
                         ));
                         if consecutive_prepare_timeouts >= 2 {
                             for rem_ep in (ep + 1)..cfg.episodes {
+                                if track_mm_idle {
+                                    mm_idle_count += 1;
+                                }
                                 episodes.push(failed_sweep_episode(
                                     rem_ep,
                                     ep_ds_seed(rem_ep),
@@ -1057,6 +1151,9 @@ fn eval_sweep_case(
                             "<episode_start>",
                             "protocol_error",
                         );
+                        if track_mm_idle {
+                            mm_idle_count += 1;
+                        }
                         episodes.push(failed_sweep_episode(
                             ep,
                             ds_seed,
@@ -1090,8 +1187,15 @@ fn eval_sweep_case(
                 let mut max_steps_hit = false;
                 let mut skip_episode_end = false;
                 let mut outcome_str = "incomplete";
+                let mut saw_mm_idle_exhausted = false;
 
                 while !state.is_terminal(&recipe_spec) {
+                    if track_mm_idle
+                        && state.material_miracle_left == 0
+                        && state.material_miracle_charges == 0
+                    {
+                        saw_mm_idle_exhausted = true;
+                    }
                     if state.step > cfg.max_steps || executed >= cfg.max_steps.saturating_mul(2) {
                         max_steps_hit = true;
                         outcome_str = "max_steps";
@@ -1283,6 +1387,10 @@ fn eval_sweep_case(
                     }
                 }
 
+                if track_mm_idle && (saw_mm_idle_exhausted || illegal_attempts > 0 || timeouts > 0) {
+                    mm_idle_count += 1;
+                }
+
                 episodes.push(CosmicSweepEpisode {
                     episode_idx: ep,
                     seed: ds_seed,
@@ -1312,6 +1420,9 @@ fn eval_sweep_case(
                     macro_skipped_duty_actions: 0,
                 });
             }
+            if track_mm_idle {
+                mm_idle_exhausted_episodes = Some(mm_idle_count);
+            }
         }
     }
 
@@ -1320,6 +1431,246 @@ fn eval_sweep_case(
         &recipe_spec,
         episodes,
         macro_solve_wall_ms,
+        macro_actions_out,
+        mm_idle_exhausted_episodes,
+        illegal_events,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replay_reused_macro_case(
+    case: &PlannedSweepCase,
+    entry: &ReusedMacroEntry,
+    ds: &MissionDatasetFile,
+    std_timing: &crate::mission::TimingModelSpec,
+    ideal_timing: &crate::mission::TimingModelSpec,
+    cfg: &CosmicSweepConfig,
+    env_salt: u64,
+) -> CosmicSweepCaseResult {
+    if !entry.supported {
+        return unsupported_sweep_case(
+            case,
+            entry
+                .unsupported_reason
+                .clone()
+                .unwrap_or_else(|| "unsupported_by_solver".to_string()),
+        );
+    }
+
+    let mut recipe_spec = case.recipe.recipe_spec.clone();
+    recipe_spec.initial_quality = case.init_quality;
+    match case.duty_action {
+        MissionDutyActionKind::StellarSteadyHand => {
+            recipe_spec.stellar_steady_hand_charges = case.charge_cap;
+            recipe_spec.material_miracle_charges = 0;
+        }
+        MissionDutyActionKind::MaterialMiracle => {
+            recipe_spec.stellar_steady_hand_charges = 0;
+            recipe_spec.material_miracle_charges = case.charge_cap;
+        }
+    }
+
+    let ep_ds_seed = |ep: usize| -> u64 {
+        derive_mission_base_seed(
+            ds.seed_protocol.master_seed,
+            &ds.seed_protocol.episode_seeds,
+            case.recipe.recipe_spec.recipe_id,
+            &case.recipe.recipe_spec.id,
+            ep,
+        )
+    };
+
+    let std_overhead_sec = std_timing.craft_overhead_ms() as f64 / 1000.0;
+    let solve_wall_ms = entry.solve_wall_ms.unwrap_or(0.0);
+    let macro_subseq_overrun_sec = ((solve_wall_ms / 1000.0) - std_overhead_sec).max(0.0);
+    let macro_solve_wall_ms = entry.solve_wall_ms;
+    let mut episodes: Vec<CosmicSweepEpisode> = Vec::with_capacity(cfg.episodes);
+    let mut illegal_events: Vec<IllegalActionEvent> = Vec::new();
+
+    let is_graceful_timeout = entry.actions.is_empty()
+        && (entry.truncated == Some(true)
+            || entry.timed_out == Some(true)
+            || entry.reason.as_deref() == Some("timeout"));
+    if is_graceful_timeout {
+        for ep in 0..cfg.episodes {
+            let ds_seed = ep_ds_seed(ep);
+            episodes.push(failed_sweep_episode(
+                ep,
+                ds_seed,
+                &recipe_spec,
+                case.charge_cap,
+                if ep == 0 { solve_wall_ms } else { 0.0 },
+                solve_wall_ms,
+                None,
+                macro_subseq_overrun_sec,
+                false,
+                true,
+                "timeout",
+            ));
+        }
+        return aggregate_sweep_case(
+            case,
+            &recipe_spec,
+            episodes,
+            macro_solve_wall_ms,
+            None,
+            None,
+            illegal_events,
+        );
+    }
+
+    let mut actions = Vec::with_capacity(entry.actions.len());
+    for name in &entry.actions {
+        match Action::from_str(name) {
+            Ok(a) => actions.push(a),
+            Err(_) => {
+                push_sweep_illegal(
+                    &mut illegal_events,
+                    &case.mission_id,
+                    0,
+                    0,
+                    name,
+                    "unknown_action",
+                );
+                for ep in 0..cfg.episodes {
+                    let ds_seed = ep_ds_seed(ep);
+                    episodes.push(failed_sweep_episode(
+                        ep,
+                        ds_seed,
+                        &recipe_spec,
+                        case.charge_cap,
+                        if ep == 0 { solve_wall_ms } else { 0.0 },
+                        solve_wall_ms,
+                        None,
+                        macro_subseq_overrun_sec,
+                        true,
+                        false,
+                        "unknown_action",
+                    ));
+                }
+                return aggregate_sweep_case(
+                    case,
+                    &recipe_spec,
+                    episodes,
+                    macro_solve_wall_ms,
+                    None,
+                    None,
+                    illegal_events,
+                );
+            }
+        }
+    }
+
+    for ep in 0..cfg.episodes {
+        let ds_seed = ep_ds_seed(ep);
+        let (env_seed, _solver_seed) = derive_sweep_episode_seeds(
+            env_salt,
+            ds_seed,
+            recipe_spec.recipe_id,
+            case.init_quality,
+            ep,
+        );
+        let mut rng = EpisodeRng::from_seed(env_seed);
+        let mut state = SimState::initial(&recipe_spec, &case.recipe.crafter_spec);
+        let mut executed: u16 = 0;
+        let mut buff_actions: u16 = 0;
+        let mut action_steps: u16 = 0;
+        let mut std_ms: u64 = 0;
+        let mut ideal_ms: u64 = 0;
+        let mut skipped: usize = 0;
+        let mut skipped_duty: usize = 0;
+        let mut max_steps_hit = false;
+
+        for &act in &actions {
+            if state.is_terminal(&recipe_spec) {
+                break;
+            }
+            if state.step > cfg.max_steps || executed >= cfg.max_steps.saturating_mul(2) {
+                max_steps_hit = true;
+                break;
+            }
+            if !SimEngine::is_legal(&state, &recipe_spec, &case.recipe.crafter_spec, act) {
+                skipped += 1;
+                if matches!(act, Action::StellarSteadyHand | Action::MaterialMiracle) {
+                    skipped_duty += 1;
+                }
+                continue;
+            }
+            std_ms = std_ms.saturating_add(std_timing.duration_ms_for_action(act));
+            ideal_ms = ideal_ms.saturating_add(ideal_timing.duration_ms_for_action(act));
+            if act.animation_seconds() == 2 {
+                buff_actions += 1;
+            } else {
+                action_steps += 1;
+            }
+            let out = SimEngine::step_stochastic(
+                &state,
+                &recipe_spec,
+                &case.recipe.crafter_spec,
+                act,
+                &mut rng,
+            )
+            .expect("action was verified legal");
+            state = out.next_state;
+            executed += 1;
+        }
+
+        let completed =
+            state.is_completed(&recipe_spec) && state.quality >= recipe_spec.required_quality;
+        let hq_prob = if completed && case.recipe.item_eval_kind.uses_hq_roll() {
+            ff14_hq_prob(state.quality, recipe_spec.max_quality)
+        } else {
+            0.0
+        };
+        let outcome = if max_steps_hit {
+            "max_steps"
+        } else if completed {
+            "completed"
+        } else if state.is_completed(&recipe_spec) {
+            "failed_min_quality"
+        } else if state.is_broken(&recipe_spec) {
+            "failed"
+        } else {
+            "incomplete"
+        };
+
+        episodes.push(CosmicSweepEpisode {
+            episode_idx: ep,
+            seed: ds_seed,
+            outcome: outcome.to_string(),
+            completed,
+            final_progress: state.progress,
+            max_progress: recipe_spec.max_progress,
+            quality: state.quality,
+            max_quality: recipe_spec.max_quality,
+            hq_prob,
+            charges_cap: case.charge_cap,
+            charges_used: charges_spent(case.duty_action, case.charge_cap, &state),
+            steps: executed,
+            action_steps,
+            buff_actions,
+            standard_live_sim_sec: std_ms as f64 / 1000.0,
+            ideal_gcd_sim_sec: ideal_ms as f64 / 1000.0,
+            gcd_overrun_sec: 0.0,
+            gcd_overrun_subsequent_sec: macro_subseq_overrun_sec,
+            wall_ms: if ep == 0 { solve_wall_ms } else { 0.0 },
+            prepare_wall_ms: solve_wall_ms,
+            reported_prepare_wall_ms: None,
+            illegal_attempts: 0,
+            timeouts: 0,
+            max_steps_hit,
+            macro_skipped: skipped,
+            macro_skipped_duty_actions: skipped_duty,
+        });
+    }
+
+    aggregate_sweep_case(
+        case,
+        &recipe_spec,
+        episodes,
+        macro_solve_wall_ms,
+        Some(entry.actions.clone()),
+        None,
         illegal_events,
     )
 }
@@ -1424,7 +1775,7 @@ fn failed_sweep_case_all_episodes(
             outcome,
         ));
     }
-    aggregate_sweep_case(case, &recipe_spec, episodes, None, illegal_events)
+    aggregate_sweep_case(case, &recipe_spec, episodes, None, None, None, illegal_events)
 }
 
 fn unsupported_sweep_case(case: &PlannedSweepCase, reason: String) -> CosmicSweepCaseResult {
@@ -1456,6 +1807,8 @@ fn unsupported_sweep_case(case: &PlannedSweepCase, reason: String) -> CosmicSwee
         mean_gcd_overrun_sec: 0.0,
         mean_wall_ms: 0.0,
         macro_solve_wall_ms: None,
+        macro_actions: None,
+        mm_idle_exhausted_episodes: None,
         illegal_count: 0,
         timeout_count: 0,
         max_steps_hits: 0,
@@ -1473,6 +1826,8 @@ fn aggregate_sweep_case(
     spec: &crate::sim::RecipeSpec,
     episodes: Vec<CosmicSweepEpisode>,
     macro_solve_wall_ms: Option<f64>,
+    macro_actions: Option<Vec<String>>,
+    mm_idle_exhausted_episodes: Option<u32>,
     illegal_events: Vec<IllegalActionEvent>,
 ) -> CosmicSweepCaseResult {
     let n = episodes.len().max(1) as f64;
@@ -1534,6 +1889,8 @@ fn aggregate_sweep_case(
         mean_gcd_overrun_sec,
         mean_wall_ms,
         macro_solve_wall_ms,
+        macro_actions,
+        mm_idle_exhausted_episodes,
         illegal_count,
         timeout_count,
         max_steps_hits,

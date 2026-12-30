@@ -646,7 +646,7 @@ class LptScheduler:
         self,
         units: list[WorkUnit],
         execute_fn: Callable[[WorkUnit, list[int]], tuple[bool, str, Any]],
-        on_complete: Callable[[WorkResult, int, int], None] | None = None,
+        on_complete: Callable[[WorkResult, int, int], list[WorkUnit] | None] | None = None,
     ) -> list[WorkResult]:
         if not units:
             return []
@@ -663,7 +663,7 @@ class LptScheduler:
         max_workers = max(1, self.core_pool.capacity)
 
         def _worker(unit: WorkUnit, cores: list[int]) -> None:
-            nonlocal used_ram, active_count, exclusive_active
+            nonlocal used_ram, active_count, exclusive_active, total
             t0 = time.monotonic()
             try:
                 ok, msg, data = execute_fn(unit, cores)
@@ -681,14 +681,23 @@ class LptScheduler:
             self.core_pool.release(cores)
             with cond:
                 used_ram = max(0.0, used_ram - unit.est_ram_gib)
+                results.append(res)
+                done_so_far = len(results)
+                tot_now = total
+            # Run on_complete before decrementing active_count so dynamically enqueued
+            # follow-up units (e.g. bool_only MM ascending chains) cannot race with exit.
+            followups: list[WorkUnit] | None = None
+            if on_complete is not None:
+                followups = on_complete(res, done_so_far, tot_now)
+            with cond:
+                if followups:
+                    pending.extend(followups)
+                    pending.sort(key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+                    total += len(followups)
                 active_count -= 1
                 if unit.exclusive_rss:
                     exclusive_active = False
-                results.append(res)
-                done_so_far = len(results)
                 cond.notify_all()
-            if on_complete is not None:
-                on_complete(res, done_so_far, total)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
             futs: list[concurrent.futures.Future[None]] = []
