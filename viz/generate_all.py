@@ -1187,7 +1187,7 @@ def layout_vertical_labels(
 ) -> list[dict[str, Any]]:
     if not items:
         return []
-    ordered = sorted(items, key=lambda d: (d["y"], d["label"]))
+    ordered = sorted(items, key=lambda d: (round(float(d["y"]), 2), float(d.get("tie_sort", 0.0)), d["label"]))
     ys = [max(y_min, min(y_max, float(d["y"]))) for d in ordered]
     n = len(ys)
     eff_gap = min(min_gap, (y_max - y_min) / max(1, n - 1)) if n > 1 else min_gap
@@ -1723,24 +1723,84 @@ def bucket_mean_target(solver: dict[str, Any], recipes: list[dict[str, Any]], pr
     return sum(float(r["target_success_rate"]) * 100.0 for r in rows) / len(rows), mostly_broken
 
 
+def make_piecewise_y_mapper(py: float, ph: float, top_pad: float = 10.0):
+    """Piecewise dual-scale Y mapper: [0, 80]% occupies 43% of active height, [80, 100]% occupies 57%."""
+    active_h = ph - top_pad
+    y_bot = py + ph
+    h_low = active_h * 0.43
+    h_high = active_h * 0.57
+
+    def y_of(pct: float) -> float:
+        p = max(0.0, min(100.0, pct))
+        if p <= 80.0:
+            return y_bot - (p / 80.0) * h_low
+        return y_bot - h_low - ((p - 80.0) / 20.0) * h_high
+
+    return y_of
+
+
+def draw_piecewise_y_axis(
+    svg: SvgCanvas,
+    x0: float,
+    py: float,
+    plot_w: float,
+    ph: float,
+    y_of,
+    title: str,
+) -> None:
+    ticks = [0, 25, 50, 75, 80, 85, 90, 95, 100]
+    accent = {80, 85, 90, 95, 100}
+    for tv in ticks:
+        yy = y_of(float(tv))
+        if tv == 80:
+            svg.line(x0, yy, x0 + plot_w, yy, stroke="#64748B", stroke_width=1.25, dash="6,4", opacity=0.88)
+        else:
+            svg.line(x0, yy, x0 + plot_w, yy, stroke=C_GRID, stroke_width=1.0)
+        lbl_col = "#1D4ED8" if tv in accent else C_SUBTEXT
+        lbl_w = "bold" if tv in accent else "normal"
+        if tv == 80:
+            lbl_y = yy - 1.5
+            svg.line(x0 - 5.0, yy, x0, yy, stroke="#1D4ED8", stroke_width=1.1)
+        elif tv == 75:
+            lbl_y = yy + 7.5
+            svg.line(x0 - 5.0, yy, x0, yy, stroke="#64748B", stroke_width=1.0)
+        else:
+            lbl_y = yy + 3.6
+        svg.text(x0 - 10.0, lbl_y, f"{tv}%", size=10.0, fill=lbl_col, weight=lbl_w, anchor="end", font=FONT_MONO)
+
+    svg.line(x0, py, x0, py + ph, stroke=C_BORDER, stroke_width=1.15)
+    svg.line(x0, py + ph, x0 + plot_w, py + ph, stroke=C_BORDER, stroke_width=1.15)
+
+    # Crisp Y-axis '//' scale-break mark between 80% and 75%
+    yb = y_of(80.0)
+    y75 = y_of(75.0)
+    ym = 0.5 * (yb + y75)
+    svg.rect(x0 - 6.0, ym - 4.5, 12.0, 9.0, fill=C_BG)
+    svg.line(x0 - 5.5, ym + 0.8, x0 + 5.5, ym - 4.2, stroke="#475569", stroke_width=1.45)
+    svg.line(x0 - 5.5, ym + 4.8, x0 + 5.5, ym - 0.2, stroke="#475569", stroke_width=1.45)
+
+    if title:
+        svg.text(x0 - 54.0, py + ph / 2.0, title, size=11.0, fill=C_TEXT, weight="bold", anchor="middle", rotate=-90)
+
+
 def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]], out: OutputPaths) -> None:
     rmeta = summarize_run_meta(solvers)
     n_tot = len(recipes)
     n_exp = sum(1 for r in recipes if r["is_expert"])
     n_nor = n_tot - n_exp
 
-    W, H = 1480.0, 930.0
+    W, H = 1480.0, 960.0
     svg = SvgCanvas(W, H)
 
     svg.text(36, 38, "FF14 2.0–7.55 求解器目标达标率：常规配方 vs 高难配方", size=21.0, weight="bold", fill=C_TEXT)
     svg.text(
         36, 61,
-        f"共 {n_tot} 道互异配方（{n_nor} 常规 + {n_exp} 高难），统一 {rmeta['ep_normal_str']} 普通 / {rmeta['ep_expert_str']} 高难局、max_steps={rmeta['max_steps_str']}；不支持处断线，B 标记静默失效",
-        size=12.0, fill=C_SUBTEXT,
+        f"共 {n_tot} 道互异配方（{n_nor} 常规 + {n_exp} 高难），统一 {rmeta['ep_normal_str']} 普通 / {rmeta['ep_expert_str']} 高难局、max_steps={rmeta['max_steps_str']}；Y 轴分段双比例（80%–100% 放大），右侧数值为该轨支持配方全集均值",
+        size=11.5, fill=C_SUBTEXT,
     )
 
-    x0 = 78.0
-    right_margin = 360.0
+    x0 = 84.0
+    right_margin = 354.0
     plot_w = W - x0 - right_margin
 
     # --- Track 1: Normal ---
@@ -1753,26 +1813,32 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
     leg1_y = draw_legend_row(svg, t1_solvers, x0=36.0, y0=114.0, max_x=W - 32.0, font_size=10.4, row_h=19.0)
 
     py1 = leg1_y + 10.0
-    ph1 = 246.0
+    ph1 = 260.0
     n1 = len(NORMAL_BUCKETS)
     step1 = plot_w / n1
     xs1 = [x0 + (i + 0.5) * step1 for i in range(n1)]
+    y1_of = make_piecewise_y_mapper(py1, ph1)
 
     svg.rect(x0, py1, plot_w, ph1, fill=C_PLOT_BG)
     for i in range(n1):
         if i % 2 == 1:
-            svg.rect(x0 + i * step1, py1, step1, ph1, fill="#F1F5F9", opacity=0.55)
-    draw_linear_y_axis(svg, x0, py1, plot_w, ph1, [0, 25, 50, 75, 100], 0, 104, suffix="%", title="目标达标率 (%)")
-    svg.line(x0, py1, x0, py1 + ph1, stroke=C_BORDER, stroke_width=1.1)
-    svg.line(x0, py1 + ph1, x0 + plot_w, py1 + ph1, stroke=C_BORDER, stroke_width=1.1)
+            svg.rect(x0 + i * step1, py1, step1, ph1, fill="#F1F5F9", opacity=0.50)
+
+    y80_1 = y1_of(80.0)
+    svg.rect(x0, py1, plot_w, y80_1 - py1, fill="#EFF6FF", opacity=0.36)
+    draw_piecewise_y_axis(svg, x0, py1, plot_w, ph1, y1_of, title="目标达标率（分段双比例）")
+
+    badge_txt = "80%–100% 放大区"
+    bw1 = estimate_text_width(badge_txt, 9.2) + 14.0
+    bx1 = x0 + plot_w - bw1 - 8.0
+    by1 = y80_1 - 22.0
+    svg.rect(bx1, by1, bw1, 17.5, fill="#EFF6FF", opacity=0.95, stroke="#93C5FD", stroke_width=0.9, rx=3.5)
+    svg.text(bx1 + bw1 / 2.0, by1 + 12.2, badge_txt, size=9.2, fill="#1D4ED8", weight="bold", anchor="middle")
 
     for i, (l1, l2, pred) in enumerate(NORMAL_BUCKETS):
         cnt = sum(1 for r in recipes if pred(r))
         svg.text(xs1[i], py1 + ph1 + 17.0, f"{l1} ({cnt})", size=10.8, weight="bold", fill=C_TEXT, anchor="middle")
         svg.text(xs1[i], py1 + ph1 + 31.0, l2, size=9.6, fill=C_MUTED, anchor="middle", font=FONT_MONO)
-
-    def y1_of(pct: float) -> float:
-        return py1 + ph1 - (max(0.0, min(104.0, pct)) / 104.0) * ph1
 
     # Precompute Track 1 series and horizontally stagger colliding B/X markers
     t1_ordered = sorted(t1_solvers, key=lambda x: (-x["family"], -x["order"]))
@@ -1816,10 +1882,25 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
             marker_x_offsets=t1_x_offsets.get(s["id"]),
         )
         if li == n1 - 1 and ly is not None:
-            v_end = vals[li]
-            assert v_end is not None
-            suffix_b = " [失效]" if brks[li] else ""
-            rl1.append({"y": ly, "label": f"{chart_legend_name(s)} · {v_end:.1f}%{suffix_b}", "color": "#991B1B" if brks[li] else s["color"]})
+            nor_rows = [
+                r for r, dr in zip(s["per_recipe"], recipes)
+                if (not dr["is_expert"]) and r.get("supported") and r.get("target_success_rate") is not None
+            ]
+            nor_avg = (
+                sum(float(r["target_success_rate"]) * 100.0 for r in nor_rows) / len(nor_rows)
+                if nor_rows else 0.0
+            )
+            nor_brk = sum(
+                1 for r, dr in zip(s["per_recipe"], recipes)
+                if (not dr["is_expert"]) and r["_effective_status"] == "broken"
+            )
+            suffix_b = f" [含{nor_brk}失效]" if nor_brk > 0 else ""
+            rl1.append({
+                "y": ly,
+                "tie_sort": -nor_avg,
+                "label": f"{chart_legend_name(s)} · {nor_avg:.1f}%{suffix_b}",
+                "color": "#991B1B" if brks[li] else s["color"],
+            })
         elif is_cut and li is not None and lx is not None and ly is not None:
             patch = s["stats"]["last_sup_patch"] or ""
             nm = {"advancedtouch": "AdvTouch", "teamcraft": "Teamcraft", "fco": "FCO"}.get(s["id"], s["short"])
@@ -1829,27 +1910,27 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
             cut_pts["bestcraft-lv100"] = (xs1[5] + dx5, y1_of(vals[5]), "#991B1B", "BestCraft 7.x 静默失效 (broken)")
 
     callout_layout = [
-        ("fco", -46.0, 14.0),
-        ("teamcraft", -36.0, 25.0),
-        ("advancedtouch", 10.0, 38.0),
-        ("bestcraft-lv100", -62.0, 16.0),
+        ("fco", -54.0, 0.14),
+        ("teamcraft", -92.0, 0.27),
+        ("advancedtouch", 14.0, 0.36),
+        ("bestcraft-lv100", -40.0, 0.12),
     ]
-    for key, dx, pct_h in callout_layout:
+    for key, dx, frac_from_bot in callout_layout:
         if key not in cut_pts:
             continue
         cx, cy, col, txt = cut_pts[key]
-        tw = estimate_text_width(txt, 9.6) + 12.0
+        tw = estimate_text_width(txt, 9.5) + 12.0
         th = 18.0
         bx = max(x0 + 6.0, min(x0 + plot_w - tw - 6.0, cx + dx))
-        by = y1_of(pct_h) - th / 2.0
+        by = (py1 + ph1) - frac_from_bot * ph1 - th / 2.0
         anchor_x = max(bx + 4.0, min(bx + tw - 4.0, cx))
         svg.line(cx, cy - 5.5 if cy > by + th else cy + 5.5, anchor_x, by + th if cy > by + th else by, stroke=col, stroke_width=1.1, dash="2,2")
         svg.rect(bx, by, tw, th, fill="#FFFFFF", opacity=0.96, stroke=col, stroke_width=1.0, rx=3.5)
-        svg.text(bx + tw / 2.0, by + 12.5, txt, size=9.6, fill=col, weight="bold", anchor="middle")
+        svg.text(bx + tw / 2.0, by + 12.5, txt, size=9.5, fill=col, weight="bold", anchor="middle")
 
-    draw_right_direct_labels(svg, rl1, x0 + plot_w, py1 + 10.0, py1 + ph1 - 10.0, min_gap=20.0, font_size=10.3)
+    draw_right_direct_labels(svg, rl1, x0 + plot_w, py1 + 8.0, py1 + ph1 - 8.0, min_gap=18.5, font_size=10.2)
 
-    # --- Track 2: Expert (19 recipes, 8 stages) ---
+    # --- Track 2: Expert (11 recipes, 4 stages) ---
     t2_solvers = pick_by_ids(solvers, [
         "sirencraft-2ply", "craftzero-192", "icexiv-puct-20ms", "icexiv-sh-det-50ms", "icexiv-pure-rl",
         "artisan-expert", "raphael-optimal", "craftimizer-step-50ms",
@@ -1860,14 +1941,15 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
     leg2_y = draw_legend_row(svg, t2_solvers, x0=36.0, y0=t2_title_y + 20.0, max_x=W - 32.0, font_size=10.4, row_h=19.0)
 
     py2 = leg2_y + 32.0
-    ph2 = 274.0
+    ph2 = 286.0
     n2 = len(EXPERT_STAGES)
     step2 = plot_w / n2
     xs2 = [x0 + (i + 0.5) * step2 for i in range(n2)]
+    y2_of = make_piecewise_y_mapper(py2, ph2)
 
     svg.rect(x0, py2, plot_w, ph2, fill=C_PLOT_BG)
     for i, st in enumerate(EXPERT_STAGES):
-        svg.rect(x0 + i * step2, py2, step2, ph2, fill=st["tint"], opacity=0.58)
+        svg.rect(x0 + i * step2, py2, step2, ph2, fill=st["tint"], opacity=0.48)
         if i > 0 and st["group"] != EXPERT_STAGES[i - 1]["group"]:
             svg.line(x0 + i * step2, py2, x0 + i * step2, py2 + ph2, stroke="#94A3B8", stroke_width=1.0, dash="4,3", opacity=0.75)
 
@@ -1883,17 +1965,20 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
         svg.rect(gx1, py2 - 24.0, gx2 - gx1, 19.0, fill=bg, stroke=bd, stroke_width=1.0, rx=3.5)
         svg.text(0.5 * (gx1 + gx2), py2 - 11.2, glbl, size=10.2, weight="bold", fill=fg, anchor="middle")
 
-    draw_linear_y_axis(svg, x0, py2, plot_w, ph2, [0, 25, 50, 75, 100], 0, 104, suffix="%", title="高难达标率 (%)")
-    svg.line(x0, py2, x0, py2 + ph2, stroke=C_BORDER, stroke_width=1.1)
-    svg.line(x0, py2 + ph2, x0 + plot_w, py2 + ph2, stroke=C_BORDER, stroke_width=1.1)
+    y80_2 = y2_of(80.0)
+    svg.rect(x0, py2, plot_w, y80_2 - py2, fill="#FFFFFF", opacity=0.28)
+    draw_piecewise_y_axis(svg, x0, py2, plot_w, ph2, y2_of, title="高难达标率（分段双比例）")
+
+    bw2 = estimate_text_width(badge_txt, 9.2) + 14.0
+    bx2 = x0 + 10.0
+    by2 = y80_2 - 22.0
+    svg.rect(bx2, by2, bw2, 17.5, fill="#EFF6FF", opacity=0.95, stroke="#93C5FD", stroke_width=0.9, rx=3.5)
+    svg.text(bx2 + bw2 / 2.0, by2 + 12.2, badge_txt, size=9.2, fill="#1D4ED8", weight="bold", anchor="middle")
 
     for i, st in enumerate(EXPERT_STAGES):
         cnt = sum(1 for r in recipes if st["pred"](r))
         svg.text(xs2[i], py2 + ph2 + 17.0, st["l1"], size=10.4, weight="bold", fill=C_TEXT, anchor="middle", font=FONT_MONO)
         svg.text(xs2[i], py2 + ph2 + 32.0, f"{st['l2']} ({cnt})", size=10.2, fill=C_SUBTEXT, anchor="middle")
-
-    def y2_of(pct: float) -> float:
-        return py2 + ph2 - (max(0.0, min(104.0, pct)) / 104.0) * ph2
 
     # Precompute Track 2 series and horizontally stagger colliding B/X markers
     t2_ordered = sorted(t2_solvers, key=lambda x: (-x["family"], -x["order"]))
@@ -1944,13 +2029,16 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
             dx0 = t2_x_offsets.get(s["id"], {}).get(0, 0.0)
             pycraft_pt = (xs2[0] + dx0, ys[0])
         if li == n2 - 1 and ly is not None:
-            v_end = vals[li]
             exp_avg = (s["stats"]["expert_target_success"] or 0.0) * 100.0
-            assert v_end is not None
-            suffix_b = " [失效]" if brks[li] else ""
+            exp_sup = s["stats"]["expert_supported"]
+            exp_tot = s["stats"]["expert_total"]
+            exp_brk = s["stats"]["expert_broken"]
+            cov_tag = f" ({exp_sup}/{exp_tot})" if exp_sup < exp_tot else ""
+            suffix_b = " [含失效]" if exp_brk > 0 else ""
             rl2.append({
                 "y": ly,
-                "label": f"{s['compact']} · {v_end:.1f}% (均{exp_avg:.1f}%){suffix_b}",
+                "tie_sort": -exp_avg,
+                "label": f"{s['compact']} · {exp_avg:.1f}%{cov_tag}{suffix_b}",
                 "color": "#991B1B" if brks[li] else s["color"],
             })
 
@@ -1958,28 +2046,28 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
         ax, ay = artisan_start
         txt = "Artisan Expert 仅支持 Lv90+ (6.3 起)"
         tw = estimate_text_width(txt, 9.6) + 12.0
-        bx = max(x0 + 6.0, ax - tw - 14.0)
-        by = max(py2 + 6.0, ay - 26.0)
-        svg.line(ax - 4.0, ay - 2.0, bx + tw, by + 9.0, stroke="#EA580C", stroke_width=1.1, dash="2,2")
-        svg.rect(bx, by, tw, 18.0, fill="#FFF7ED", opacity=0.96, stroke="#EA580C", stroke_width=1.0, rx=3.5)
-        svg.text(bx + tw / 2.0, by + 12.6, txt, size=9.6, fill="#C2410C", weight="bold", anchor="middle")
+        bx = max(x0 + 6.0, ax - tw - 16.0)
+        by = ay - 26.0
+        svg.line(ax - 4.0, ay - 2.0, bx + tw, by + 9.0, stroke="#D97706", stroke_width=1.1, dash="2,2")
+        svg.rect(bx, by, tw, 18.0, fill="#FFF7ED", opacity=0.96, stroke="#D97706", stroke_width=1.0, rx=3.5)
+        svg.text(bx + tw / 2.0, by + 12.6, txt, size=9.6, fill="#B45309", weight="bold", anchor="middle")
 
     if pycraft_pt is not None:
         px, py = pycraft_pt
         txt = "FFxivPythonCraft 仅硬编码 5.3–5.4"
         tw = estimate_text_width(txt, 9.6) + 12.0
-        bx = px + 14.0
-        by = y2_of(13.0) - 9.0
-        svg.polyline([(px, py - 5.5), (px, by + 9.0), (bx, by + 9.0)], stroke="#881337", stroke_width=1.1, dash="2,2")
-        svg.rect(bx, by, tw, 18.0, fill="#FFF1F2", opacity=0.96, stroke="#881337", stroke_width=1.0, rx=3.5)
-        svg.text(bx + tw / 2.0, by + 12.6, txt, size=9.6, fill="#881337", weight="bold", anchor="middle")
+        bx = px + 16.0
+        by = (py2 + ph2) - 0.16 * ph2 - 9.0
+        svg.polyline([(px, py - 5.5), (px, by + 9.0), (bx, by + 9.0)], stroke="#64748B", stroke_width=1.1, dash="2,2")
+        svg.rect(bx, by, tw, 18.0, fill="#F8FAFC", opacity=0.96, stroke="#64748B", stroke_width=1.0, rx=3.5)
+        svg.text(bx + tw / 2.0, by + 12.6, txt, size=9.6, fill="#475569", weight="bold", anchor="middle")
 
-    draw_right_direct_labels(svg, rl2, x0 + plot_w, py2 + 10.0, py2 + ph2 - 10.0, min_gap=20.0, font_size=9.8)
+    draw_right_direct_labels(svg, rl2, x0 + plot_w, py2 + 8.0, py2 + ph2 - 8.0, min_gap=18.5, font_size=10.0)
 
     svg.text(
         36, H - 12.0,
-        f"注：上轨 {n_nor} 道常规 + 下轨 {n_exp} 道高难 = 全部 {n_tot} 道互异配方（7.55 水道为裁衣/锻铁/炼金同参数代表项）；括号内为对应求解器支持高难均值。",
-        size=10.0, fill=C_MUTED,
+        f"注：上轨 {n_nor} 道常规 + 下轨 {n_exp} 道高难 = 全部 {n_tot} 道互异配方；纵轴 80% 处折断（0%–80% 占 43%，80%–100% 占 57%）；右侧数值为该轨支持配方全集均值（引线连至最右版本段节点）。",
+        size=9.8, fill=C_MUTED,
     )
     save_svg_and_png(svg, "fig1_hero_timeline_target_success", out, png_width=2840)
 
@@ -2750,33 +2838,99 @@ def heatmap_color(pct: float) -> tuple[str, str]:
     return "#059669", "#FFFFFF"
 
 
-def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]], out: OutputPaths) -> None:
+def load_cosmic_era_bis_summary(
+    dp_dir: Path,
+    online_dir: Path,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Load era_bis (pen_fp_ns_150, standard_live) Cosmic Pass 1 DP & Pass 2 Native v2 summaries."""
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _agg(per_mission: list[dict[str, Any]], score_key: str) -> dict[str, Any]:
+        std_all = [m for m in per_mission if m.get("mission_type") != "score_timed_3stage"]
+        timed_all = [m for m in per_mission if m.get("mission_type") == "score_timed_3stage"]
+        std_sup = [m for m in std_all if m.get("supported")]
+        timed_sup = [m for m in timed_all if m.get("supported")]
+        std_gold = (
+            sum(float(m.get("gold_rate") or 0.0) * 100.0 for m in std_sup) / len(std_sup)
+            if std_sup else None
+        )
+        timed_score = (
+            sum(float(m.get(score_key) or 0.0) for m in timed_sup) / len(timed_sup)
+            if timed_sup else None
+        )
+        return {
+            "std_gold_pct": std_gold,
+            "std_sup": len(std_sup),
+            "std_tot": len(std_all),
+            "timed_score": timed_score,
+            "timed_sup": len(timed_sup),
+            "timed_tot": len(timed_all),
+        }
+
+    if dp_dir.exists():
+        for p in sorted(dp_dir.glob("*.dp.json")):
+            sid = p.name[:-len(".dp.json")]
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                pm = raw["timings"]["standard_live"]["policies"]["dp_optimal"]["per_mission"]
+                out.setdefault(sid, {})["dp"] = _agg(pm, "expected_score")
+            except Exception as e:
+                print(f"[WARN] Skipping cosmic DP file {p.name}: {e}", file=sys.stderr)
+
+    if online_dir.exists():
+        for p in sorted(online_dir.glob("*-native-v2.json")):
+            sid = p.name[:-len("-native-v2.json")]
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                pm = raw["per_mission"]
+                out.setdefault(sid, {})["native"] = _agg(pm, "mean_mission_score")
+            except Exception as e:
+                print(f"[WARN] Skipping cosmic native file {p.name}: {e}", file=sys.stderr)
+
+    return out
+
+
+def build_fig6_zone_heatmap(
+    recipes: list[dict[str, Any]],
+    solvers: list[dict[str, Any]],
+    out: OutputPaths,
+    cosmic_era_bis: dict[str, dict[str, dict[str, Any]]] | None = None,
+) -> None:
+    cosmic_map = cosmic_era_bis or {}
     n_rows = len(solvers)
     n_exp = sum(1 for r in recipes if r["is_expert"])
     n_nor = len(recipes) - n_exp
-    # Order columns cleanly: Normal zones first (left), Expert zones second (right)
+    # Order single-craft columns cleanly: Normal zones (left 6) + Expert zones (middle 4) + Cosmic era_bis (right 2)
     nor_zones = [zd for zd in ZONE_DEFS if not zd["highlight"]]
     exp_zones = [zd for zd in ZONE_DEFS if zd["highlight"]]
     ordered_zones = nor_zones + exp_zones
     n_nor_z = len(nor_zones)
     n_exp_z = len(exp_zones)
+    has_cosmic = len(cosmic_map) > 0
 
     fam_gaps_6 = len({s["family"] for s in solvers}) - 1
     fam_gap_6_px = 9.0
-    row_h = 28.0
+    row_h = 30.0
     hm_body_h = n_rows * row_h + fam_gaps_6 * fam_gap_6_px
 
-    hm_label_w = 258.0
+    hm_label_w = 256.0
     hm_x0 = 32.0 + hm_label_w
-    col_w = 82.0
-    group_gap = 12.0
-    hm_w = col_w * len(ordered_zones) + (group_gap if (n_nor_z > 0 and n_exp_z > 0) else 0.0)
-    hm_y0 = 152.0
+    col_w = 78.0
+    cosmic_col_w = 104.0
+    group_gap_ne = 12.0
+    group_gap_ec = 16.0
+
+    sc_w = col_w * len(ordered_zones) + (group_gap_ne if (n_nor_z > 0 and n_exp_z > 0) else 0.0)
+    cosmic_w = (group_gap_ec + 2 * cosmic_col_w) if has_cosmic else 0.0
+    hm_w = sc_w + cosmic_w
+    hm_y0 = 154.0
     W = hm_x0 + hm_w + 32.0
-    H = hm_y0 + hm_body_h + 76.0
+    H = hm_y0 + hm_body_h + 78.0
 
     def col_x(ci: int) -> float:
-        return hm_x0 + ci * col_w + (group_gap if (n_nor_z > 0 and ci >= n_nor_z) else 0.0)
+        return hm_x0 + ci * col_w + (group_gap_ne if (n_nor_z > 0 and ci >= n_nor_z) else 0.0)
+
+    cosmic_x0 = hm_x0 + sc_w + group_gap_ec
 
     svg = SvgCanvas(W, H)
     svg.add_def(
@@ -2786,24 +2940,36 @@ def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[st
         '</pattern>'
     )
 
-    svg.text(32, 36, f"分版本与高难区间目标达标率热力图（全量 {n_rows} 个求解器 × {len(ordered_zones)} 分区）", size=20.0, weight="bold", fill=C_TEXT)
-    svg.text(
-        32, 58,
-        f"左侧 {n_nor_z} 个常规/秘籍版本段（{n_nor} 道），右侧 {n_exp_z} 个专家高难区（{n_exp} 道）；灰底 — 为不支持，红斜纹 B 为 0 进展静默失效（资源 Pareto 前沿见图 7）",
-        size=11.4, fill=C_SUBTEXT,
-    )
+    if has_cosmic:
+        title = "全量求解器分版本、高难与宇宙探索（era_bis）能力总览热力图"
+        subtitle = (
+            f"左两区（{len(ordered_zones)} 列）：{n_nor + n_exp} 道常规单炉目标达标率；"
+            "右区（2 列）：独立宇宙探索体系（10 任务 era_bis 档，主值 = 7 标准金星率，小字 = 3 阶段超难均分）"
+        )
+    else:
+        title = f"分版本与高难区间目标达标率热力图（全量 {n_rows} 个求解器 × {len(ordered_zones)} 分区）"
+        subtitle = (
+            f"左侧 {n_nor_z} 个常规/秘籍版本段（{n_nor} 道），右侧 {n_exp_z} 个专家高难区（{n_exp} 道）；灰底 — 为不支持，红斜纹 B 为 0 进展静默失效"
+        )
+    svg.text(32, 36, title, size=20.0, weight="bold", fill=C_TEXT)
+    svg.text(32, 58, subtitle, size=11.3, fill=C_SUBTEXT)
 
-    # Top grouping banners: Normal (left) vs Expert (right), strictly disjoint
+    # Top grouping banners: Normal (left) | Expert (middle) | Cosmic era_bis (right), strictly disjoint
     if n_nor_z > 0:
         gx1 = col_x(0) + 1.5
         gx2 = col_x(n_nor_z - 1) + col_w - 1.5
-        svg.rect(gx1, hm_y0 - 60.0, gx2 - gx1, 21.0, fill="#F1F5F9", stroke="#CBD5E1", stroke_width=0.9, rx=3.5)
-        svg.text(0.5 * (gx1 + gx2), hm_y0 - 45.8, f"常规与秘籍配方（{n_nor} 道 · {n_nor_z} 个版本段）", size=10.6, weight="bold", fill=C_TEXT, anchor="middle")
+        svg.rect(gx1, hm_y0 - 62.0, gx2 - gx1, 21.0, fill="#F1F5F9", stroke="#CBD5E1", stroke_width=0.9, rx=3.5)
+        svg.text(0.5 * (gx1 + gx2), hm_y0 - 47.8, f"常规与秘籍配方（{n_nor} 道 · {n_nor_z} 个版本段）", size=10.5, weight="bold", fill=C_TEXT, anchor="middle")
     if n_exp_z > 0:
         gx1 = col_x(n_nor_z) + 1.5
         gx2 = col_x(len(ordered_zones) - 1) + col_w - 1.5
-        svg.rect(gx1, hm_y0 - 60.0, gx2 - gx1, 21.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.9, rx=3.5)
-        svg.text(0.5 * (gx1 + gx2), hm_y0 - 45.8, f"专家高难配方（{n_exp} 道 · {n_exp_z} 个高难区）", size=10.6, weight="bold", fill="#9A3412", anchor="middle")
+        svg.rect(gx1, hm_y0 - 62.0, gx2 - gx1, 21.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.9, rx=3.5)
+        svg.text(0.5 * (gx1 + gx2), hm_y0 - 47.8, f"专家高难配方（{n_exp} 道 · {n_exp_z} 个高难区）", size=10.5, weight="bold", fill="#9A3412", anchor="middle")
+    if has_cosmic:
+        gx1 = cosmic_x0 + 1.5
+        gx2 = cosmic_x0 + 2 * cosmic_col_w - 1.5
+        svg.rect(gx1, hm_y0 - 62.0, gx2 - gx1, 21.0, fill="#EFF6FF", stroke="#93C5FD", stroke_width=0.95, rx=3.5)
+        svg.text(0.5 * (gx1 + gx2), hm_y0 - 47.8, "宇宙探索任务（era_bis · 独立体系）", size=10.4, weight="bold", fill="#1E40AF", anchor="middle")
 
     svg.text(32.0, hm_y0 - 12.0, "求解器（按家族分组）", size=11.0, weight="bold", fill=C_SUBTEXT)
 
@@ -2812,9 +2978,21 @@ def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[st
         cx = x_col + col_w / 2.0
         cnt = sum(1 for r in recipes if recipe_zone_key(r) == zd["key"])
         if zd["highlight"]:
-            svg.rect(x_col + 1.5, hm_y0 - 34.0, col_w - 3.0, 29.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.8, rx=3.0)
-        svg.text(cx, hm_y0 - 20.5, zd["line1"], size=10.2, weight="bold", fill="#9A3412" if zd["highlight"] else C_TEXT, anchor="middle", font=FONT_MONO)
-        svg.text(cx, hm_y0 - 8.5, f"{zd['line2']} ({cnt})", size=9.2, fill="#B45309" if zd["highlight"] else C_SUBTEXT, anchor="middle")
+            svg.rect(x_col + 1.5, hm_y0 - 35.0, col_w - 3.0, 29.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.8, rx=3.0)
+        svg.text(cx, hm_y0 - 21.5, zd["line1"], size=10.0, weight="bold", fill="#9A3412" if zd["highlight"] else C_TEXT, anchor="middle", font=FONT_MONO)
+        svg.text(cx, hm_y0 - 9.5, f"{zd['line2']} ({cnt})", size=9.0, fill="#B45309" if zd["highlight"] else C_SUBTEXT, anchor="middle")
+
+    if has_cosmic:
+        cosmic_cols = [
+            ("dp", "宇宙 · 理论最优", "DP (10任务)"),
+            ("native", "宇宙 · 在线实测", "原生 v2 (10任务)"),
+        ]
+        for k_i, (_, cl1, cl2) in enumerate(cosmic_cols):
+            x_col = cosmic_x0 + k_i * cosmic_col_w
+            cx = x_col + cosmic_col_w / 2.0
+            svg.rect(x_col + 1.5, hm_y0 - 35.0, cosmic_col_w - 3.0, 29.0, fill="#EFF6FF", stroke="#93C5FD", stroke_width=0.85, rx=3.0)
+            svg.text(cx, hm_y0 - 21.5, cl1, size=9.8, weight="bold", fill="#1E40AF", anchor="middle")
+            svg.text(cx, hm_y0 - 9.5, cl2, size=8.8, fill="#2563EB", anchor="middle", font=FONT_MONO)
 
     fam_color_map = {fid: col for fid, _, _, col in FAMILIES}
     prev_fam = None
@@ -2829,7 +3007,7 @@ def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[st
 
         svg.rect(26.0, ry + 3.0, 3.8, row_h - 6.0, fill=fam_color_map[s["family"]], rx=1.5)
         svg.circle(40.0, ry + row_h / 2.0, 4.0, fill=s["color"])
-        svg.text(51.0, ry + row_h / 2.0 + 4.0, s["short"], size=10.6, fill=C_TEXT, weight="bold" if (s["family"] == 1 or s["id"] in ("craftzero-192", "sirencraft-2ply")) else "normal")
+        svg.text(51.0, ry + row_h / 2.0 + 4.0, s["short"], size=10.5, fill=C_TEXT, weight="bold" if (s["family"] == 1 or s["id"] in ("craftzero-192", "sirencraft-2ply")) else "normal")
 
         for ci, zd in enumerate(ordered_zones):
             cx = col_x(ci)
@@ -2840,10 +3018,10 @@ def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[st
             elif zs["broken"] == zs["supported"]:
                 svg.rect(cx + 1.5, ry + 1.5, col_w - 3.0, row_h - 3.0, fill="url(#hm-broken)", stroke="#991B1B", stroke_width=0.85, rx=3.0)
                 if zs["supported"] < zs["total"]:
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 0.2, "失效 B", size=9.0, fill="#991B1B", weight="bold", anchor="middle")
-                    svg.text(cx + col_w / 2.0, ry + row_h - 3.0, f"({zs['supported']}/{zs['total']})", size=7.8, fill="#991B1B", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 - 0.5, "失效 B", size=9.0, fill="#991B1B", weight="bold", anchor="middle")
+                    svg.text(cx + col_w / 2.0, ry + row_h - 3.5, f"({zs['supported']}/{zs['total']})", size=7.8, fill="#991B1B", anchor="middle", font=FONT_MONO)
                 else:
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.8, "失效 B", size=9.6, fill="#991B1B", weight="bold", anchor="middle")
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.8, "失效 B", size=9.5, fill="#991B1B", weight="bold", anchor="middle")
             else:
                 pct = zs["target_success"] * 100.0
                 bg, fg = heatmap_color(pct)
@@ -2857,16 +3035,45 @@ def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[st
                         sub_txt = f"{zs['broken']}B"
                     else:
                         sub_txt = f"{zs['supported']}/{zs['total']}"
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 0.5, val_txt, size=9.8, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
-                    svg.text(cx + col_w / 2.0, ry + row_h - 2.8, sub_txt, size=7.6, fill=fg, anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 - 0.5, val_txt, size=9.6, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h - 3.5, sub_txt, size=7.6, fill=fg, anchor="middle", font=FONT_MONO)
                 else:
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 4.0, val_txt, size=10.2, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.8, val_txt, size=10.0, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
+
+        if has_cosmic:
+            s_cos = cosmic_map.get(s["id"], {})
+            for k_i, c_key in enumerate(("dp", "native")):
+                cx = cosmic_x0 + k_i * cosmic_col_w
+                entry = s_cos.get(c_key)
+                if not entry or entry.get("std_gold_pct") is None or entry.get("std_sup", 0) == 0:
+                    svg.rect(cx + 1.5, ry + 1.5, cosmic_col_w - 3.0, row_h - 3.0, fill=C_UNSUP_BG, rx=3.0)
+                    svg.text(cx + cosmic_col_w / 2.0, ry + row_h / 2.0 + 3.8, "—", size=11.0, fill=C_UNSUP_TEXT, anchor="middle")
+                else:
+                    pct = float(entry["std_gold_pct"])
+                    bg, fg = heatmap_color(pct)
+                    svg.rect(cx + 1.5, ry + 1.5, cosmic_col_w - 3.0, row_h - 3.0, fill=bg, rx=3.0)
+                    t_score = entry.get("timed_score")
+                    std_sup = int(entry.get("std_sup") or 0)
+                    std_tot = int(entry.get("std_tot") or 7)
+                    if t_score is not None and std_sup < std_tot:
+                        sub_txt = f"{round(float(t_score))}分 · {std_sup}/{std_tot}"
+                    elif t_score is not None:
+                        sub_txt = f"{round(float(t_score))}分"
+                    elif std_sup < std_tot:
+                        sub_txt = f"仅标准 {std_sup}/{std_tot}"
+                    else:
+                        sub_txt = "—"
+                    svg.text(cx + cosmic_col_w / 2.0, ry + 13.5, f"{pct:.1f}%", size=10.0, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + cosmic_col_w / 2.0, ry + 25.0, sub_txt, size=7.8, fill=fg, anchor="middle", font=FONT_MONO)
         cur_ry += row_h
 
-    # Vertical separator cleanly placed in the center of group_gap between Normal and Expert zones
+    # Vertical dashed separators between Normal | Expert | Cosmic
     if n_nor_z > 0 and n_exp_z > 0:
-        vx = hm_x0 + n_nor_z * col_w + group_gap / 2.0
-        svg.line(vx, hm_y0 - 60.0, vx, hm_y0 + hm_body_h, stroke="#64748B", stroke_width=1.25, dash="4,3", opacity=0.75)
+        vx1 = hm_x0 + n_nor_z * col_w + group_gap_ne / 2.0
+        svg.line(vx1, hm_y0 - 62.0, vx1, hm_y0 + hm_body_h, stroke="#64748B", stroke_width=1.25, dash="4,3", opacity=0.75)
+    if has_cosmic:
+        vx2 = hm_x0 + sc_w + group_gap_ec / 2.0
+        svg.line(vx2, hm_y0 - 62.0, vx2, hm_y0 + hm_body_h, stroke="#1D4ED8", stroke_width=1.5, dash="5,3", opacity=0.82)
 
     cb_y = hm_y0 + hm_body_h + 22.0
     svg.text(hm_x0, cb_y + 11.5, "配色与状态：", size=10.4, weight="bold", fill=C_SUBTEXT)
@@ -2879,16 +3086,21 @@ def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[st
     svg.rect(brk_x, cb_y, 72.0, 16.0, fill="url(#hm-broken)", stroke="#991B1B", stroke_width=0.85, rx=2.5)
     svg.text(brk_x + 36.0, cb_y + 11.5, "失效 B", size=9.0, fill="#991B1B", weight="bold", anchor="middle")
     uns_x = brk_x + 82.0
-    svg.rect(uns_x, cb_y, 72.0, 16.0, fill=C_UNSUP_BG, stroke=C_BORDER, stroke_width=0.85, rx=2.5)
-    svg.text(uns_x + 36.0, cb_y + 11.5, "— 不支持", size=9.0, fill=C_UNSUP_TEXT, anchor="middle")
+    svg.rect(uns_x, cb_y, 92.0, 16.0, fill=C_UNSUP_BG, stroke=C_BORDER, stroke_width=0.85, rx=2.5)
+    svg.text(uns_x + 46.0, cb_y + 11.5, "— 不支持/未参测", size=8.6, fill=C_UNSUP_TEXT, anchor="middle")
 
-    svg.text(
-        32, H - 12.0,
-        f"注：格子下方小字标示非满覆盖比例（如 5/6）或静默失效题数（kB）；全部 {n_rows} 个求解器在 {len(ordered_zones)} 个互不重叠分区上的明细同步导出至 results/tables/by_zone_target_success.csv。",
-        size=9.8, fill=C_MUTED,
-    )
+    if has_cosmic:
+        foot = (
+            f"注：左两区为 {n_nor + n_exp} 题常规单炉目标达标率（明细见 results/tables/by_zone_target_success.csv）；"
+            "右区为独立宇宙探索体系（10 任务 era_bis / pen_fp_ns_150 档，主值为 7 标准金星率、小字为 3 阶段超难均分，详见 docs/reports/cosmic-mission.md）。"
+        )
+    else:
+        foot = (
+            f"注：格子下方小字标示非满覆盖比例（如 5/6）或静默失效题数（kB）；全部 {n_rows} 个求解器在 {len(ordered_zones)} 个互不重叠分区上的明细同步导出至 results/tables/by_zone_target_success.csv。"
+        )
+    svg.text(32, H - 12.0, foot, size=9.6, fill=C_MUTED)
 
-    save_svg_and_png(svg, "fig6_zone_heatmap", out, png_width=2400)
+    save_svg_and_png(svg, "fig6_zone_heatmap", out, png_width=2668)
 
 
 # =============================================================================
@@ -4463,12 +4675,12 @@ def write_report(
     lines.append(f"- **单文件离线报告**：运行 `python3 viz/generate_all.py` 生成 `{out.rel_report_html}`（内嵌全部高清 PNG）\n")
 
     charts: list[tuple[str, str]] = [
-        (f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难，max_steps={rmeta['max_steps_str']}）", f"{out.rel_charts}/fig1_hero_timeline_target_success.png"),
+        (f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难，分段双比例 80%–100% 放大，右侧为该轨全集均值）", f"{out.rel_charts}/fig1_hero_timeline_target_success.png"),
         (f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）", f"{out.rel_charts}/fig2_all_solvers_faceted_timeline.png"),
         ("图 3：四大常规高难区完工率、平均品质比与最终达标率对比", f"{out.rel_charts}/fig3_completion_and_quality_timeline.png"),
         (f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS 对比（对数纵轴）", f"{out.rel_charts}/fig4_memory_rss_timeline.png"),
         (f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）", f"{out.rel_charts}/fig5_latency_and_cpu_timeline.png"),
-        (f"图 6：全量 {n_solvers} 求解器 × {len(ZONE_DEFS)} 版本/高难分区数值热力图", f"{out.rel_charts}/fig6_zone_heatmap.png"),
+        (f"图 6：全量 {n_solvers} 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 2 宇宙独立列）", f"{out.rel_charts}/fig6_zone_heatmap.png"),
         (f"图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 {n_expert} 题步数分布", f"{out.rel_charts}/fig7_multi_metric_pareto.png"),
     ]
     if has_fig8:
@@ -5240,12 +5452,12 @@ def write_mobile_report(
         )
 
     chart_specs = [
-        ("fig1", "fig1_hero_timeline_target_success.png", f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难）", f"统一 max_steps={rmeta['max_steps_str']} 与 {rmeta['ep_normal_str']}/{rmeta['ep_expert_str']} 局，清晰标注版本断崖与 BestCraft 7.x 静默失效。"),
+        ("fig1", "fig1_hero_timeline_target_success.png", f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难）", f"采用 80%–100% 分段双比例放大轴，右侧标注该轨支持配方全集均值，清晰呈现版本断崖与 BestCraft 7.x 静默失效。"),
         ("fig2", "fig2_all_solvers_faceted_timeline.png", f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态支持与达标矩阵", "区分彩色格（有效支持）、暗红斜纹 B（静默失效 broken）与浅灰斜纹（明确不支持），右侧展示有效覆盖、高难均值与峰值内存。"),
         ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：四大常规高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在四大常规高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
         ("fig4", "fig4_memory_rss_timeline.png", f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
         ("fig5", "fig5_latency_and_cpu_timeline.png", f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
-        ("fig6", "fig6_zone_heatmap.png", f"图 6：全量 {n_solvers} 求解器 × {len(ZONE_DEFS)} 版本/高难分区数值热力图", f"展示全部求解器在 {sum(1 for z in ZONE_DEFS if not z['highlight'])} 个常规版本段与 {sum(1 for z in ZONE_DEFS if z['highlight'])} 个专家高难区的目标达标率，显式区分 0 进展失效 B 与不支持。"),
+        ("fig6", "fig6_zone_heatmap.png", f"图 6：全量 {n_solvers} 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图", f"左侧展示 {sum(1 for z in ZONE_DEFS if not z['highlight'])} 个常规版本段与 {sum(1 for z in ZONE_DEFS if z['highlight'])} 个专家高难区单炉达标率，右侧独立展示 10 任务宇宙探索 era_bis 档理论最优 DP 与原生 v2 在线实测表现。"),
         ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。"),
     ]
     if has_fig8:
@@ -5528,6 +5740,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR, help="Directory with main benchmark solver JSONs.")
     p.add_argument("--community-dir", type=Path, default=DEFAULT_COMMUNITY_DIR, help="Optional directory with community orb sensitivity JSONs.")
     p.add_argument("--waterway-dir", type=Path, default=DEFAULT_WATERWAY_DIR, help="Optional directory with 200-episode waterway JSONs.")
+    p.add_argument("--cosmic-dp-dir", type=Path, default=ROOT / "results/cosmic_sweep/pen_fp_ns_150", help="Optional directory with era_bis (pen_fp_ns_150) Cosmic Pass 1 DP JSONs.")
+    p.add_argument("--cosmic-online-dir", type=Path, default=ROOT / "results/cosmic_mission/pen_fp_ns_150/standard_live/native", help="Optional directory with era_bis (pen_fp_ns_150) Cosmic Pass 2 Native v2 JSONs.")
     p.add_argument("--out-dir", type=Path, default=None, help="Optional isolated output directory (writes charts/, tables/, single-craft.md, dashboard.html, report.html inside it).")
     return p.parse_args(argv)
 
@@ -5545,6 +5759,7 @@ def main(argv: list[str] | None = None) -> None:
 
     comm_solvers = load_solvers_from_dir(args.community_dir, recipes) if args.community_dir.exists() else []
     waterway = load_waterway_200ep(args.waterway_dir) if args.waterway_dir.exists() else {}
+    cosmic_era_bis = load_cosmic_era_bis_summary(args.cosmic_dp_dir, args.cosmic_online_dir)
 
     paired_stats = compute_paired_stats(recipes, solvers)
     sens_rows = compute_sensitivity_stats(recipes, solvers, comm_solvers) if comm_solvers else []
@@ -5568,7 +5783,7 @@ def main(argv: list[str] | None = None) -> None:
     build_fig3_expert_triple(recipes, solvers, paired_stats, out)
     build_fig4_memory_rss(recipes, solvers, out)
     build_fig5_latency_cpu(recipes, solvers, out)
-    build_fig6_zone_heatmap(recipes, solvers, out)
+    build_fig6_zone_heatmap(recipes, solvers, out, cosmic_era_bis=cosmic_era_bis)
     build_fig7_multi_metric_pareto(recipes, solvers, out)
     has_fig8 = build_fig8_sensitivity_and_waterway(recipes, solvers, sens_rows, waterway, out)
     build_fig9_objective_scoring(recipes, solvers, out)

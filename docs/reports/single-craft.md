@@ -1,6 +1,6 @@
 # FF14 2.0–7.55 常规单炉求解器评测报告
 
-> 生成时间：2026-12-30 13:31 ｜ 数据集：`dataset/recipes_2x_to_7x.json`（45 道互异非宇宙配方：2.0 ARR → 7.55 DT）｜ 求解器：**21** 个 ｜ 步数上限：`max_steps=250` ｜ 局数：`30 普通 / 50 高难`
+> 生成时间：2026-12-30 13:36 ｜ 数据集：`dataset/recipes_2x_to_7x.json`（45 道互异非宇宙配方：2.0 ARR → 7.55 DT）｜ 求解器：**21** 个 ｜ 步数上限：`max_steps=250` ｜ 局数：`30 普通 / 50 高难`
 
 ## 核心发现与结论梳理
 
@@ -252,9 +252,9 @@
 - **CSV 数据表**：[`../../results/tables/overall_summary.csv`](../../results/tables/overall_summary.csv) ｜ [`../../results/tables/by_zone_target_success.csv`](../../results/tables/by_zone_target_success.csv) ｜ [`../../results/tables/per_recipe_matrix.csv`](../../results/tables/per_recipe_matrix.csv) ｜ [`../../results/tables/statistical_tests.csv`](../../results/tables/statistical_tests.csv) ｜ [`../../results/tables/orb_sensitivity.csv`](../../results/tables/orb_sensitivity.csv)
 - **单文件离线报告**：运行 `python3 viz/generate_all.py` 生成 `../../viz/report.html`（内嵌全部高清 PNG）
 
-### 图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，max_steps=250）
+### 图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，分段双比例 80%–100% 放大，右侧为该轨全集均值）
 
-![图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，max_steps=250）](../../viz/charts/fig1_hero_timeline_target_success.png)
+![图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，分段双比例 80%–100% 放大，右侧为该轨全集均值）](../../viz/charts/fig1_hero_timeline_target_success.png)
 
 ### 图 2：全量 21 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）
 
@@ -272,9 +272,9 @@
 
 ![图 5：10 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）](../../viz/charts/fig5_latency_and_cpu_timeline.png)
 
-### 图 6：全量 21 求解器 × 10 版本/高难分区数值热力图
+### 图 6：全量 21 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 2 宇宙独立列）
 
-![图 6：全量 21 求解器 × 10 版本/高难分区数值热力图](../../viz/charts/fig6_zone_heatmap.png)
+![图 6：全量 21 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图（10 单炉分区 + 2 宇宙独立列）](../../viz/charts/fig6_zone_heatmap.png)
 
 ### 图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 11 题步数分布
 
