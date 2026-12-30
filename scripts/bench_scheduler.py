@@ -386,6 +386,10 @@ class ContentHasher:
                     if cand.exists():
                         weights_path = cand
                         break
+            elif "sirencraft" in exe_s:
+                cand = self.base_dir / "solvers/sirencraft/repo/data/solver/expert.net"
+                if cand.is_file():
+                    weights_path = cand
 
         # Adapter fingerprint: direct binary hash for Rust release binaries; for scripts/.NET/Python
         # hash adapter tree PLUS the corresponding upstream solver source tree + manifest so upstream
@@ -406,6 +410,9 @@ class ContentHasher:
             elif "ruri-craft" in exe_s or "ruri-" in exe_s:
                 upstream_candidates.append(self.base_dir / "solvers/ruri-craft/framework-repo")
                 upstream_candidates.append(self.base_dir / "solvers/ruri-craft/repo")
+            elif "sirencraft" in exe_s:
+                upstream_candidates.append(self.base_dir / "solvers/sirencraft/repo/src")
+                upstream_candidates.append(self.base_dir / "solvers/sirencraft/repo/data")
             for up in upstream_candidates:
                 if up.exists():
                     hash_roots.append(up)

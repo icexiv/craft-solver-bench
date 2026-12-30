@@ -49,6 +49,7 @@ RECIPE_BY_ID: dict[str, dict[str, Any]] = {r["id"]: r for r in ALL_RECIPES}
 
 COMMUNITY_SOLVERS: tuple[str, ...] = (
     "craftzero-192",
+    "sirencraft-2ply",
     "icexiv-puct-20ms",
     "icexiv-sh-det-50ms",
     "icexiv-sh-det-20ms",
@@ -61,6 +62,7 @@ COMMUNITY_SOLVERS: tuple[str, ...] = (
 
 WATERWAY200_SOLVERS: tuple[str, ...] = (
     "craftzero-192",
+    "sirencraft-2ply",
     "icexiv-puct-20ms",
     "icexiv-sh-det-50ms",
     "icexiv-sh-det-20ms",
@@ -147,6 +149,14 @@ def build_solver_catalog(
             solver_cmd=qpath("adapters/ruri-craft/ruri-g1-onnx"),
             wave="A",
             budget_ms=10,
+            threads=1,
+        ),
+        SolverSpec(
+            solver_id="sirencraft-2ply",
+            solver_label="SirenCraft (2-ply Expectimax)",
+            solver_cmd=f"{qpath('adapters/sirencraft/run.sh')} --depth 2",
+            wave="A",
+            budget_ms=50,
             threads=1,
         ),
         SolverSpec(

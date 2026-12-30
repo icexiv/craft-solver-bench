@@ -242,6 +242,8 @@ def estimate_case_wall_s(spec: SolverSpec, case_info: DerivedCaseInfo, episodes:
         return estimate_craftzero_oracle_prep_sec(case_info.ssh_charges) + episodes * 33.0 * 0.025
     if sid in ("icexiv-pure-rl", "ruri-g1-onnx"):
         return max(0.05, episodes * 0.004)
+    if sid.startswith("sirencraft"):
+        return max(0.2, episodes * 0.06)
     if sid.startswith("artisan"):
         return max(0.2, episodes * 0.08)
     if sid.startswith("raphael") or sid == "craftimizer-macro":
@@ -310,8 +312,8 @@ def build_shards_for_job(
             )
         return units
 
-    if sid in ("icexiv-pure-rl", "ruri-g1-onnx", "artisan-expert", "artisan-standard"):
-        # Very fast (<10s total): run all missing cases in one single unit to avoid process startup overhead
+    if sid in ("icexiv-pure-rl", "ruri-g1-onnx", "artisan-expert", "artisan-standard", "sirencraft-2ply"):
+        # Fast (<60s per profile): run all missing cases in one unit to avoid repeated process startup / JIT overhead
         units.append(
             WorkUnit(
                 unit_id=f"{group_key}#all",

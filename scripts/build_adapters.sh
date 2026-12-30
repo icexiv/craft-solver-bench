@@ -15,6 +15,7 @@ ALL_TARGETS=(
   crafty
   artisan
   craftimizer
+  sirencraft
   advancedtouch
   ruri-cs-search
   teamcraft
@@ -213,6 +214,24 @@ build_target() {
           -c Release \
           -p:UseArtifactsOutput=true \
           -p:ArtifactsPath="$cm_root/.artifacts"
+      ;;
+    sirencraft)
+      require_cmd dotnet "Install .NET 10 SDK (https://dotnet.microsoft.com/download/dotnet/10.0) or 'nix develop .#full'."
+      if [[ ! -d "$BENCH_ROOT/solvers/sirencraft/repo" ]]; then
+        echo "ERROR: solvers/sirencraft/repo missing. Run ./scripts/setup_solvers.sh --only sirencraft first." >&2
+        return 1
+      fi
+      local sc_root="$BENCH_ROOT/adapters/sirencraft"
+      run_cmd env \
+        DOTNET_CLI_HOME="$sc_root/.dotnet" \
+        NUGET_PACKAGES="$sc_root/.nuget/packages" \
+        DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+        DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+        DOTNET_NOLOGO=1 \
+        dotnet build "$sc_root/SirenCraftAdapter.csproj" \
+          -c Release \
+          -p:UseArtifactsOutput=true \
+          -p:ArtifactsPath="$sc_root/.artifacts"
       ;;
     advancedtouch)
       require_cmd g++ "Install GCC/g++ (C++17) or 'nix develop .#full'."

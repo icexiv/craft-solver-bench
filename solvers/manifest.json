@@ -84,6 +84,16 @@
       "coupling": "Runtime ONNX inference via onnxruntime (no source linking)"
     },
     {
+      "id": "sirencraft",
+      "url": "https://github.com/extrant/SirenCraft",
+      "path": "solvers/sirencraft/repo",
+      "commit": "07ef816f4834360f24b94c8193d5c48d018f2098",
+      "branch": "main",
+      "license": "MIT",
+      "adapter": "adapters/sirencraft",
+      "coupling": "C# ProjectReference to SirenCraft.Solver and SirenCraft.Core"
+    },
+    {
       "id": "advancedtouch",
       "url": "https://github.com/Vikingeets/advancedtouch",
       "path": "solvers/classic-and-legacy/advancedtouch/repo",
@@ -204,6 +214,15 @@
       "sha256": "3e1c794cf1e16bd35de50d2a1e8472fdf4ba3b533b4f87bd1db4d1e912361bec",
       "size_bytes": 13909,
       "license": "Apache-2.0"
+    },
+    {
+      "id": "sirencraft-expert-net",
+      "solver": "sirencraft",
+      "path": "solvers/sirencraft/repo/data/solver/expert.net",
+      "url": "https://raw.githubusercontent.com/extrant/SirenCraft/07ef816f4834360f24b94c8193d5c48d018f2098/data/solver/expert.net",
+      "sha256": "56a8b822c4959ccba763870a4613f8f586994c260fbb7a419b585091d0103ff2",
+      "size_bytes": 394248,
+      "license": "MIT"
     }
   ]
 }

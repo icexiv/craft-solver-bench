@@ -161,6 +161,15 @@ def build_cosmic_solver_catalog(
             est_ram_gib=0.20,
         ),
         SolverSpec(
+            solver_id="sirencraft-2ply",
+            solver_label="SirenCraft (2-ply Expectimax)",
+            solver_cmd=f"{qpath('adapters/sirencraft/run.sh')} --depth 2",
+            wave="A",
+            budget_ms=50,
+            threads=1,
+            est_ram_gib=0.25,
+        ),
+        SolverSpec(
             solver_id="artisan-expert",
             solver_label="Artisan (ExpertSolver)",
             solver_cmd=f"{qpath('adapters/artisan/run.sh')} --solver expert",
