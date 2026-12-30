@@ -10,8 +10,8 @@ FF14 7.x 宇宙探索任务（两回评测体系）报告、CSV 与无头图表�
 
 输出（默认独立于常规 45 题单炉报告，支持 --out-dir 隔离输出）：
   - CSV 汇总表：results/cosmic_tables/*.csv
-  - 高清无头图表：viz/cosmic_charts/fig_c1..c5.png（matplotlib Agg 后端，零 GUI）
-  - 独立报告：COSMIC_MISSION_REPORT.md
+  - 高清无头图表：viz/cosmic_charts/fig_c1..c6.png（matplotlib Agg 后端，零 GUI）
+  - 独立报告：docs/reports/cosmic-mission.md
 """
 
 from __future__ import annotations
@@ -30,11 +30,13 @@ from typing import Any
 
 # Strictly headless Agg backend before importing pyplot (zero GUI windows).
 os.environ.setdefault("MPLBACKEND", "Agg")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import theme as VIZ_THEME
+
 try:
     import matplotlib
 
     matplotlib.use("Agg")
-    import matplotlib.font_manager as fm
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
 except ImportError:
@@ -139,96 +141,31 @@ POLICY_LABELS = {
     "native": "原生任务规划 (native)",
 }
 
-# Consistent solver styling aligned with single-craft benchmark report.
-SOLVER_STYLE: dict[str, dict[str, Any]] = {
-    "icexiv-sh-det-50ms": {"label": "icexiv SH-Det 50ms", "color": "#2563EB", "order": 10},
-    "icexiv-sh-det-20ms": {"label": "icexiv SH-Det 20ms", "color": "#60A5FA", "order": 11},
-    "icexiv-puct-20ms": {"label": "icexiv PUCT 20ms", "color": "#0891B2", "order": 12},
-    "icexiv-pure-rl": {"label": "icexiv Pure RL", "color": "#059669", "order": 13},
-    "icexiv-heuristic-20ms": {"label": "icexiv Heuristic 20ms", "color": "#14B8A6", "order": 14},
-    "craftzero-192": {"label": "CraftZero 192", "color": "#DC2626", "order": 20},
-    "artisan-expert": {"label": "Artisan Expert", "color": "#EA580C", "order": 21},
-    "artisan-standard": {"label": "Artisan Standard", "color": "#D97706", "order": 22},
-    "craftimizer-step-50ms": {"label": "Craftimizer Step 50ms", "color": "#9333EA", "order": 23},
-    "ruri-cs-search": {"label": "RURI C# Search", "color": "#DB2777", "order": 24},
-    "ruri-g1-onnx": {"label": "RURI G1 ONNX", "color": "#F472B6", "order": 25},
-    "raphael-optimal": {"label": "Raphael-RS Optimal", "color": "#4F46E5", "order": 30},
-    "raphael-backload": {"label": "Raphael-RS Backload", "color": "#818CF8", "order": 31},
-    "craftimizer-macro": {"label": "Craftimizer Macro", "color": "#8B5CF6", "order": 32},
-}
-FALLBACK_COLORS = ["#0F766E", "#1D4ED8", "#B45309", "#7C3AED", "#BE123C", "#475569"]
-
-CJK_FONT_CANDIDATES = (
-    "HarmonyOS Sans SC",
-    "Noto Sans CJK SC",
-    "Source Han Sans SC",
-    "LXGW WenKai",
-    "WenQuanYi Micro Hei",
-    "PingFang SC",
-    "Microsoft YaHei",
-    "SimHei",
-)
+# Consistent repo-wide solver styling imported from viz/theme.py.
+SOLVER_STYLE: dict[str, dict[str, Any]] = VIZ_THEME.SOLVER_PALETTE
+FALLBACK_COLORS = list(VIZ_THEME.FALLBACK_COLORS)
+CJK_FONT_CANDIDATES = VIZ_THEME.CJK_FONT_CANDIDATES
 
 
 def configure_matplotlib_style() -> str:
-    """Configure headless matplotlib style with the first available CJK font."""
-    available = {f.name for f in fm.fontManager.ttflist}
-    chosen_cjk = next((name for name in CJK_FONT_CANDIDATES if name in available), "DejaVu Sans")
-    plt.rcParams.update(
-        {
-            "font.family": "sans-serif",
-            "font.sans-serif": [chosen_cjk, "DejaVu Sans"],
-            "axes.unicode_minus": False,
-            "figure.facecolor": "#FFFFFF",
-            "axes.facecolor": "#F8FAFC",
-            "axes.edgecolor": "#CBD5E1",
-            "axes.linewidth": 0.9,
-            "axes.grid": True,
-            "grid.color": "#E2E8F0",
-            "grid.linewidth": 0.7,
-            "grid.linestyle": "-",
-            "xtick.color": "#334155",
-            "ytick.color": "#0F172A",
-            "text.color": "#0F172A",
-            "savefig.dpi": 300,
-            "savefig.bbox": "tight",
-            "savefig.facecolor": "#FFFFFF",
-        }
-    )
-    return chosen_cjk
+    """Configure headless matplotlib style via shared viz/theme.py."""
+    return VIZ_THEME.configure_matplotlib()
 
 
 def canonical_base_solver_id(solver_id: str) -> str:
-    """Strip native suffix (e.g. `icexiv-puct-20ms-native-v2` -> `icexiv-puct-20ms`) for pairing."""
-    return re.sub(r"-(native(?:-[a-z0-9_]+)?)$", "", solver_id, flags=re.IGNORECASE)
+    return VIZ_THEME.canonical_base_solver_id(solver_id)
 
 
 def solver_display_label(solver_id: str, fallback: str | None = None) -> str:
-    if solver_id in SOLVER_STYLE:
-        return SOLVER_STYLE[solver_id]["label"]
-    base = canonical_base_solver_id(solver_id)
-    if base != solver_id and base in SOLVER_STYLE:
-        return f"{SOLVER_STYLE[base]['label']} (Native)"
-    return fallback or solver_id
+    return VIZ_THEME.solver_display_label(solver_id, fallback)
 
 
 def solver_color(solver_id: str) -> str:
-    if solver_id in SOLVER_STYLE:
-        return SOLVER_STYLE[solver_id]["color"]
-    base = canonical_base_solver_id(solver_id)
-    if base in SOLVER_STYLE:
-        return SOLVER_STYLE[base]["color"]
-    idx = sum(ord(c) for c in solver_id) % len(FALLBACK_COLORS)
-    return FALLBACK_COLORS[idx]
+    return VIZ_THEME.solver_color(solver_id)
 
 
 def solver_sort_order(solver_id: str) -> tuple[int, str]:
-    if solver_id in SOLVER_STYLE:
-        return (SOLVER_STYLE[solver_id]["order"], solver_id)
-    base = canonical_base_solver_id(solver_id)
-    if base in SOLVER_STYLE:
-        return (SOLVER_STYLE[base]["order"], solver_id)
-    return (90, solver_id)
+    return VIZ_THEME.solver_sort_order(solver_id)
 
 
 # -----------------------------------------------------------------------------
@@ -1059,8 +996,11 @@ def plot_fig_c1_two_pass_comparison(
 
     ordered = list(reversed(pairs))
     n = len(ordered)
-    fig_h = max(5.8, 0.55 * n + 2.2)
+    fig_h = max(6.4, 0.54 * n + 2.4)
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(15.5, fig_h), sharey=True)
+    VIZ_THEME.style_axes(ax_l, grid_axis="x")
+    VIZ_THEME.style_axes(ax_r, grid_axis="x")
+
     y = list(range(n))
     bar_h = 0.36
     has_p2 = any(r2 is not None for _, _, r2 in ordered)
@@ -1082,9 +1022,9 @@ def plot_fig_c1_two_pass_comparison(
         # Left panel: 7 Standard Missions Gold Rate (%)
         if s7_1 and s7_1.gold_rate is not None:
             v1 = s7_1.gold_rate * 100.0
-            yy = idx + (bar_h / 2 if has_p2 else 0.0)
-            ax_l.barh(yy, v1, height=bar_h, color=col, alpha=0.88, edgecolor="#0F172A", linewidth=0.5)
-            ax_l.text(v1 + 1.0, yy, f"{v1:.1f}%", va="center", ha="left", fontsize=8.5, color="#0F172A")
+            yy = idx + (bar_h / 2 if (has_p2 and r2 is not None) else 0.0)
+            ax_l.barh(yy, v1, height=bar_h, color=col, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, linewidth=0.45)
+            ax_l.text(v1 + 1.2, yy, f"{v1:.1f}%", va="center", ha="left", fontsize=8.4, color=VIZ_THEME.C_TEXT)
         if s7_2 and s7_2.gold_rate is not None:
             v2 = s7_2.gold_rate * 100.0
             yy = idx - bar_h / 2
@@ -1092,26 +1032,26 @@ def plot_fig_c1_two_pass_comparison(
                 yy,
                 v2,
                 height=bar_h,
-                color="#0F172A",
-                alpha=0.85,
+                color=col,
+                alpha=0.42,
                 hatch="///",
-                edgecolor="#F59E0B",
-                linewidth=0.9,
+                edgecolor=col,
+                linewidth=1.1,
             )
-            ax_l.text(v2 + 1.0, yy, f"{v2:.1f}% (在线)", va="center", ha="left", fontsize=8.2, color="#B45309", fontweight="bold")
+            ax_l.text(v2 + 1.2, yy, f"{v2:.1f}% (在线)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
 
         # Right panel: 3 Timed 3-Stage Missions Score & Shadow Score
         if t3_1 and t3_1.expected_score is not None:
             v1 = t3_1.expected_score
-            yy = idx + (bar_h / 2 if has_p2 else 0.0)
-            ax_r.barh(yy, v1, height=bar_h, color=col, alpha=0.88, edgecolor="#0F172A", linewidth=0.5)
+            yy = idx + (bar_h / 2 if (has_p2 and r2 is not None) else 0.0)
+            ax_r.barh(yy, v1, height=bar_h, color=col, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, linewidth=0.45)
             if t3_1.shadow_score is not None and (v1 - t3_1.shadow_score) > 25.0:
                 ax_r.plot(
                     t3_1.shadow_score,
                     yy,
                     marker="v",
-                    markersize=6.5,
-                    color="#DC2626",
+                    markersize=6.2,
+                    color=VIZ_THEME.C_ACCENT_ROSE,
                     zorder=5,
                 )
                 ax_r.text(
@@ -1121,10 +1061,10 @@ def plot_fig_c1_two_pass_comparison(
                     va="center",
                     ha="left",
                     fontsize=8.2,
-                    color="#991B1B",
+                    color=VIZ_THEME.C_BROKEN_TEXT,
                 )
             else:
-                ax_r.text(v1 + 180, yy, f"{v1:.0f}", va="center", ha="left", fontsize=8.5, color="#0F172A")
+                ax_r.text(v1 + 180, yy, f"{v1:.0f}", va="center", ha="left", fontsize=8.4, color=VIZ_THEME.C_TEXT)
         if t3_2 and t3_2.expected_score is not None:
             v2 = t3_2.expected_score
             yy = idx - bar_h / 2
@@ -1132,20 +1072,19 @@ def plot_fig_c1_two_pass_comparison(
                 yy,
                 v2,
                 height=bar_h,
-                color="#0F172A",
-                alpha=0.85,
+                color=col,
+                alpha=0.42,
                 hatch="///",
-                edgecolor="#F59E0B",
-                linewidth=0.9,
+                edgecolor=col,
+                linewidth=1.1,
             )
-            ax_r.text(v2 + 180, yy, f"{v2:.0f} (在线)", va="center", ha="left", fontsize=8.2, color="#B45309", fontweight="bold")
+            ax_r.text(v2 + 180, yy, f"{v2:.0f} (在线)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
 
     ax_l.set_yticks(y)
-    ax_l.set_yticklabels(y_labels, fontsize=9.5)
+    ax_l.set_yticklabels(y_labels, fontsize=9.2)
     ax_l.set_xlim(0, 118)
-    ax_l.set_xlabel("平均金星率 (%)", fontsize=10)
-    ax_l.set_title("7 个标准任务：金星率对比", fontsize=11.5, fontweight="bold", pad=10)
-    ax_l.grid(axis="y", visible=False)
+    ax_l.set_xlabel("平均金星率 (%)", fontsize=9.5)
+    ax_l.set_title("7 个标准任务：金星率对比", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
     max_score = max(
         [
@@ -1158,26 +1097,36 @@ def plot_fig_c1_two_pass_comparison(
         ]
         or [10000.0]
     )
-    ax_r.set_xlim(0, max_score * 1.24)
-    ax_r.set_xlabel("平均总分（含 1.0x / 1.5x / 2.0x 倍率）", fontsize=10)
-    ax_r.set_title("3 个三阶段超难：均总分与影子时钟对比", fontsize=11.5, fontweight="bold", pad=10)
-    ax_r.grid(axis="y", visible=False)
+    ax_r.set_xlim(0, max_score * 1.26)
+    ax_r.set_xlabel("平均总分（含 1.0× / 1.5× / 2.0× 阶段倍率）", fontsize=9.5)
+    ax_r.set_title("3 个三阶段超难：均总分与影子时钟对比", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
     legend_handles = [
-        Patch(facecolor="#2563EB", alpha=0.88, edgecolor="#0F172A", label="第 1 回 · 理论最优分配 (dp_optimal)"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优分配 (dp_optimal)"),
     ]
     if has_p2:
         legend_handles.append(
-            Patch(facecolor="#0F172A", alpha=0.85, hatch="///", edgecolor="#F59E0B", label="第 2 回 · 任务级在线实测 (native)")
+            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生 Protocol v2 在线实测 (native)")
         )
-    fig.legend(handles=legend_handles, loc="upper center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 0.995), fontsize=9.5)
-    fig.suptitle(
-        f"图 C1  宇宙探索两回核心对比（装备档位：{PROFILE_LABELS.get(profile, profile)}）",
-        fontsize=13,
-        fontweight="bold",
-        y=1.035,
+    fig.legend(
+        handles=legend_handles,
+        loc="upper left",
+        ncol=2,
+        frameon=False,
+        bbox_to_anchor=(0.015, 0.905),
+        fontsize=9.2,
     )
-    plt.tight_layout(rect=[0, 0, 1, 0.95])
+    VIZ_THEME.add_header_and_footer(
+        fig,
+        title=f"图 C1  宇宙探索两回核心对比（{PROFILE_LABELS.get(profile, profile)}）",
+        subtitle="主计时档 standard_live · 国服 7.55 实测计分（official_cn_755_v1）· 全覆盖优先排序，[k/n] 为支持任务分母",
+        footer="注：实心柱为第 1 回离线 Bellman DP 理论上限，同色斜线柱为第 2 回在线实测；红三角标出影子时钟折损超过 25 分的条目。",
+        left_x=0.02,
+        title_y=0.985,
+        subtitle_y=0.943,
+        footer_y=0.012,
+    )
+    plt.tight_layout(rect=[0.0, 0.035, 1.0, 0.865])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
@@ -1193,7 +1142,6 @@ def plot_fig_c2_standard7_breakdown(
     if not pairs or not std_missions:
         return False
 
-    # Build display rows: Pass 1 dp_optimal for all solvers + Pass 2 native rows right below their base.
     display_runs: list[tuple[str, SolverPolicyRun]] = []
     for sid, r1, r2 in pairs:
         if r1 is not None:
@@ -1210,44 +1158,55 @@ def plot_fig_c2_standard7_breakdown(
             if pm and pm.supported and pm.gold_rate is not None:
                 mat[i][j] = pm.gold_rate * 100.0
 
-    fig_h = max(5.2, 0.45 * n_rows + 2.2)
-    fig, ax = plt.subplots(figsize=(12.8, fig_h))
+    fig_h = max(6.0, 0.44 * n_rows + 2.4)
+    fig, ax = plt.subplots(figsize=(13.2, fig_h))
+    VIZ_THEME.style_axes(ax, grid_axis="none", show_all_spines=True)
     cmap = plt.cm.YlGnBu.copy()
-    cmap.set_bad(color="#F1F5F9")
+    cmap.set_bad(color=VIZ_THEME.C_UNSUP_BG)
     im = ax.imshow(mat, aspect="auto", cmap=cmap, vmin=0.0, vmax=100.0)
 
     ax.set_xticks(range(n_cols))
     ax.set_xticklabels(
         [f"{m.unit_tag}\n({m.duty_action_zh}×{m.total_duty_charges})" for m in std_missions],
-        fontsize=9,
+        fontsize=9.0,
     )
     ax.set_yticks(range(n_rows))
-    ax.set_yticklabels([lbl for lbl, _ in display_runs], fontsize=9)
-    ax.grid(False)
+    ax.set_yticklabels([lbl for lbl, _ in display_runs], fontsize=8.8)
+
+    # Crisp subtle cell dividers
+    ax.set_xticks([x - 0.5 for x in range(1, n_cols)], minor=True)
+    ax.set_yticks([y - 0.5 for y in range(1, n_rows)], minor=True)
+    ax.grid(which="minor", color="#FFFFFF", linestyle="-", linewidth=1.2)
+    ax.tick_params(which="minor", bottom=False, left=False)
 
     for i in range(n_rows):
         for j in range(n_cols):
             val = mat[i][j]
             if math.isnan(val):
-                ax.text(j, i, "不支持", ha="center", va="center", fontsize=8, color="#94A3B8")
+                ax.text(j, i, "不支持", ha="center", va="center", fontsize=8.0, color=VIZ_THEME.C_UNSUP_TEXT)
             else:
-                txt_col = "#FFFFFF" if val >= 62.0 else "#0F172A"
-                ax.text(j, i, f"{val:.1f}%", ha="center", va="center", fontsize=8.5, color=txt_col, fontweight="bold")
+                txt_col = "#FFFFFF" if val >= 58.0 else VIZ_THEME.C_TEXT
+                ax.text(j, i, f"{val:.1f}%", ha="center", va="center", fontsize=8.4, color=txt_col, fontweight="bold")
 
-    cbar = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.02)
-    cbar.set_label("金星率 (%)", fontsize=9.5)
-    ax.set_title(
-        f"图 C2  7 个标准任务逐题金星率热力图（{PROFILE_LABELS.get(profile, profile)}）",
-        fontsize=12.5,
-        fontweight="bold",
-        pad=12,
+    cbar = fig.colorbar(im, ax=ax, fraction=0.024, pad=0.02)
+    cbar.set_label("金星率 (%)", fontsize=9.2, color=VIZ_THEME.C_SUBTEXT)
+    cbar.outline.set_edgecolor(VIZ_THEME.C_BORDER)
+
+    VIZ_THEME.add_header_and_footer(
+        fig,
+        title=f"图 C2  7 个标准任务逐题金星率热力图（{PROFILE_LABELS.get(profile, profile)}）",
+        subtitle="展示 4 个串行链（U31/U586/U1065/U1067）与 3 个有限多炉（U582/U1060/U1392）在 standard_live 下的逐题金星率",
+        footer="注：灰底标注「不支持」表示求解器协议显式拒绝该任务内配方，聚合均值不计入不支持项。",
+        left_x=0.02,
+        title_y=0.985,
+        subtitle_y=0.942,
+        footer_y=0.012,
     )
-    plt.tight_layout()
+    plt.tight_layout(rect=[0.0, 0.035, 1.0, 0.905])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
     return True
-
 
 
 def plot_fig_c3_timed3_stages_shadow(
@@ -1259,7 +1218,6 @@ def plot_fig_c3_timed3_stages_shadow(
     if not pairs or not timed_missions:
         return False
 
-    # Keep solvers that support at least 1 timed mission.
     display_runs: list[tuple[str, str, SolverPolicyRun]] = []
     for sid, r1, r2 in pairs:
         if r1 is not None and aggregate_timed_3(r1, timed_missions).supported > 0:
@@ -1272,14 +1230,15 @@ def plot_fig_c3_timed3_stages_shadow(
 
     display_runs = list(reversed(display_runs))
     n = len(display_runs)
-    fig_h = max(5.4, 0.50 * n + 2.2)
-    fig, axes = plt.subplots(1, len(timed_missions), figsize=(16.0, fig_h), sharey=True)
+    fig_h = max(6.2, 0.48 * n + 2.5)
+    fig, axes = plt.subplots(1, len(timed_missions), figsize=(16.2, fig_h), sharey=True)
     if len(timed_missions) == 1:
         axes = [axes]
 
     y = list(range(n))
     for col_idx, m in enumerate(timed_missions):
         ax = axes[col_idx]
+        VIZ_THEME.style_axes(ax, grid_axis="x")
         max_v = 1000.0
         for row_idx, (sid, _lbl, run) in enumerate(display_runs):
             pm = run.per_mission.get(m.id)
@@ -1289,41 +1248,59 @@ def plot_fig_c3_timed3_stages_shadow(
             sh = pm.shadow_score if pm.shadow_score is not None else sc
             max_v = max(max_v, sc)
             is_p2 = run.pass_name == "pass2_online"
-            bar_col = "#0F172A" if is_p2 else solver_color(sid)
-            hatch = "///" if is_p2 else None
-            edge = "#F59E0B" if is_p2 else "#0F172A"
-            ax.barh(row_idx, sc, height=0.62, color=bar_col, alpha=0.86, hatch=hatch, edgecolor=edge, linewidth=0.7)
+            col = solver_color(sid)
+            ax.barh(
+                row_idx,
+                sc,
+                height=0.62,
+                color=col,
+                alpha=0.42 if is_p2 else 0.90,
+                hatch="///" if is_p2 else None,
+                edgecolor=col if is_p2 else VIZ_THEME.C_TEXT,
+                linewidth=1.0 if is_p2 else 0.45,
+            )
             if (sc - sh) > 25.0:
-                ax.plot(sh, row_idx, marker="v", markersize=6.0, color="#DC2626", zorder=5)
+                ax.plot(sh, row_idx, marker="v", markersize=6.0, color=VIZ_THEME.C_ACCENT_ROSE, zorder=5)
+            s1 = f"S1:{pm.stage1_rate*100:.0f}%" if pm.stage1_rate is not None else ""
             s2 = f"S2:{pm.stage2_rate*100:.0f}%" if pm.stage2_rate is not None else ""
             cr = f"{pm.avg_completed_crafts:.1f}炉" if pm.avg_completed_crafts is not None else ""
-            note = f"{sc:.0f} ({s2} {cr})".strip()
-            ax.text(sc + max_v * 0.015, row_idx, note, va="center", ha="left", fontsize=7.8, color="#0F172A")
+            note = f"{sc:.0f} ({s1}/{s2} {cr})".strip() if s1 and s2 else f"{sc:.0f} ({s2} {cr})".strip()
+            ax.text(sc + max_v * 0.018, row_idx, note, va="center", ha="left", fontsize=7.5, color=VIZ_THEME.C_TEXT)
 
-        ax.set_xlim(0, max_v * 1.50)
-        ax.set_xlabel("平均总分", fontsize=9.5)
+        ax.set_xlim(0, max_v * 1.62)
+        ax.set_xlabel("平均总分", fontsize=9.2)
         ax.set_title(
             f"{m.unit_tag} {m.name_zh}\n({m.time_limit_sec}s / {m.duty_action_zh}×{m.total_duty_charges})",
-            fontsize=10.5,
+            fontsize=10.2,
             fontweight="bold",
+            loc="left",
+            pad=8,
         )
-        ax.grid(axis="y", visible=False)
         if col_idx == 0:
             ax.set_yticks(y)
-            ax.set_yticklabels([lbl for _, lbl, _ in display_runs], fontsize=8.8)
+            ax.set_yticklabels([lbl for _, lbl, _ in display_runs], fontsize=8.6)
 
-    fig.suptitle(
-        f"图 C3  3 个三阶段超难逐题均总分、影子时钟折损（红三角）与 Stage 2 通关率（{PROFILE_LABELS.get(profile, profile)}）",
-        fontsize=12.5,
-        fontweight="bold",
-        y=1.01,
+    legend_handles = [
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优 DP"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生在线实测"),
+        plt.Line2D([0], [0], marker="v", color="w", markerfacecolor=VIZ_THEME.C_ACCENT_ROSE, markersize=7.5, label="影子时钟折损点（Δ > 25 分）"),
+    ]
+    fig.legend(handles=legend_handles, loc="upper left", ncol=3, frameon=False, bbox_to_anchor=(0.015, 0.905), fontsize=9.0)
+    VIZ_THEME.add_header_and_footer(
+        fig,
+        title=f"图 C3  3 个三阶段超难任务均总分、影子时钟与过段率（{PROFILE_LABELS.get(profile, profile)}）",
+        subtitle="主计时档 standard_live · 括号内依次为 Stage 1 / Stage 2 过段率与平均完成炉数",
+        footer="注：三阶段超难支持过段返还时间与限定技能充能（倍率 1.0× / 1.5× / 2.0×）；无红三角表示影子时钟折损不超过 25 分。",
+        left_x=0.02,
+        title_y=0.985,
+        subtitle_y=0.943,
+        footer_y=0.012,
     )
-    plt.tight_layout()
+    plt.tight_layout(rect=[0.0, 0.035, 1.0, 0.865])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
     return True
-
 
 
 def plot_fig_c4_policy_ablation(
@@ -1338,6 +1315,7 @@ def plot_fig_c4_policy_ablation(
         for r in pass1_runs
         if r.profile == profile and r.timing == "standard_live"
     }
+
     def _c4_sort_key(sid: str) -> tuple[int, float, float]:
         r = idx_p1[(sid, "dp_optimal")]
         s7 = aggregate_standard_7(r, std_missions)
@@ -1354,14 +1332,16 @@ def plot_fig_c4_policy_ablation(
 
     solvers = list(reversed(solvers))
     n = len(solvers)
-    fig_h = max(5.2, 0.48 * n + 2.0)
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(15.0, fig_h), sharey=True)
+    fig_h = max(6.0, 0.46 * n + 2.4)
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(15.2, fig_h), sharey=True)
+    VIZ_THEME.style_axes(ax_l, grid_axis="x")
+    VIZ_THEME.style_axes(ax_r, grid_axis="x")
 
     pol_styles = {
         "zero_duty": ("#94A3B8", "o", 6.5, "禁用限定技能 (zero_duty)"),
-        "passthrough": ("#F59E0B", "s", 6.5, "无限制直通 (passthrough)"),
-        "even_cap": ("#3B82F6", "D", 6.8, "均分充能上限 (even_cap)"),
-        "dp_optimal": ("#059669", "*", 10.5, "理论最优分配 (dp_optimal)"),
+        "passthrough": (VIZ_THEME.C_ACCENT_AMBER, "s", 6.5, "无限制直通 (passthrough)"),
+        "even_cap": (VIZ_THEME.C_ACCENT_BLUE, "D", 6.8, "均分充能上限 (even_cap)"),
+        "dp_optimal": (VIZ_THEME.C_ACCENT_TEAL, "*", 10.5, "理论最优分配 (dp_optimal)"),
     }
 
     y_labels: list[str] = []
@@ -1373,6 +1353,7 @@ def plot_fig_c4_policy_ablation(
         if s7_dp.supported < s7_dp.total or t3_dp.supported < t3_dp.total:
             cov_tag = f" [{s7_dp.supported}/{s7_dp.total}, {t3_dp.supported}/{t3_dp.total}]"
         y_labels.append(f"{solver_display_label(s, r_dp.solver_label)}{cov_tag}")
+
     for row_idx, sid in enumerate(solvers):
         xs_l: list[float] = []
         xs_r: list[float] = []
@@ -1397,171 +1378,198 @@ def plot_fig_c4_policy_ablation(
             ax_r.plot([min(xs_r), max(xs_r)], [row_idx, row_idx], color="#CBD5E1", linewidth=2.0, zorder=2)
 
     ax_l.set_yticks(range(n))
-    ax_l.set_yticklabels(y_labels, fontsize=9)
+    ax_l.set_yticklabels(y_labels, fontsize=9.0)
     ax_l.set_xlim(-2, 106)
-    ax_l.set_xlabel("7 标准任务平均金星率 (%)", fontsize=10)
-    ax_l.set_title("标准 7 题：跨策略金星率提升", fontsize=11, fontweight="bold")
-    ax_l.grid(axis="y", visible=False)
+    ax_l.set_xlabel("7 标准任务平均金星率 (%)", fontsize=9.5)
+    ax_l.set_title("标准 7 题：跨策略金星率提升", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
-    ax_r.set_xlabel("3 阶段超难平均总分", fontsize=10)
-    ax_r.set_title("三阶段超难：跨策略均总分提升", fontsize=11, fontweight="bold")
-    ax_r.grid(axis="y", visible=False)
+    ax_r.set_xlabel("3 阶段超难平均总分", fontsize=9.5)
+    ax_r.set_title("三阶段超难：跨策略均总分提升", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
     handles = [
         plt.Line2D([0], [0], marker=mk, color="w", markerfacecolor=col, markersize=ms * 0.85, label=lbl)
         for col, mk, ms, lbl in pol_styles.values()
     ]
-    fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 0.995), fontsize=9)
-    fig.suptitle(
-        f"图 C4  第 1 回充能分配策略消融（{PROFILE_LABELS.get(profile, profile)}）",
-        fontsize=12.5,
-        fontweight="bold",
-        y=1.035,
+    fig.legend(handles=handles, loc="upper left", ncol=4, frameon=False, bbox_to_anchor=(0.015, 0.905), fontsize=8.8)
+    VIZ_THEME.add_header_and_footer(
+        fig,
+        title=f"图 C4  第 1 回跨炉充能分配策略消融（{PROFILE_LABELS.get(profile, profile)}）",
+        subtitle="同一单炉扫测分布下对比 4 种跨炉充能分配策略（zero_duty → passthrough → even_cap → dp_optimal）",
+        footer="注：横线跨度表示跨炉充能规划带来的额外提升空间；全覆盖求解器优先排列，部分覆盖项已标出 [标准, 超难] 分母。",
+        left_x=0.02,
+        title_y=0.985,
+        subtitle_y=0.943,
+        footer_y=0.012,
     )
-    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    plt.tight_layout(rect=[0.0, 0.035, 1.0, 0.865])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
     return True
 
 
-def plot_fig_c5_gear_profile_scaling(
+REPRESENTATIVE_EXPERT_SOLVERS: tuple[str, ...] = (
+    "icexiv-sh-det-50ms",
+    "icexiv-puct-20ms",
+    "craftzero-192",
+    "artisan-expert",
+)
+
+
+def plot_fig_c5_gear_lookup_4x4(
     out_path: Path,
     profiles: list[str],
     pass1_runs: list[SolverPolicyRun],
-    pass2_runs: list[SolverPolicyRun],
     std_missions: list[MissionMeta],
     timed_missions: list[MissionMeta],
 ) -> bool:
-    if len(profiles) < 1:
+    """4x4 Gear Lookup Heatmap Small Multiples (1-second lookup by player gear)."""
+    idx_p1: dict[tuple[str, str], SolverPolicyRun] = {}
+    for r in pass1_runs:
+        if r.timing == "standard_live" and r.policy == "dp_optimal":
+            cp = canonical_factor_profile(r.profile)
+            if cp is not None:
+                idx_p1[(cp, r.base_solver_id)] = r
+
+    # Check if we have orthogonal profiles across the 4x4 grid
+    avail_profiles = {p for (p, _) in idx_p1}
+    if len(avail_profiles) < 4:
         return False
 
-    idx_p1 = {
-        (r.profile, r.base_solver_id): r
-        for r in pass1_runs
-        if r.timing == "standard_live" and r.policy == "dp_optimal"
-    }
-    idx_p2 = {
-        (r.profile, r.base_solver_id): r
-        for r in pass2_runs
-        if r.timing == "standard_live" and r.policy == "native"
-    }
+    # Select up to 4 representative expert solvers present in data
+    avail_solvers = {sid for (_, sid) in idx_p1}
+    chosen = [sid for sid in REPRESENTATIVE_EXPERT_SOLVERS if sid in avail_solvers]
+    if not chosen:
+        chosen = sorted(avail_solvers, key=solver_sort_order)[:4]
+    if not chosen:
+        return False
 
-    # Select top 8 full-coverage solvers on the last (hardest) profile; fall back to partial coverage
-    # (labeled with [k/n]) only if fewer than 1 full-coverage solver exists.
-    ref_prof = profiles[-1]
-    all_candidates = [sid for (p, sid) in idx_p1 if p == ref_prof]
-    full_cov_candidates = [
-        sid
-        for sid in all_candidates
-        if (
-            aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).supported == len(std_missions)
-            and aggregate_timed_3(idx_p1[(ref_prof, sid)], timed_missions).supported == len(timed_missions)
-        )
+    row_specs: list[tuple[bool, bool, str]] = [
+        (False, False, "未禁断 · 无食药"),
+        (False, True, "未禁断 · 满食药"),
+        (True, False, "满禁断 · 无食药"),
+        (True, True, "满禁断 · 满食药"),
     ]
-    candidates = full_cov_candidates if full_cov_candidates else all_candidates
-    candidates.sort(
-        key=lambda sid: (
-            -(
-                1
-                if (
-                    aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).supported == len(std_missions)
-                    and aggregate_timed_3(idx_p1[(ref_prof, sid)], timed_missions).supported == len(timed_missions)
-                )
-                else 0
-            ),
-            -(aggregate_standard_7(idx_p1[(ref_prof, sid)], std_missions).gold_rate or -1.0),
-            -(aggregate_timed_3(idx_p1[(ref_prof, sid)], timed_missions).expected_score or -1.0),
-        )
-    )
-    top_solvers = candidates[:8]
-    if not top_solvers:
-        return False
+    col_specs: list[tuple[bool, bool, str]] = [
+        (False, False, "非专家\n1.5×"),
+        (False, True, "非专家\n1.75×"),
+        (True, False, "专家证\n1.5×"),
+        (True, True, "专家证\n1.75×"),
+    ]
 
-    fig_w = max(14.5, 1.0 * len(profiles) + 10.0)
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(fig_w, 7.1))
-    xs = list(range(len(profiles)))
-    x_labels = [PROFILE_SHORT_LABELS.get(p, p) for p in profiles]
+    n_panels = len(chosen)
+    nrows_fig = 2 if n_panels > 2 else 1
+    ncols_fig = 2 if n_panels > 1 else 1
+    fig_h = 8.8 if nrows_fig == 2 else 5.2
+    fig, axes = plt.subplots(nrows_fig, ncols_fig, figsize=(15.4, fig_h))
+    if n_panels == 1:
+        axes_flat = [axes]
+    else:
+        axes_flat = list(axes.flat)
 
-    for sid in top_solvers:
-        col = solver_color(sid)
-        ref_r = idx_p1[(ref_prof, sid)]
-        ref_s7 = aggregate_standard_7(ref_r, std_missions)
-        cov_note = f" [{ref_s7.supported}/{ref_s7.total}]" if ref_s7.supported < ref_s7.total else ""
-        lbl = f"{solver_display_label(sid)}{cov_note}"
-        ys_l: list[float] = []
-        ys_r: list[float] = []
-        xs_l_valid: list[int] = []
-        xs_r_valid: list[int] = []
-        for i, p in enumerate(profiles):
-            r = idx_p1.get((p, sid))
-            if r is None:
-                continue
-            s7 = aggregate_standard_7(r, std_missions)
-            t3 = aggregate_timed_3(r, timed_missions)
-            if s7.gold_rate is not None:
-                xs_l_valid.append(i)
-                ys_l.append(s7.gold_rate * 100.0)
-            if t3.expected_score is not None:
-                xs_r_valid.append(i)
-                ys_r.append(t3.expected_score)
-        if xs_l_valid:
-            ax_l.plot(xs_l_valid, ys_l, marker="o", linewidth=2.2, color=col, label=f"{lbl} (回1·DP)")
-        if xs_r_valid:
-            ax_r.plot(xs_r_valid, ys_r, marker="o", linewidth=2.2, color=col)
+    cmap = plt.cm.YlGnBu.copy()
+    cmap.set_bad(color=VIZ_THEME.C_UNSUP_BG)
+    last_im = None
 
-        # Overlay Pass 2 native points if available.
-        p2_xl, p2_yl, p2_xr, p2_yr = [], [], [], []
-        for i, p in enumerate(profiles):
-            r2 = idx_p2.get((p, sid))
-            if r2 is None:
-                continue
-            s7 = aggregate_standard_7(r2, std_missions)
-            t3 = aggregate_timed_3(r2, timed_missions)
-            if s7.gold_rate is not None:
-                p2_xl.append(i)
-                p2_yl.append(s7.gold_rate * 100.0)
-            if t3.expected_score is not None:
-                p2_xr.append(i)
-                p2_yr.append(t3.expected_score)
-        if p2_xl:
-            ax_l.plot(p2_xl, p2_yl, marker="*", markersize=10, linestyle="--", linewidth=1.8, color=col, label=f"{lbl} (回2·原生)")
-        if p2_xr:
-            ax_r.plot(p2_xr, p2_yr, marker="*", markersize=10, linestyle="--", linewidth=1.8, color=col)
+    for p_idx, ax in enumerate(axes_flat):
+        if p_idx >= n_panels:
+            ax.set_axis_off()
+            continue
+        sid = chosen[p_idx]
+        VIZ_THEME.style_axes(ax, grid_axis="none", show_all_spines=True)
 
-    for ax in (ax_l, ax_r):
-        ax.set_xticks(xs)
-        if len(profiles) > 4:
-            ax.set_xticklabels(x_labels, fontsize=8.5, rotation=30, ha="right")
+        gold_mat = [[float("nan")] * 4 for _ in range(4)]
+        score_mat: list[list[float | None]] = [[None] * 4 for _ in range(4)]
+        cov_tag = ""
+
+        for r_i, (melded, fp, _) in enumerate(row_specs):
+            for c_i, (sp, tool, _) in enumerate(col_specs):
+                pid = f"{'pen' if melded else 'unm'}_{'fp' if fp else 'no'}_{'sp' if sp else 'ns'}_{'175' if tool else '150'}"
+                run = idx_p1.get((pid, sid))
+                if run is None:
+                    continue
+                s7 = aggregate_standard_7(run, std_missions)
+                t3 = aggregate_timed_3(run, timed_missions)
+                if s7.supported < s7.total:
+                    cov_tag = f" [{s7.supported}/{s7.total}]"
+                if s7.gold_rate is not None:
+                    gold_mat[r_i][c_i] = s7.gold_rate * 100.0
+                if t3.expected_score is not None:
+                    score_mat[r_i][c_i] = t3.expected_score
+
+        im = ax.imshow(gold_mat, aspect="auto", cmap=cmap, vmin=0.0, vmax=100.0)
+        last_im = im
+
+        ax.set_xticks(range(4))
+        ax.set_xticklabels([lbl for _, _, lbl in col_specs], fontsize=9.0)
+        ax.set_yticks(range(4))
+        if p_idx % ncols_fig == 0:
+            ax.set_yticklabels([lbl for _, _, lbl in row_specs], fontsize=9.2)
         else:
-            ax.set_xticklabels(x_labels, fontsize=9.5)
-    ax_l.set_ylim(-2, 105)
-    ax_l.set_ylabel("平均金星率 (%)", fontsize=10)
-    ax_l.set_title("7 标准任务：跨装备档位表现", fontsize=11.5, fontweight="bold")
-    ax_r.set_ylabel("平均总分", fontsize=10)
-    ax_r.set_title("3 阶段超难：跨装备档位表现", fontsize=11.5, fontweight="bold")
+            ax.set_yticklabels([])
 
-    handles, labels = ax_l.get_legend_handles_labels()
-    prof_phrase = f"{len(profiles)} 档装备" if len(profiles) != 1 else "单档装备"
-    fig.suptitle(
-        f"图 C5  {prof_phrase}下头部求解器表现演变（实线：第 1 回 DP，虚线星标：第 2 回原生）",
-        fontsize=12.5,
-        fontweight="bold",
-        y=0.985,
+        ax.set_xticks([x - 0.5 for x in range(1, 4)], minor=True)
+        ax.set_yticks([y - 0.5 for y in range(1, 4)], minor=True)
+        ax.grid(which="minor", color="#FFFFFF", linestyle="-", linewidth=1.8)
+        ax.tick_params(which="minor", bottom=False, left=False)
+
+        for r_i in range(4):
+            for c_i in range(4):
+                g_val = gold_mat[r_i][c_i]
+                sc_val = score_mat[r_i][c_i]
+                if math.isnan(g_val):
+                    ax.text(c_i, r_i, "—", ha="center", va="center", fontsize=9.0, color=VIZ_THEME.C_UNSUP_TEXT)
+                else:
+                    txt_col = "#FFFFFF" if g_val >= 58.0 else VIZ_THEME.C_TEXT
+                    sub_col = "#E0F2FE" if g_val >= 58.0 else VIZ_THEME.C_SUBTEXT
+                    ax.text(
+                        c_i,
+                        r_i - 0.14,
+                        f"{g_val:.1f}%",
+                        ha="center",
+                        va="center",
+                        fontsize=10.2,
+                        fontweight="bold",
+                        color=txt_col,
+                    )
+                    sc_txt = f"{sc_val:.0f}分" if sc_val is not None else "—"
+                    ax.text(
+                        c_i,
+                        r_i + 0.21,
+                        sc_txt,
+                        ha="center",
+                        va="center",
+                        fontsize=8.2,
+                        color=sub_col,
+                    )
+
+        panel_col = solver_color(sid)
+        ax.set_title(
+            f"● {solver_display_label(sid)}{cov_tag}",
+            fontsize=11.0,
+            fontweight="bold",
+            color=panel_col,
+            loc="left",
+            pad=8,
+        )
+
+    if last_im is not None:
+        cbar_ax = fig.add_axes([0.925, 0.11, 0.014, 0.75])
+        cbar = fig.colorbar(last_im, cax=cbar_ax)
+        cbar.set_label("标准 7 题金星率 (%)", fontsize=9.2, color=VIZ_THEME.C_SUBTEXT)
+        cbar.outline.set_edgecolor(VIZ_THEME.C_BORDER)
+
+    VIZ_THEME.add_header_and_footer(
+        fig,
+        title="图 C5  16 档 EXD 配装速查表（4×4 热力格 · 4 家代表性高难求解器）",
+        subtitle="第 1 回 dp_optimal（standard_live）· 每格上行为 7 标准任务金星率，下行为 3 阶段超难平均总分",
+        footer="注：按自身配装对照行（禁断×食药）与列（专家证×主手倍率）即可直接查格；Artisan Expert 仅覆盖 6/7 标准任务（不含普通配方 U31 成品）。",
+        left_x=0.02,
+        title_y=0.985,
+        subtitle_y=0.946,
+        footer_y=0.012,
     )
-    fig.legend(
-        handles,
-        labels,
-        loc="lower center",
-        ncol=min(4, max(1, len(labels))),
-        fontsize=8.5,
-        frameon=True,
-        facecolor="#FFFFFF",
-        framealpha=0.95,
-        edgecolor="#CBD5E1",
-        bbox_to_anchor=(0.5, 0.01),
-    )
-    plt.tight_layout(rect=[0.0, 0.14, 1.0, 0.94])
+    plt.subplots_adjust(left=0.115, right=0.905, top=0.875, bottom=0.095, wspace=0.10, hspace=0.28)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
@@ -1736,92 +1744,211 @@ def write_factor_effects_csv(tables_dir: Path, factor_data: dict[str, Any]) -> P
     return out
 
 
-def plot_fig_c6_factor_effects(out_path: Path, factor_data: dict[str, Any]) -> bool:
+def plot_fig_c6_upgrade_ladder(
+    out_path: Path,
+    pass1_runs: list[SolverPolicyRun],
+    std_missions: list[MissionMeta],
+    timed_missions: list[MissionMeta],
+    factor_data: dict[str, Any],
+) -> bool:
+    """Player-oriented Upgrade Ladder + Specialist-under-Food/NoFood contrast for representative solvers."""
     per_solver = factor_data.get("per_solver") or {}
     if not per_solver:
         return False
 
-    sids = list(per_solver.keys())
-    # Aggregate across solvers (or show top solvers cleanly if multiple)
-    factor_keys = [k for k, _, _ in FACTOR_SPECS]
-    factor_short = ["禁断\n(pen−unm)", "食药\n(fp−no)", "专家证\n(sp−ns)", "1.75×主手\n(175−150)"]
-    factor_colors = ["#2563EB", "#059669", "#D97706", "#7C3AED"]
+    idx_p1: dict[tuple[str, str], SolverPolicyRun] = {}
+    for r in pass1_runs:
+        if r.timing == "standard_live" and r.policy == "dp_optimal":
+            cp = canonical_factor_profile(r.profile)
+            if cp is not None:
+                idx_p1[(cp, r.base_solver_id)] = r
 
-    avg_gold = [
-        _mean_opt([per_solver[s]["main_effects"][k]["gold_delta_pp"] for s in sids]) or 0.0
-        for k in factor_keys
+    chosen = [sid for sid in REPRESENTATIVE_EXPERT_SOLVERS if sid in per_solver]
+    if not chosen:
+        chosen = list(per_solver.keys())[:4]
+
+    ladder_steps: list[tuple[str, str]] = [
+        ("unm_no_ns_150", "纯裸\n白板"),
+        ("unm_fp_ns_150", "+食药"),
+        ("pen_fp_ns_150", "+禁断"),
+        ("pen_fp_sp_150", "+专家证"),
+        ("pen_fp_sp_175", "+1.75×\n主手"),
     ]
-    avg_score = [
-        _mean_opt([per_solver[s]["main_effects"][k]["timed3_score_delta"] for s in sids]) or 0.0
-        for k in factor_keys
-    ]
+    xs = list(range(len(ladder_steps)))
+    x_lbls = [lbl for _, lbl in ladder_steps]
 
-    fig, (ax_l, ax_m, ax_r) = plt.subplots(1, 3, figsize=(16.5, 5.4))
-    xs = list(range(len(factor_keys)))
+    fig, (ax_l, ax_m, ax_r) = plt.subplots(1, 3, figsize=(16.8, 6.2), gridspec_kw={"width_ratios": [1.05, 1.05, 1.15]})
+    VIZ_THEME.style_axes(ax_l, grid_axis="y")
+    VIZ_THEME.style_axes(ax_m, grid_axis="y")
+    VIZ_THEME.style_axes(ax_r, grid_axis="y")
 
-    # Panel 1: Standard-7 Gold Rate Marginal Gain (pp)
-    bars_l = ax_l.bar(xs, avg_gold, width=0.56, color=factor_colors, alpha=0.88, edgecolor="#0F172A", linewidth=0.7)
-    ax_l.axhline(0.0, color="#64748B", linewidth=0.9)
-    for b, v in zip(bars_l, avg_gold):
-        va = "bottom" if v >= 0 else "top"
-        off = 0.4 if v >= 0 else -0.4
-        ax_l.text(b.get_x() + b.get_width() / 2.0, v + off, f"{v:+.1f} pp", ha="center", va=va, fontsize=9, fontweight="bold")
+    legend_handles = []
+    markers = ["o", "s", "D", "^"]
+
+    # Collect start/end y positions to avoid text overlaps
+    l_end_pts: list[tuple[float, str, str]] = []
+    m_end_pts: list[tuple[float, str, str]] = []
+
+    for s_i, sid in enumerate(chosen):
+        col = solver_color(sid)
+        mk = markers[s_i % len(markers)]
+        ys_g: list[float] = []
+        ys_s: list[float] = []
+        xs_g: list[int] = []
+        xs_s: list[int] = []
+        cov_tag = ""
+        for step_i, (pid, _) in enumerate(ladder_steps):
+            run = idx_p1.get((pid, sid))
+            if run is None:
+                continue
+            s7 = aggregate_standard_7(run, std_missions)
+            t3 = aggregate_timed_3(run, timed_missions)
+            if s7.supported < s7.total:
+                cov_tag = f" [{s7.supported}/{s7.total}]"
+            if s7.gold_rate is not None:
+                xs_g.append(step_i)
+                ys_g.append(s7.gold_rate * 100.0)
+            if t3.expected_score is not None:
+                xs_s.append(step_i)
+                ys_s.append(t3.expected_score)
+        lbl = f"{solver_display_label(sid)}{cov_tag}"
+        if xs_g:
+            (line_obj,) = ax_l.plot(xs_g, ys_g, marker=mk, markersize=6.8, linewidth=2.3, color=col, label=lbl)
+            legend_handles.append(line_obj)
+            l_end_pts.append((ys_g[-1], f"{ys_g[-1]:.1f}%", col))
+        if xs_s:
+            ax_m.plot(xs_s, ys_s, marker=mk, markersize=6.8, linewidth=2.3, color=col)
+            m_end_pts.append((ys_s[-1], f"{ys_s[-1]:.0f}", col))
+
+    # De-collide right-edge value labels on Panels A & B
+    def _place_end_labels(ax: Any, pts: list[tuple[float, str, str]], min_gap: float, x_pos: float) -> None:
+        pts_sorted = sorted(pts, key=lambda t: t[0])
+        placed: list[tuple[float, float, str, str]] = []
+        for y_raw, txt, col in pts_sorted:
+            y_adj = y_raw
+            if placed and (y_adj - placed[-1][0]) < min_gap:
+                y_adj = placed[-1][0] + min_gap
+            placed.append((y_adj, y_raw, txt, col))
+        for y_adj, _y_raw, txt, col in placed:
+            ax.text(x_pos, y_adj, txt, va="center", ha="left", fontsize=8.4, fontweight="bold", color=col)
+
+    _place_end_labels(ax_l, l_end_pts, min_gap=4.2, x_pos=4.14)
+    _place_end_labels(ax_m, m_end_pts, min_gap=680.0, x_pos=4.14)
+
     ax_l.set_xticks(xs)
-    ax_l.set_xticklabels(factor_short, fontsize=9)
-    ax_l.set_ylabel("标准 7 题金星率边际净增益 (pp)", fontsize=9.5)
-    ax_l.set_title("4 因子主效应：标准 7 题金星率", fontsize=11, fontweight="bold")
-    lo_l, hi_l = min(0.0, min(avg_gold)), max(5.0, max(avg_gold))
-    ax_l.set_ylim(lo_l - 3.5, hi_l + 6.0)
-    ax_l.grid(axis="x", visible=False)
+    ax_l.set_xticklabels(x_lbls, fontsize=8.8)
+    ax_l.set_xlim(-0.25, 4.95)
+    ax_l.set_ylim(0, 108)
+    ax_l.set_ylabel("标准 7 题金星率 (%)", fontsize=9.5)
+    ax_l.set_title("A. 配装升级阶梯：标准 7 题金星率", fontsize=10.8, fontweight="bold", loc="left", pad=8)
 
-    # Panel 2: Timed-3 Expected Score Marginal Gain
-    bars_m = ax_m.bar(xs, avg_score, width=0.56, color=factor_colors, alpha=0.88, edgecolor="#0F172A", linewidth=0.7)
-    ax_m.axhline(0.0, color="#64748B", linewidth=0.9)
-    span_m = max(abs(min(avg_score)), abs(max(avg_score)), 200.0)
-    for b, v in zip(bars_m, avg_score):
-        va = "bottom" if v >= 0 else "top"
-        off = span_m * 0.03 if v >= 0 else -span_m * 0.03
-        ax_m.text(b.get_x() + b.get_width() / 2.0, v + off, f"{v:+.0f}", ha="center", va=va, fontsize=9, fontweight="bold")
     ax_m.set_xticks(xs)
-    ax_m.set_xticklabels(factor_short, fontsize=9)
-    ax_m.set_ylabel("3 阶段超难均总分边际净增益", fontsize=9.5)
-    ax_m.set_title("4 因子主效应：3 阶段超难均总分", fontsize=11, fontweight="bold")
-    ax_m.set_ylim(min(0.0, min(avg_score)) - span_m * 0.16, max(100.0, max(avg_score)) + span_m * 0.22)
-    ax_m.grid(axis="x", visible=False)
+    ax_m.set_xticklabels(x_lbls, fontsize=8.8)
+    ax_m.set_xlim(-0.25, 4.98)
+    ax_m.set_ylim(0, 18800)
+    ax_m.set_ylabel("3 阶段超难平均总分", fontsize=9.5)
+    ax_m.set_title("B. 配装升级阶梯：3 阶段超难总分", fontsize=10.8, fontweight="bold", loc="left", pad=8)
 
-    # Panel 3: Food+Potion x Specialist 2x2 interaction (averaged across solvers & melded x tool_175)
-    c00_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(False, False)]["gold_pct"] for s in sids])
-    c01_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(False, True)]["gold_pct"] for s in sids])
-    c10_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(True, False)]["gold_pct"] for s in sids])
-    c11_g = _mean_opt([per_solver[s]["fp_x_sp_cells"][(True, True)]["gold_pct"] for s in sids])
-    inter_g = _mean_opt([per_solver[s]["fp_x_sp_interaction_gold_pp"] for s in sids])
+    # Panel C: Specialist gain under No-Food vs Food+Potion for each representative solver
+    bar_x = list(range(len(chosen)))
+    no_food_gains: list[float] = []
+    with_food_gains: list[float] = []
+    short_names: list[str] = []
+    for sid in chosen:
+        cells = per_solver[sid]["fp_x_sp_cells"]
+        g00 = cells[(False, False)]["gold_pct"]
+        g01 = cells[(False, True)]["gold_pct"]
+        g10 = cells[(True, False)]["gold_pct"]
+        g11 = cells[(True, True)]["gold_pct"]
+        no_food_gains.append((g01 - g00) if (g01 is not None and g00 is not None) else 0.0)
+        with_food_gains.append((g11 - g10) if (g11 is not None and g10 is not None) else 0.0)
+        short_names.append(solver_display_label(sid).replace("icexiv ", "icexiv\n").replace(" ", "\n", 1))
 
-    if None not in (c00_g, c01_g, c10_g, c11_g):
-        ax_r.plot([0, 1], [c00_g, c10_g], marker="o", markersize=8, linewidth=2.4, color="#475569", label="非专家 (ns)")
-        ax_r.plot([0, 1], [c01_g, c11_g], marker="s", markersize=8, linewidth=2.4, color="#D97706", label="专家证 (sp)")
-        for x_i, y_ns, y_sp in ((0, c00_g, c01_g), (1, c10_g, c11_g)):
-            ax_r.text(x_i, y_ns - 3.0, f"{y_ns:.1f}%", ha="center", va="top", fontsize=8.8, color="#334155")
-            ax_r.text(x_i, y_sp + 2.2, f"{y_sp:.1f}%", ha="center", va="bottom", fontsize=8.8, color="#B45309", fontweight="bold")
-        ax_r.set_xticks([0, 1])
-        ax_r.set_xticklabels(["无食药 (no)", "有食药 (fp)"], fontsize=9.5)
-        ax_r.set_xlim(-0.35, 1.35)
-        ax_r.set_ylim(max(-2.0, min(c00_g, c01_g, c10_g, c11_g) - 12.0), min(108.0, max(c00_g, c01_g, c10_g, c11_g) + 12.0))
-        ax_r.set_ylabel("标准 7 题平均金星率 (%)", fontsize=9.5)
-        inter_str = f"交互项 {inter_g:+.1f} pp" if inter_g is not None else ""
-        ax_r.set_title(f"食药 × 专家 2×2 交互效应\n({inter_str})", fontsize=10.5, fontweight="bold")
-        ax_r.legend(loc="lower right", fontsize=8.8, frameon=True, facecolor="#FFFFFF")
-    else:
-        ax_r.text(0.5, 0.5, "缺少完整 2×2 单元", ha="center", va="center", fontsize=10, color="#64748B")
-        ax_r.set_axis_off()
-
-    solver_note = f"{len(sids)} 家求解器均值" if len(sids) > 1 else per_solver[sids[0]]["solver_label"]
-    fig.suptitle(
-        f"图 C6  16 档 EXD 正交因子边际净增益与 食药×专家 交互效应（{solver_note} · 第 1 回 dp_optimal）",
-        fontsize=12.5,
-        fontweight="bold",
-        y=1.02,
+    w = 0.34
+    b1 = ax_r.bar(
+        [x - w / 2 for x in bar_x],
+        no_food_gains,
+        width=w,
+        color=VIZ_THEME.C_ACCENT_AMBER,
+        alpha=0.90,
+        edgecolor=VIZ_THEME.C_TEXT,
+        linewidth=0.5,
+        label="无食药时开启专家证",
     )
-    plt.tight_layout()
+    b2 = ax_r.bar(
+        [x + w / 2 for x in bar_x],
+        with_food_gains,
+        width=w,
+        color=VIZ_THEME.C_ACCENT_BLUE,
+        alpha=0.85,
+        edgecolor=VIZ_THEME.C_TEXT,
+        linewidth=0.5,
+        label="满食药时开启专家证",
+    )
+    ax_r.axhline(0.0, color=VIZ_THEME.C_MUTED, linewidth=0.9)
+    for bars in (b1, b2):
+        for bar in bars:
+            v = bar.get_height()
+            ax_r.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                v + (0.45 if v >= 0 else -0.45),
+                f"{v:+.1f}",
+                ha="center",
+                va="bottom" if v >= 0 else "top",
+                fontsize=8.2,
+                fontweight="bold",
+                color=VIZ_THEME.C_TEXT,
+            )
+
+    ax_r.set_xticks(bar_x)
+    ax_r.set_xticklabels(short_names, fontsize=8.4)
+    y_max_r = max(no_food_gains + with_food_gains + [12.0])
+    y_min_r = min(no_food_gains + with_food_gains + [0.0])
+    ax_r.set_ylim(y_min_r - 2.0, y_max_r + 5.8)
+    ax_r.set_ylabel("标准 7 题金星率净提升 (pp)", fontsize=9.5)
+    ax_r.set_title("C. 食药 × 专家：无食药时专家证增益对比", fontsize=10.8, fontweight="bold", loc="left", pad=8)
+
+    # Compute 4-factor mean net gains over these 4 representative expert solvers (clean summary box inside Panel C top)
+    rep_me = {
+        k: _mean_opt([per_solver[s]["main_effects"][k]["gold_delta_pp"] for s in chosen]) or 0.0
+        for k, _, _ in FACTOR_SPECS
+    }
+    ax_r.text(
+        0.02,
+        0.96,
+        f"4 家均值净提升：禁断 {rep_me['melded']:+.1f}pp ｜ 食药 {rep_me['food_potion']:+.1f}pp ｜ 专家 {rep_me['specialist']:+.1f}pp ｜ 1.75× {rep_me['tool_175']:+.1f}pp",
+        transform=ax_r.transAxes,
+        ha="left",
+        va="top",
+        fontsize=7.6,
+        color=VIZ_THEME.C_SUBTEXT,
+        bbox=dict(boxstyle="round,pad=0.35", facecolor=VIZ_THEME.C_CARD_BG, edgecolor=VIZ_THEME.C_BORDER, linewidth=0.7),
+    )
+
+    # Shared external legend placed cleanly below subtitle (Panel A/B solvers + Panel C bars)
+    all_leg_handles = legend_handles + [
+        Patch(facecolor=VIZ_THEME.C_ACCENT_AMBER, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="无食药时 +专家证"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.85, edgecolor=VIZ_THEME.C_TEXT, label="满食药时 +专家证"),
+    ]
+    fig.legend(
+        handles=all_leg_handles,
+        loc="upper left",
+        ncol=6,
+        frameon=False,
+        bbox_to_anchor=(0.015, 0.892),
+        fontsize=8.6,
+    )
+    VIZ_THEME.add_header_and_footer(
+        fig,
+        title="图 C6  配装升级阶梯与四因子收益拆解（4 家代表性高难求解器 · 第 1 回 dp_optimal）",
+        subtitle="左/中：按玩家常见投入顺序逐级叠加食药、禁断、专家证与 1.75× 主手；右：无食药与满食药下开启专家证的金星率净提升对照",
+        footer="注：4 因子边际净提升基于 16 档配对差分计算；头部高难求解器在无食药吃紧时专家证（+15 CP 与专精技）增幅更大，全部 13 家明细见表 6.1。",
+        left_x=0.02,
+        title_y=0.985,
+        subtitle_y=0.938,
+        footer_y=0.014,
+    )
+    plt.tight_layout(rect=[0.0, 0.04, 1.0, 0.845])
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
@@ -1901,8 +2028,100 @@ def generate_markdown_report(
     lines.append("")
     lines.append(
         f"> 生成时间：{now_str} ｜ 计分规则：国服 7.55 真实计分（`official_cn_755_v1`）｜ "
-        f"任务集：`dataset/cosmic_missions_7x.json`（7 标准任务 + 3 三阶段超难，共 14 道配方）"
+        f"任务集：`dataset/cosmic_missions_7x.json`（7 标准任务 + 3 三阶段超难，共 14 道配方）｜ 装备档位：**{len(profiles)} 档**"
     )
+    lines.append("")
+
+    # Executive summary: plain, objective, reader-friendly key findings up front
+    lines.append("## 核心发现与结论梳理")
+    lines.append("")
+    p1_index_top = {
+        (r.profile, r.base_solver_id): r
+        for r in pass1_runs
+        if r.timing == "standard_live" and r.policy == "dp_optimal"
+    }
+    p2_index_top = {
+        (r.profile, r.base_solver_id): r
+        for r in pass2_runs
+        if r.timing == "standard_live" and r.policy == "native"
+    }
+    per_solver_factors = (factor_data or {}).get("per_solver") or {}
+
+    # 1) Core performance on primary_profile & top tier
+    prim_summary_pairs = sort_paired_by_score(
+        build_two_pass_rows(pass1_runs, pass2_runs, primary_profile, "standard_live"),
+        std_missions,
+        timed_missions,
+    )
+    top_p1_items: list[str] = []
+    for sid in ("icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl", "craftzero-192", "artisan-expert"):
+        r1 = p1_index_top.get((primary_profile, sid))
+        if r1 is None:
+            continue
+        s7 = aggregate_standard_7(r1, std_missions)
+        t3 = aggregate_timed_3(r1, timed_missions)
+        cov = f"（{s7.supported}/{s7.total}）" if s7.supported < s7.total else ""
+        top_p1_items.append(
+            f"`{solver_display_label(sid)}`{cov} 标准 {fmt_pct(s7.gold_rate)} / 超难 {fmt_num(t3.expected_score, 0)} 分"
+        )
+    if top_p1_items:
+        lines.append(
+            f"- **高区分度主档（`{primary_profile}` · {PROFILE_LABELS.get(primary_profile, primary_profile)}）**："
+            f"在第 1 回离线最优分配（`dp_optimal`）下，各代表求解器表现为：{'；'.join(top_p1_items)}。"
+        )
+
+    # 2) Pass 1 vs Pass 2 gap
+    if has_pass2:
+        gap_notes: list[str] = []
+        for check_prof, tag_zh in (("pen_fp_sp_175", "顶配 `pen_fp_sp_175`"), (primary_profile, f"主档 `{primary_profile}`")):
+            r1 = p1_index_top.get((check_prof, "icexiv-puct-20ms"))
+            r2 = p2_index_top.get((check_prof, "icexiv-puct-20ms"))
+            if r1 is not None and r2 is not None:
+                s7_1, t3_1 = aggregate_standard_7(r1, std_missions), aggregate_timed_3(r1, timed_missions)
+                s7_2, t3_2 = aggregate_standard_7(r2, std_missions), aggregate_timed_3(r2, timed_missions)
+                if t3_1.expected_score and t3_2.expected_score:
+                    ratio = t3_2.expected_score / t3_1.expected_score * 100.0
+                    gap_notes.append(
+                        f"{tag_zh}上 `icexiv PUCT 20ms` 在线实测标准 {fmt_pct(s7_2.gold_rate)}（理论 {fmt_pct(s7_1.gold_rate)}）、超难 {fmt_num(t3_2.expected_score, 0)} 分（达理论上限 {fmt_num(t3_1.expected_score, 0)} 的 {ratio:.1f}%）"
+                    )
+        if gap_notes:
+            lines.append(
+                f"- **第 2 回原生在线实测逼近度**：{'；'.join(gap_notes)}，且 4 组原生配置在全部 {len(profiles)} 档上保持 `0.000s` 超 GCD 折损。"
+            )
+
+    # 3) Cross-craft charge policy value
+    r_dp_ref = p1_index_top.get((primary_profile, "icexiv-puct-20ms"))
+    r_zr_ref = next(
+        (r for r in pass1_runs if r.profile == primary_profile and r.timing == "standard_live" and r.policy == "zero_duty" and r.base_solver_id == "icexiv-puct-20ms"),
+        None,
+    )
+    r_ev_ref = next(
+        (r for r in pass1_runs if r.profile == primary_profile and r.timing == "standard_live" and r.policy == "even_cap" and r.base_solver_id == "icexiv-puct-20ms"),
+        None,
+    )
+    if r_dp_ref and r_zr_ref and r_ev_ref:
+        s_dp, t_dp = aggregate_standard_7(r_dp_ref, std_missions), aggregate_timed_3(r_dp_ref, timed_missions)
+        s_zr, t_zr = aggregate_standard_7(r_zr_ref, std_missions), aggregate_timed_3(r_zr_ref, timed_missions)
+        s_ev, t_ev = aggregate_standard_7(r_ev_ref, std_missions), aggregate_timed_3(r_ev_ref, timed_missions)
+        lines.append(
+            f"- **跨炉充能分配的价值**：以主档 `icexiv PUCT 20ms` 为例，从禁用限定技能（`zero_duty`：{fmt_pct(s_zr.gold_rate)} / {fmt_num(t_zr.expected_score, 0)} 分）到均分上限（`even_cap`：{fmt_pct(s_ev.gold_rate)} / {fmt_num(t_ev.expected_score, 0)} 分）再到离线最优分配（`dp_optimal`：{fmt_pct(s_dp.gold_rate)} / {fmt_num(t_dp.expected_score, 0)} 分），跨炉充能调度在标准任务与三阶段超难上均带来稳定提升。"
+        )
+
+    # 4) 16-tier upgrade order & specialist x food_potion practical insight
+    if per_solver_factors:
+        rep_sids = [s for s in REPRESENTATIVE_EXPERT_SOLVERS if s in per_solver_factors]
+        if rep_sids:
+            m_g = _mean_opt([per_solver_factors[s]["main_effects"]["melded"]["gold_delta_pp"] for s in rep_sids])
+            f_g = _mean_opt([per_solver_factors[s]["main_effects"]["food_potion"]["gold_delta_pp"] for s in rep_sids])
+            s_g = _mean_opt([per_solver_factors[s]["main_effects"]["specialist"]["gold_delta_pp"] for s in rep_sids])
+            t_g = _mean_opt([per_solver_factors[s]["main_effects"]["tool_175"]["gold_delta_pp"] for s in rep_sids])
+            m_s = _mean_opt([per_solver_factors[s]["main_effects"]["melded"]["timed3_score_delta"] for s in rep_sids])
+            f_s = _mean_opt([per_solver_factors[s]["main_effects"]["food_potion"]["timed3_score_delta"] for s in rep_sids])
+            s_s = _mean_opt([per_solver_factors[s]["main_effects"]["specialist"]["timed3_score_delta"] for s in rep_sids])
+            t_s = _mean_opt([per_solver_factors[s]["main_effects"]["tool_175"]["timed3_score_delta"] for s in rep_sids])
+            lines.append(
+                f"- **16 档配装提升优先级（4 家代表性高难求解器均值）**：禁断（`{m_g:+.1f} pp` / `{m_s:+.0f}` 分）与食药（`{f_g:+.1f} pp` / `{f_s:+.0f}` 分）是最大的两项属性杠杆；其次为专家证（`{s_g:+.1f} pp` / `{s_s:+.0f}` 分）与 1.75× 主手（`{t_g:+.1f} pp` / `{t_s:+.0f}` 分，在三阶段超难上 1.75× 红球倍率收益高于专家证）。此外，在无食药吃紧档位开启专家证（+15 CP 与专精技能）的金星率增幅明显大于满食药高配档（详见图 C5 速查格与图 C6 阶梯图）。"
+            )
     lines.append("")
 
     # Section 1: Overview & methodology
@@ -2116,14 +2335,13 @@ def generate_markdown_report(
         lines.append(f"![图 C4 充能策略消融]({charts_rel_prefix}/fig_c4_policy_ablation.png)")
         lines.append("")
 
-    # Section 6: Gear profile scaling & 16-tier orthogonal factor effects
-    per_solver_factors = (factor_data or {}).get("per_solver") or {}
+    # Section 6: Gear profile lookup & 16-tier orthogonal factor effects
     has_sec6 = (len(profiles) >= 2 and bool(generated_charts.get("c5"))) or bool(per_solver_factors)
     if has_sec6:
-        lines.append(f"## 6. {len(profiles)} 档装备区分度与正交因子效应分析")
+        lines.append(f"## 6. {len(profiles)} 档配装速查与升级阶梯分析")
         lines.append("")
         if len(profiles) >= 2 and generated_charts.get("c5"):
-            lines.append(f"![图 C5 跨装备档位表现演变]({charts_rel_prefix}/fig_c5_gear_profile_scaling.png)")
+            lines.append(f"![图 C5 16 档 EXD 配装速查表]({charts_rel_prefix}/fig_c5_gear_lookup_4x4.png)")
             lines.append("")
         if per_solver_factors:
             lines.append("### 6.1 四因子正交边际净增益与 食药 × 专家 2×2 交互效应（第 1 回 `dp_optimal`）")
@@ -2152,7 +2370,7 @@ def generate_markdown_report(
                 )
             lines.append("")
             if generated_charts.get("c6"):
-                lines.append(f"![图 C6 正交因子效应与交互图]({charts_rel_prefix}/fig_c6_factor_effects.png)")
+                lines.append(f"![图 C6 配装升级阶梯与四因子收益拆解]({charts_rel_prefix}/fig_c6_upgrade_ladder.png)")
                 lines.append("")
 
     # Section 7 (or 6 when single-profile): Data files index & dynamically generated coverage notes
@@ -2218,7 +2436,8 @@ def generate_markdown_report(
     if per_solver_factors:
         table_names.append("cosmic_16tier_factor_effects.csv")
     for fname in table_names:
-        lines.append(f"  - `{tables_rel_prefix}/{fname}`")
+        lines.append(f"  - [`{fname}`]({tables_rel_prefix}/{fname})")
+    lines.append("- **关联报告**：常规 2.0–7.55 单炉 45 题评测见 [常规单炉评测报告](single-craft.md)。")
     lines.append("")
 
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2252,7 +2471,7 @@ def parse_args() -> argparse.Namespace:
         "--out-dir",
         type=Path,
         default=None,
-        help="Optional isolated output directory (writes cosmic_tables/, cosmic_charts/, COSMIC_MISSION_REPORT.md)",
+        help="Optional isolated output directory (writes cosmic_tables/, cosmic_charts/, cosmic-mission.md)",
     )
     return ap.parse_args()
 
@@ -2295,15 +2514,15 @@ def main() -> int:
         out_root = args.out_dir
         tables_dir = out_root / "cosmic_tables"
         charts_dir = out_root / "cosmic_charts"
-        report_path = out_root / "COSMIC_MISSION_REPORT.md"
+        report_path = out_root / "cosmic-mission.md"
         charts_rel_prefix = "cosmic_charts"
         tables_rel_prefix = "cosmic_tables"
     else:
         tables_dir = ROOT / "results/cosmic_tables"
         charts_dir = ROOT / "viz/cosmic_charts"
-        report_path = ROOT / "COSMIC_MISSION_REPORT.md"
-        charts_rel_prefix = "viz/cosmic_charts"
-        tables_rel_prefix = "results/cosmic_tables"
+        report_path = ROOT / "docs/reports/cosmic-mission.md"
+        charts_rel_prefix = "../../viz/cosmic_charts"
+        tables_rel_prefix = "../../results/cosmic_tables"
 
     csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
 
@@ -2347,21 +2566,23 @@ def main() -> int:
             std_missions,
             timed_missions,
         ),
-        "c5": plot_fig_c5_gear_profile_scaling(
-            charts_dir / "fig_c5_gear_profile_scaling.png",
+        "c5": plot_fig_c5_gear_lookup_4x4(
+            charts_dir / "fig_c5_gear_lookup_4x4.png",
             profiles,
             pass1_runs,
-            pass2_runs,
             std_missions,
             timed_missions,
         ),
-        "c6": plot_fig_c6_factor_effects(
-            charts_dir / "fig_c6_factor_effects.png",
+        "c6": plot_fig_c6_upgrade_ladder(
+            charts_dir / "fig_c6_upgrade_ladder.png",
+            pass1_runs,
+            std_missions,
+            timed_missions,
             factor_data,
         ),
     }
 
-    prepare_timeout_stats = collect_sweep_prepare_timeout_stats(args.dp_dir)
+    prepare_timeout_stats = collect_sweep_prepare_timeout_stats(dp_dir)
     generate_markdown_report(
         report_path=report_path,
         missions=missions,

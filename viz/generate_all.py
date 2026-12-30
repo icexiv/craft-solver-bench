@@ -6,7 +6,7 @@ FF14 2.x-7.x 全版本多算法评测可视化、统计检验、表格与报告�
 - 动态读取评测 JSON（支持三态 effective_status: supported / broken / unsupported、
   max_steps=250、max_steps_hits、统一局数与 SHA-256 域分离随机种子元数据）
 - 支持 --results-dir / --community-dir / --waterway-dir / --out-dir 命令行参数以便隔离测试
-- 输出 9 张高清 SVG + PNG、5 份 CSV 数据表、REPORT.md、离线看板 dashboard.html 与单文件 report.html
+- 输出 9 张高清 SVG + PNG、5 份 CSV 数据表、docs/reports/single-craft.md、离线看板 dashboard.html 与单文件 report.html
 """
 
 from __future__ import annotations
@@ -46,131 +46,53 @@ def check_rsvg_convert() -> str:
     )
     sys.exit(1)
 
-FONT_SANS = "'HarmonyOS Sans SC', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif"
-FONT_MONO = "'JetBrains Mono', 'DejaVu Sans Mono', 'HarmonyOS Sans SC', monospace"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import theme as VIZ_THEME
+
+FONT_SANS = VIZ_THEME.FONT_SANS_CSS
+FONT_MONO = VIZ_THEME.FONT_MONO_CSS
 
 BOOTSTRAP_B = 4000
 BOOTSTRAP_SEED = 20261227
 WILSON_Z = 1.959963984540054  # 95% two-sided normal quantile
 WATERWAY_RECIPE_ID = "dt_7_55_aqueduct_5star"
 
-# Unified editorial palette
-C_BG = "#FFFFFF"
-C_PLOT_BG = "#F8FAFC"
-C_BORDER = "#CBD5E1"
-C_GRID = "#E2E8F0"
-C_TEXT = "#0F172A"
-C_SUBTEXT = "#475569"
-C_MUTED = "#64748B"
-C_UNSUP_BG = "#F1F5F9"
-C_UNSUP_TEXT = "#94A3B8"
-C_BROKEN_BG = "#7F1D1D"
-C_BROKEN_LIGHT = "#FEE2E2"
-C_BROKEN_TEXT = "#991B1B"
+# Unified editorial palette imported from shared viz/theme.py
+C_BG = VIZ_THEME.C_BG
+C_PLOT_BG = VIZ_THEME.C_PLOT_BG
+C_BORDER = VIZ_THEME.C_BORDER
+C_GRID = VIZ_THEME.C_GRID
+C_TEXT = VIZ_THEME.C_TEXT
+C_SUBTEXT = VIZ_THEME.C_SUBTEXT
+C_MUTED = VIZ_THEME.C_MUTED
+C_UNSUP_BG = VIZ_THEME.C_UNSUP_BG
+C_UNSUP_TEXT = VIZ_THEME.C_UNSUP_TEXT
+C_BROKEN_BG = VIZ_THEME.C_BROKEN_BG
+C_BROKEN_LIGHT = VIZ_THEME.C_BROKEN_LIGHT
+C_BROKEN_TEXT = VIZ_THEME.C_BROKEN_TEXT
 
 FAMILIES: list[tuple[int, str, str, str]] = [
-    (1, "icexiv-craft 全系", "在线 RL / 混合搜索（原生 Rust）", "#0F4C81"),
-    (2, "现代随机与神经求解器", "CraftZero / Artisan / Craftimizer Step / RURI", "#DC2626"),
-    (3, "确定性静态宏求解器", "Raphael-RS / Craftimizer Macro / BestCraft DP / Crafty", "#4F46E5"),
-    (4, "历史版本求解器", "版本断崖对照（AdvancedTouch / Teamcraft / FCO / FFxivPythonCraft）", "#64748B"),
+    (1, "icexiv-craft 全系", "在线 RL / 混合搜索（原生 Rust）", VIZ_THEME.FAMILY_COLORS[1]),
+    (2, "现代随机与神经求解器", "CraftZero / Artisan / Craftimizer Step / RURI", VIZ_THEME.FAMILY_COLORS[2]),
+    (3, "确定性静态宏求解器", "Raphael-RS / Craftimizer Macro / BestCraft DP / Crafty", VIZ_THEME.FAMILY_COLORS[3]),
+    (4, "历史版本求解器", "版本断崖对照（AdvancedTouch / Teamcraft / FCO / FFxivPythonCraft）", VIZ_THEME.FAMILY_COLORS[4]),
 ]
 
 SOLVER_META: dict[str, dict[str, Any]] = {
-    "icexiv-sh-det-50ms": {
-        "label": "icexiv craft-rl-v1 (SH-Det 50ms)",
-        "short": "icexiv craft-rl-v1 (SH-Det 50ms)",
-        "compact": "icexiv craft-rl-v1 SH-Det 50ms",
-        "family": 1, "order": 10, "color": "#2563EB", "dash": "", "width": 2.6,
-    },
-    "icexiv-sh-det-20ms": {
-        "label": "icexiv craft-rl-v1 (SH-Det 20ms)",
-        "short": "icexiv craft-rl-v1 (SH-Det 20ms)",
-        "compact": "icexiv craft-rl-v1 SH-Det 20ms",
-        "family": 1, "order": 11, "color": "#60A5FA", "dash": "", "width": 2.4,
-    },
-    "icexiv-puct-20ms": {
-        "label": "icexiv craft-rl-v1 (PUCT 20ms)",
-        "short": "icexiv craft-rl-v1 (PUCT 20ms)",
-        "compact": "icexiv craft-rl-v1 PUCT 20ms",
-        "family": 1, "order": 12, "color": "#0891B2", "dash": "", "width": 3.0,
-    },
-    "icexiv-pure-rl": {
-        "label": "icexiv craft-rl-v1 (Pure RL)",
-        "short": "icexiv craft-rl-v1 (Pure RL)",
-        "compact": "icexiv craft-rl-v1 Pure RL",
-        "family": 1, "order": 13, "color": "#059669", "dash": "", "width": 2.7,
-    },
-    "icexiv-heuristic-20ms": {
-        "label": "icexiv-craft (Heuristic MCTS 20ms)",
-        "short": "icexiv Heuristic 20ms",
-        "compact": "icexiv Heuristic 20ms",
-        "family": 1, "order": 14, "color": "#14B8A6", "dash": "6,3", "width": 2.2,
-    },
-    "craftzero-192": {
-        "short": "CraftZero 192", "compact": "CraftZero 192",
-        "family": 2, "order": 20, "color": "#DC2626", "dash": "", "width": 3.0,
-    },
-    "artisan-expert": {
-        "short": "Artisan Expert", "compact": "Artisan Expert",
-        "family": 2, "order": 21, "color": "#EA580C", "dash": "", "width": 2.6,
-    },
-    "artisan-standard": {
-        "short": "Artisan Standard", "compact": "Artisan Standard",
-        "family": 2, "order": 22, "color": "#D97706", "dash": "", "width": 2.5,
-    },
-    "craftimizer-step-50ms": {
-        "short": "Craftimizer Step 50ms", "compact": "Craftimizer Step",
-        "family": 2, "order": 23, "color": "#9333EA", "dash": "", "width": 2.4,
-    },
-    "ruri-cs-search": {
-        "short": "RURI C# Search", "compact": "RURI C# Search",
-        "family": 2, "order": 24, "color": "#DB2777", "dash": "", "width": 2.3,
-    },
-    "ruri-g1-onnx": {
-        "short": "RURI G1 ONNX", "compact": "RURI G1 ONNX",
-        "family": 2, "order": 25, "color": "#F472B6", "dash": "4,3", "width": 2.1,
-    },
-    "raphael-optimal": {
-        "short": "Raphael-RS Optimal", "compact": "Raphael Optimal",
-        "family": 3, "order": 30, "color": "#4F46E5", "dash": "7,3", "width": 2.5,
-    },
-    "raphael-backload": {
-        "short": "Raphael-RS Backload", "compact": "Raphael Backload",
-        "family": 3, "order": 31, "color": "#818CF8", "dash": "4,3", "width": 2.2,
-    },
-    "craftimizer-macro": {
-        "short": "Craftimizer Macro", "compact": "Craftimizer Macro",
-        "family": 3, "order": 32, "color": "#8B5CF6", "dash": "3,3", "width": 2.3,
-    },
-    "bestcraft-dp": {
-        "short": "BestCraft DP", "compact": "BestCraft DP",
-        "family": 3, "order": 33, "color": "#B45309", "dash": "7,3", "width": 2.4,
-    },
-    "crafty": {
-        "short": "Crafty MCTS", "compact": "Crafty MCTS",
-        "family": 3, "order": 34, "color": "#65A30D", "dash": "5,3", "width": 2.2,
-    },
-    "advancedtouch": {
-        "short": "AdvancedTouch (<=6.4)", "compact": "AdvTouch",
-        "family": 4, "order": 40, "color": "#475569", "dash": "", "width": 2.2,
-    },
-    "teamcraft": {
-        "short": "Teamcraft (<=6.0)", "compact": "Teamcraft",
-        "family": 4, "order": 41, "color": "#854D0E", "dash": "5,3", "width": 2.1,
-    },
-    "fco": {
-        "short": "FCO (<=5.21)", "compact": "FCO",
-        "family": 4, "order": 42, "color": "#78716C", "dash": "3,3", "width": 2.0,
-    },
-    "ffxiv-python-craft": {
-        "short": "FFxivPythonCraft (5.3-5.4)", "compact": "PyCraft",
-        "family": 4, "order": 43, "color": "#881337", "dash": "", "width": 2.3,
-    },
+    sid: {
+        "label": info["full_label"],
+        "short": info["full_label"] if info["family"] == 1 and sid != "icexiv-heuristic-20ms" else info["label"],
+        "compact": info["compact"],
+        "family": info["family"],
+        "order": info["order"],
+        "color": info["color"],
+        "dash": info["dash"],
+        "width": info["width"],
+    }
+    for sid, info in VIZ_THEME.SOLVER_PALETTE.items()
 }
 
-FALLBACK_COLORS = [
-    "#1D4ED8", "#047857", "#B91C1C", "#7E22CE", "#0369A1", "#C2410C", "#4338CA", "#3F6212"
-]
+FALLBACK_COLORS = list(VIZ_THEME.FALLBACK_COLORS)
 
 PAIRED_COMPARE_LIST: list[tuple[str, str]] = [
     ("icexiv-sh-det-50ms", "craftzero-192"),
@@ -256,7 +178,7 @@ class OutputPaths:
         if out_dir is not None:
             self.charts_dir = out_dir / "charts"
             self.tables_dir = out_dir / "tables"
-            self.report_path = out_dir / "REPORT.md"
+            self.report_path = out_dir / "single-craft.md"
             self.dashboard_path = out_dir / "dashboard.html"
             self.mobile_report_path = out_dir / "report.html"
             self.rel_charts = "charts"
@@ -266,13 +188,13 @@ class OutputPaths:
         else:
             self.charts_dir = ROOT / "viz/charts"
             self.tables_dir = ROOT / "results/tables"
-            self.report_path = ROOT / "REPORT.md"
+            self.report_path = ROOT / "docs/reports/single-craft.md"
             self.dashboard_path = ROOT / "viz/dashboard.html"
             self.mobile_report_path = ROOT / "viz/report.html"
-            self.rel_charts = "viz/charts"
-            self.rel_tables = "results/tables"
-            self.rel_dashboard = "viz/dashboard.html"
-            self.rel_report_html = "viz/report.html"
+            self.rel_charts = "../../viz/charts"
+            self.rel_tables = "../../results/tables"
+            self.rel_dashboard = "../../viz/dashboard.html"
+            self.rel_report_html = "../../viz/report.html"
 
 
 # =============================================================================
@@ -1837,7 +1759,8 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
         if i % 2 == 1:
             svg.rect(x0 + i * step1, py1, step1, ph1, fill="#F1F5F9", opacity=0.55)
     draw_linear_y_axis(svg, x0, py1, plot_w, ph1, [0, 25, 50, 75, 100], 0, 104, suffix="%", title="目标达标率 (%)")
-    svg.rect(x0, py1, plot_w, ph1, fill="none", stroke=C_BORDER, stroke_width=1.1)
+    svg.line(x0, py1, x0, py1 + ph1, stroke=C_BORDER, stroke_width=1.1)
+    svg.line(x0, py1 + ph1, x0 + plot_w, py1 + ph1, stroke=C_BORDER, stroke_width=1.1)
 
     for i, (l1, l2, pred) in enumerate(NORMAL_BUCKETS):
         cnt = sum(1 for r in recipes if pred(r))
@@ -1957,7 +1880,8 @@ def build_fig1_hero(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]]
         svg.text(0.5 * (gx1 + gx2), py2 - 11.2, glbl, size=10.2, weight="bold", fill=fg, anchor="middle")
 
     draw_linear_y_axis(svg, x0, py2, plot_w, ph2, [0, 25, 50, 75, 100], 0, 104, suffix="%", title="高难达标率 (%)")
-    svg.rect(x0, py2, plot_w, ph2, fill="none", stroke=C_BORDER, stroke_width=1.1)
+    svg.line(x0, py2, x0, py2 + ph2, stroke=C_BORDER, stroke_width=1.1)
+    svg.line(x0, py2 + ph2, x0 + plot_w, py2 + ph2, stroke=C_BORDER, stroke_width=1.1)
 
     for i, st in enumerate(EXPERT_STAGES):
         cnt = sum(1 for r in recipes if st["pred"](r))
@@ -2114,7 +2038,7 @@ def build_fig2_strip_matrix(recipes: list[dict[str, Any]], solvers: list[dict[st
         '</pattern>'
     )
 
-    svg.text(30, 36, f"全量 {n_sol} 个求解器 × {n_rec} 道配方支持与达标全景矩阵（2.0 → 7.55）", size=20.5, weight="bold", fill=C_TEXT)
+    svg.text(30, 36, f"全量 {n_sol} 个求解器 × {n_rec} 道配方支持与达标矩阵（2.0 → 7.55）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         30, 58,
         f"三态区分：彩色格 = 有效支持（按达标率着色）｜ 暗红斜纹 B = 静默失效（broken，如 BestCraft DP 7.x 0 进展宏）｜ 浅灰斜纹 = 明确不支持",
@@ -2440,11 +2364,11 @@ def build_fig3_expert_triple(
         sh_s = by_id["icexiv-sh-det-50ms"]["stats"]
         sh2_s = by_id["icexiv-sh-det-20ms"]["stats"]
         ip_s = by_id["icexiv-puct-20ms"]["stats"]
-        head_title = "1. 头部高难表现与轻量内存优势"
+        head_title = "1. 头部高难达标率与内存开销"
         if sh50_cz_all and sh50_cz_all.get("significant_holm"):
-            head_title = "1. icexiv craft-rl-v1 搜索档领先（全集 Holm 显著）"
+            head_title = "1. 头部高难达标率与显著性检验"
         elif sh50_cz_exp and not sh50_cz_exp.get("significant_holm"):
-            head_title = "1. 高难第一梯队（Holm 校正后统计接近）"
+            head_title = "1. 头部高难第一梯队（Holm 校正后统计接近）"
         stat_line = f"三档高难均在 94.9%–96.1%，全集累计触顶 {rmeta['total_max_steps_hits']} 次。"
         if sh50_cz_exp and sh20_cz_exp and sh50_cz_exp["diff_pp"] is not None:
             stat_line = (
@@ -2465,7 +2389,7 @@ def build_fig3_expert_triple(
     if ra and cm:
         bullets.append((
             "#DC2626",
-            "2. 静态宏与 Craftimizer 在水道「伪完工」",
+            "2. 静态宏与 Craftimizer 在水道高完工低达标",
             [
                 f"Raphael-RS 完工 {ra[0]:.1f}% 但品质仅 {ra[1]:.1f}%，达标 {ra[2]:.1f}%；",
                 f"Craftimizer Step 完工 {cm[0]:.1f}%、品质 {cm[1]:.1f}%，达标 {cm[2]:.1f}%。",
@@ -2486,13 +2410,12 @@ def build_fig3_expert_triple(
         pr_s = by_id["icexiv-pure-rl"]["stats"]
         cz_s = by_id["craftzero-192"]["stats"]
         if pr_s["mean_utility"] is not None and cz_s["mean_utility"] is not None:
-            cmp_word = "领先" if pr_s["mean_utility"] >= cz_s["mean_utility"] else "对比"
             bullets.append((
-                "#0F4C81",
+                "#1D4ED8",
                 "4. 按品质规则综合得分（mean_utility，详见图 9）",
                 [
                     f"craft-rl-v1 Pure RL 全集 {pr_s['mean_utility']*100:.1f}% / 高难 {pr_s['expert_utility']*100:.1f}%，",
-                    f"{cmp_word} 4T CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
+                    f"对比 4T CraftZero 192（全集 {cz_s['mean_utility']*100:.1f}% / 高难 {cz_s['expert_utility']*100:.1f}%）。",
                 ],
             ))
 
@@ -2534,7 +2457,8 @@ def draw_11_milestone_backdrop(
         elif i % 2 == 1:
             svg.rect(x0 + i * step, y0, step, h, fill="#F1F5F9", opacity=0.45)
 
-    svg.rect(x0, y0, w, h, fill="none", stroke=C_BORDER, stroke_width=1.1)
+    svg.line(x0, y0, x0, y0 + h, stroke=C_BORDER, stroke_width=1.1)
+    svg.line(x0, y0 + h, x0 + w, y0 + h, stroke=C_BORDER, stroke_width=1.1)
 
     if show_x_labels:
         for i, zd in enumerate(ZONE_DEFS):
@@ -2562,10 +2486,14 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
     W, H = 1440.0, 680.0
     svg = SvgCanvas(W, H)
 
+    by_rep = {s["id"]: s for s in rep}
+    cz_rss_s = fmt_rss_short(by_rep["craftzero-192"]["stats"]["peak_rss_mib_max"]) if "craftzero-192" in by_rep else "GiB 级"
+    bc_rss_s = fmt_rss_short(by_rep["bestcraft-dp"]["stats"]["peak_rss_mib_max"]) if "bestcraft-dp" in by_rep else ""
+    rss_note = f"CraftZero 192 峰值 {cz_rss_s}" + (f"、BestCraft DP {bc_rss_s}" if bc_rss_s else "") + "，icexiv craft-rl-v1 系列全程低于 16 MiB"
     svg.text(36, 38, f"系统资源对比（一）：{len(ZONE_DEFS)} 版本里程碑峰值内存占用 RSS（对数纵轴）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
-        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取最大峰值 RSS（精选 {len(rep)} 条代表曲线）；CraftZero 与 Raphael-RS 达 GiB 级，icexiv craft-rl-v1 系列全程低于 16 MiB",
+        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取最大峰值 RSS（精选 {len(rep)} 条代表曲线）；{rss_note}",
         size=12.0, fill=C_SUBTEXT,
     )
 
@@ -2814,16 +2742,34 @@ def heatmap_color(pct: float) -> tuple[str, str]:
     return "#059669", "#FFFFFF"
 
 
-def build_fig6_heatmap_pareto(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]], out: OutputPaths) -> None:
+def build_fig6_zone_heatmap(recipes: list[dict[str, Any]], solvers: list[dict[str, Any]], out: OutputPaths) -> None:
     n_rows = len(solvers)
     n_exp = sum(1 for r in recipes if r["is_expert"])
+    n_nor = len(recipes) - n_exp
+    # Order columns cleanly: Normal zones first (left), Expert zones second (right)
+    nor_zones = [zd for zd in ZONE_DEFS if not zd["highlight"]]
+    exp_zones = [zd for zd in ZONE_DEFS if zd["highlight"]]
+    ordered_zones = nor_zones + exp_zones
+    n_nor_z = len(nor_zones)
+    n_exp_z = len(exp_zones)
+
     fam_gaps_6 = len({s["family"] for s in solvers}) - 1
-    fam_gap_6_px = 8.0
-    row_h = max(26.0, min(29.0, 560.0 / max(1, n_rows)))
+    fam_gap_6_px = 9.0
+    row_h = 28.0
     hm_body_h = n_rows * row_h + fam_gaps_6 * fam_gap_6_px
 
-    W = 1560.0
-    H = max(770.0, 168.0 + hm_body_h + 86.0)
+    hm_label_w = 258.0
+    hm_x0 = 32.0 + hm_label_w
+    col_w = 82.0
+    group_gap = 12.0
+    hm_w = col_w * len(ordered_zones) + (group_gap if (n_nor_z > 0 and n_exp_z > 0) else 0.0)
+    hm_y0 = 152.0
+    W = hm_x0 + hm_w + 32.0
+    H = hm_y0 + hm_body_h + 76.0
+
+    def col_x(ci: int) -> float:
+        return hm_x0 + ci * col_w + (group_gap if (n_nor_z > 0 and ci >= n_nor_z) else 0.0)
+
     svg = SvgCanvas(W, H)
     svg.add_def(
         '<pattern id="hm-broken" width="6" height="6" patternTransform="rotate(-45 0 0)" patternUnits="userSpaceOnUse">'
@@ -2832,62 +2778,70 @@ def build_fig6_heatmap_pareto(recipes: list[dict[str, Any]], solvers: list[dict[
         '</pattern>'
     )
 
-    svg.text(30, 36, f"分版本/高难区间数值热力图与峰值内存 Pareto 前沿（全量 {n_rows} 个求解器）", size=20.5, weight="bold", fill=C_TEXT)
+    svg.text(32, 36, f"分版本与高难区间目标达标率热力图（全量 {n_rows} 个求解器 × {len(ordered_zones)} 分区）", size=20.0, weight="bold", fill=C_TEXT)
     svg.text(
-        30, 58,
-        f"左：全部求解器 × {len(ZONE_DEFS)} 分区目标达标率（灰底 — 为不支持，红斜纹 B 为静默失效）；右：{n_exp} 道高难达标率（含 95% CI 误差棒）vs 峰值内存",
-        size=11.6, fill=C_SUBTEXT,
+        32, 58,
+        f"左侧 {n_nor_z} 个常规/秘籍版本段（{n_nor} 道），右侧 {n_exp_z} 个专家高难区（{n_exp} 道）；灰底 — 为不支持，红斜纹 B 为 0 进展静默失效（资源 Pareto 前沿见图 7）",
+        size=11.4, fill=C_SUBTEXT,
     )
 
-    hm_label_w = 244.0
-    hm_x0 = 30.0 + hm_label_w
-    col_w = 50.0
-    hm_w = col_w * len(ZONE_DEFS)
-    hm_y0 = 132.0
+    # Top grouping banners: Normal (left) vs Expert (right), strictly disjoint
+    if n_nor_z > 0:
+        gx1 = col_x(0) + 1.5
+        gx2 = col_x(n_nor_z - 1) + col_w - 1.5
+        svg.rect(gx1, hm_y0 - 60.0, gx2 - gx1, 21.0, fill="#F1F5F9", stroke="#CBD5E1", stroke_width=0.9, rx=3.5)
+        svg.text(0.5 * (gx1 + gx2), hm_y0 - 45.8, f"常规与秘籍配方（{n_nor} 道 · {n_nor_z} 个版本段）", size=10.6, weight="bold", fill=C_TEXT, anchor="middle")
+    if n_exp_z > 0:
+        gx1 = col_x(n_nor_z) + 1.5
+        gx2 = col_x(len(ordered_zones) - 1) + col_w - 1.5
+        svg.rect(gx1, hm_y0 - 60.0, gx2 - gx1, 21.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.9, rx=3.5)
+        svg.text(0.5 * (gx1 + gx2), hm_y0 - 45.8, f"专家高难配方（{n_exp} 道 · {n_exp_z} 个高难区）", size=10.6, weight="bold", fill="#9A3412", anchor="middle")
 
-    svg.text(30, 88, f"{len(ZONE_DEFS)} 分区目标达标率 (%)", size=13.4, weight="bold", fill=C_TEXT)
+    svg.text(32.0, hm_y0 - 12.0, "求解器（按家族分组）", size=11.0, weight="bold", fill=C_SUBTEXT)
 
-    for ci, zd in enumerate(ZONE_DEFS):
-        cx = hm_x0 + ci * col_w + col_w / 2.0
+    for ci, zd in enumerate(ordered_zones):
+        x_col = col_x(ci)
+        cx = x_col + col_w / 2.0
+        cnt = sum(1 for r in recipes if recipe_zone_key(r) == zd["key"])
         if zd["highlight"]:
-            svg.rect(hm_x0 + ci * col_w + 1.5, hm_y0 - 32.0, col_w - 3.0, 28.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.8, rx=3.0)
-        svg.text(cx, hm_y0 - 19.0, zd["line1"], size=9.8, weight="bold", fill="#9A3412" if zd["highlight"] else C_TEXT, anchor="middle", font=FONT_MONO)
-        svg.text(cx, hm_y0 - 7.5, zd["line2"], size=9.2, fill="#B45309" if zd["highlight"] else C_SUBTEXT, anchor="middle")
+            svg.rect(x_col + 1.5, hm_y0 - 34.0, col_w - 3.0, 29.0, fill="#FFF7ED", stroke="#FDBA74", stroke_width=0.8, rx=3.0)
+        svg.text(cx, hm_y0 - 20.5, zd["line1"], size=10.2, weight="bold", fill="#9A3412" if zd["highlight"] else C_TEXT, anchor="middle", font=FONT_MONO)
+        svg.text(cx, hm_y0 - 8.5, f"{zd['line2']} ({cnt})", size=9.2, fill="#B45309" if zd["highlight"] else C_SUBTEXT, anchor="middle")
 
     fam_color_map = {fid: col for fid, _, _, col in FAMILIES}
     prev_fam = None
     cur_ry = hm_y0
-    for ri, s in enumerate(solvers):
+    for s in solvers:
         if prev_fam is not None and s["family"] != prev_fam:
             sep_y = cur_ry + fam_gap_6_px / 2.0
-            svg.line(24.0, sep_y, hm_x0 + hm_w, sep_y, stroke="#94A3B8", stroke_width=1.2)
+            svg.line(26.0, sep_y, hm_x0 + hm_w, sep_y, stroke="#94A3B8", stroke_width=1.15)
             cur_ry += fam_gap_6_px
         prev_fam = s["family"]
         ry = cur_ry
 
-        svg.rect(24.0, ry + 3.0, 3.5, row_h - 6.0, fill=fam_color_map[s["family"]], rx=1.5)
-        svg.circle(38.0, ry + row_h / 2.0, 4.0, fill=s["color"])
-        svg.text(49.0, ry + row_h / 2.0 + 3.8, s["short"], size=10.0, fill=C_TEXT, weight="bold" if (s["family"] == 1 or s["id"] == "craftzero-192") else "normal")
+        svg.rect(26.0, ry + 3.0, 3.8, row_h - 6.0, fill=fam_color_map[s["family"]], rx=1.5)
+        svg.circle(40.0, ry + row_h / 2.0, 4.0, fill=s["color"])
+        svg.text(51.0, ry + row_h / 2.0 + 4.0, s["short"], size=10.6, fill=C_TEXT, weight="bold" if (s["family"] == 1 or s["id"] == "craftzero-192") else "normal")
 
-        for ci, zd in enumerate(ZONE_DEFS):
-            cx = hm_x0 + ci * col_w
+        for ci, zd in enumerate(ordered_zones):
+            cx = col_x(ci)
             zs = s["zones"][zd["key"]]
             if zs["supported"] == 0 or zs["target_success"] is None:
-                svg.rect(cx + 1.0, ry + 1.0, col_w - 2.0, row_h - 2.0, fill=C_UNSUP_BG, rx=2.5)
-                svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.6, "—", size=11.0, fill=C_UNSUP_TEXT, anchor="middle")
+                svg.rect(cx + 1.5, ry + 1.5, col_w - 3.0, row_h - 3.0, fill=C_UNSUP_BG, rx=3.0)
+                svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.8, "—", size=11.0, fill=C_UNSUP_TEXT, anchor="middle")
             elif zs["broken"] == zs["supported"]:
-                svg.rect(cx + 1.0, ry + 1.0, col_w - 2.0, row_h - 2.0, fill="url(#hm-broken)", stroke="#991B1B", stroke_width=0.8, rx=2.5)
+                svg.rect(cx + 1.5, ry + 1.5, col_w - 3.0, row_h - 3.0, fill="url(#hm-broken)", stroke="#991B1B", stroke_width=0.85, rx=3.0)
                 if zs["supported"] < zs["total"]:
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 0.2, "失效 B", size=8.6, fill="#991B1B", weight="bold", anchor="middle")
-                    svg.text(cx + col_w / 2.0, ry + row_h - 2.8, f"({zs['supported']}/{zs['total']})", size=7.4, fill="#991B1B", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 0.2, "失效 B", size=9.0, fill="#991B1B", weight="bold", anchor="middle")
+                    svg.text(cx + col_w / 2.0, ry + row_h - 3.0, f"({zs['supported']}/{zs['total']})", size=7.8, fill="#991B1B", anchor="middle", font=FONT_MONO)
                 else:
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.6, "失效 B", size=9.2, fill="#991B1B", weight="bold", anchor="middle")
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.8, "失效 B", size=9.6, fill="#991B1B", weight="bold", anchor="middle")
             else:
                 pct = zs["target_success"] * 100.0
                 bg, fg = heatmap_color(pct)
-                svg.rect(cx + 1.0, ry + 1.0, col_w - 2.0, row_h - 2.0, fill=bg, rx=2.5)
+                svg.rect(cx + 1.5, ry + 1.5, col_w - 3.0, row_h - 3.0, fill=bg, rx=3.0)
                 partial = zs["supported"] < zs["total"] or zs["broken"] > 0
-                val_txt = f"{pct:.1f}"
+                val_txt = f"{pct:.1f}%"
                 if partial:
                     if zs["broken"] > 0 and zs["supported"] < zs["total"]:
                         sub_txt = f"{zs['supported']}/{zs['total']}·{zs['broken']}B"
@@ -2895,145 +2849,38 @@ def build_fig6_heatmap_pareto(recipes: list[dict[str, Any]], solvers: list[dict[
                         sub_txt = f"{zs['broken']}B"
                     else:
                         sub_txt = f"{zs['supported']}/{zs['total']}"
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 0.5, val_txt, size=9.5, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
-                    svg.text(cx + col_w / 2.0, ry + row_h - 2.8, sub_txt, size=7.4, fill=fg, anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 0.5, val_txt, size=9.8, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h - 2.8, sub_txt, size=7.6, fill=fg, anchor="middle", font=FONT_MONO)
                 else:
-                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 3.8, val_txt, size=9.6, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
+                    svg.text(cx + col_w / 2.0, ry + row_h / 2.0 + 4.0, val_txt, size=10.2, fill=fg, weight="bold", anchor="middle", font=FONT_MONO)
         cur_ry += row_h
 
-    cb_y = hm_y0 + hm_body_h + 20.0
-    svg.text(hm_x0, cb_y + 11.0, "配色：", size=10.0, fill=C_SUBTEXT)
-    cb_x = hm_x0 + 42.0
+    # Vertical separator cleanly placed in the center of group_gap between Normal and Expert zones
+    if n_nor_z > 0 and n_exp_z > 0:
+        vx = hm_x0 + n_nor_z * col_w + group_gap / 2.0
+        svg.line(vx, hm_y0 - 60.0, vx, hm_y0 + hm_body_h, stroke="#64748B", stroke_width=1.25, dash="4,3", opacity=0.75)
+
+    cb_y = hm_y0 + hm_body_h + 22.0
+    svg.text(hm_x0, cb_y + 11.5, "配色与状态：", size=10.4, weight="bold", fill=C_SUBTEXT)
+    cb_x = hm_x0 + 76.0
     for i, pct in enumerate([0, 20, 40, 60, 80, 95, 100]):
         bg, fg = heatmap_color(float(pct))
-        svg.rect(cb_x + i * 35.0, cb_y, 33.0, 15.0, fill=bg, rx=2.5)
-        svg.text(cb_x + i * 35.0 + 16.5, cb_y + 11.0, f"{pct}%", size=8.4, fill=fg, anchor="middle", font=FONT_MONO)
-    brk_x = cb_x + 7 * 35.0 + 10.0
-    svg.rect(brk_x, cb_y, 58.0, 15.0, fill="url(#hm-broken)", stroke="#991B1B", stroke_width=0.8, rx=2.5)
-    svg.text(brk_x + 29.0, cb_y + 11.0, "失效 B", size=8.6, fill="#991B1B", weight="bold", anchor="middle")
-    uns_x = brk_x + 66.0
-    svg.rect(uns_x, cb_y, 56.0, 15.0, fill=C_UNSUP_BG, stroke=C_BORDER, stroke_width=0.8, rx=2.5)
-    svg.text(uns_x + 28.0, cb_y + 11.0, "— 不支持", size=8.6, fill=C_UNSUP_TEXT, anchor="middle")
+        svg.rect(cb_x + i * 44.0, cb_y, 41.0, 16.0, fill=bg, rx=2.5)
+        svg.text(cb_x + i * 44.0 + 20.5, cb_y + 11.5, f"{pct}%", size=9.0, fill=fg, anchor="middle", font=FONT_MONO)
+    brk_x = cb_x + 7 * 44.0 + 14.0
+    svg.rect(brk_x, cb_y, 72.0, 16.0, fill="url(#hm-broken)", stroke="#991B1B", stroke_width=0.85, rx=2.5)
+    svg.text(brk_x + 36.0, cb_y + 11.5, "失效 B", size=9.0, fill="#991B1B", weight="bold", anchor="middle")
+    uns_x = brk_x + 82.0
+    svg.rect(uns_x, cb_y, 72.0, 16.0, fill=C_UNSUP_BG, stroke=C_BORDER, stroke_width=0.85, rx=2.5)
+    svg.text(uns_x + 36.0, cb_y + 11.5, "— 不支持", size=9.0, fill=C_UNSUP_TEXT, anchor="middle")
 
-    # ---- RIGHT PANEL: PARETO SCATTER WITH 95% CI ----
-    px0 = hm_x0 + hm_w + 72.0
-    pw = W - px0 - 30.0
-    py0 = hm_y0
-    ph = hm_body_h
-
-    svg.text(px0, 88, f"高难达标率 vs 峰值内存（带 95% CI 误差棒）", size=13.4, weight="bold", fill=C_TEXT)
-    svg.text(px0, 107, f"左上角更优；实心={n_exp}/{n_exp} 全高难有效支持（无 broken），虚线框=部分支持或含 broken", size=9.8, fill=C_SUBTEXT)
-
-    exp_solvers = [
-        s for s in solvers
-        if s["stats"]["expert_supported"] > 0
-        and s["stats"]["expert_target_success"] is not None
-        and s["stats"]["peak_rss_mib_max"] is not None
-        and s["stats"]["peak_rss_mib_max"] > 0
-    ]
-
-    max_rss = max((s["stats"]["peak_rss_mib_max"] for s in exp_solvers), default=4096.0)
-    x_min_val = 2.0
-    x_max_val = 4096.0
-    while x_max_val < max_rss * 1.35:
-        x_max_val *= 2.0
-    lx_min, lx_max = math.log10(x_min_val), math.log10(x_max_val)
-
-    def px_of(rss: float) -> float:
-        return px0 + ((math.log10(max(x_min_val, rss)) - lx_min) / (lx_max - lx_min)) * pw
-
-    def py_of(pct: float) -> float:
-        return py0 + ph - ((pct + 9.0) / 115.0) * ph
-
-    svg.rect(px0, py0, pw, ph, fill=C_PLOT_BG, stroke=C_BORDER, stroke_width=1.1)
-
-    for yv in [0, 20, 40, 60, 80, 100]:
-        yy = py_of(yv)
-        svg.line(px0, yy, px0 + pw, yy, stroke=C_GRID, stroke_width=1.0)
-        svg.text(px0 - 8.0, yy + 3.8, f"{yv}%", size=10.0, fill=C_SUBTEXT, anchor="end", font=FONT_MONO)
-
-    for xv, xlbl in [(4, "4M"), (16, "16M"), (64, "64M"), (256, "256M"), (1024, "1G"), (4096, "4G"), (8192, "8G"), (16384, "16G")]:
-        if xv > x_max_val * 1.01:
-            continue
-        xx = px_of(xv)
-        svg.line(xx, py0, xx, py0 + ph, stroke=C_GRID, stroke_width=1.0)
-        svg.text(xx, py0 + ph + 17.0, xlbl, size=10.0, fill=C_SUBTEXT, anchor="middle", font=FONT_MONO)
-
-    svg.text(px0 + pw / 2.0, py0 + ph + 36.0, "峰值内存 RSS（MiB / GiB，对数横轴）", size=11.0, weight="bold", fill=C_TEXT, anchor="middle")
-    svg.text(px0 - 44.0, py0 + ph / 2.0, f"{n_exp} 道高难配方达标率 (%)", size=11.0, weight="bold", fill=C_TEXT, anchor="middle", rotate=-90)
-
-    svg.rect(px0 + 8.0, py0 + 8.0, 130.0, 20.0, fill="#ECFDF5", stroke="#6EE7B7", stroke_width=0.9, rx=3.5)
-    svg.text(px0 + 73.0, py0 + 21.5, "↖ 低内存 · 高达标前沿", size=9.6, fill="#047857", weight="bold", anchor="middle")
-
-    full_exp = [s for s in exp_solvers if s["stats"]["expert_effective_supported"] == s["stats"]["expert_total"]]
-    full_exp.sort(key=lambda s: (s["stats"]["peak_rss_mib_max"], -(s["stats"]["expert_target_success"] or 0.0)))
-    frontier: list[dict[str, Any]] = []
-    best_y = -1.0
-    for s in full_exp:
-        ey = s["stats"]["expert_target_success"] * 100.0
-        if ey > best_y + 1e-6:
-            frontier.append(s)
-            best_y = ey
-    frontier_segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
-    if len(frontier) >= 2:
-        fpts = [(px_of(s["stats"]["peak_rss_mib_max"]), py_of(s["stats"]["expert_target_success"] * 100.0)) for s in frontier]
-        svg.polyline(fpts, stroke="#059669", stroke_width=1.8, dash="6,3", opacity=0.80)
-        frontier_segs = [(fpts[i], fpts[i + 1]) for i in range(len(fpts) - 1)]
-
-    bubbles: list[dict[str, Any]] = []
-    for s in exp_solvers:
-        rss = float(s["stats"]["peak_rss_mib_max"])
-        ey = float(s["stats"]["expert_target_success"]) * 100.0
-        lat = float(s["stats"]["mean_latency_ms"] or 0.01)
-        r = max(5.6, min(15.5, 5.6 + 2.3 * math.log10(max(0.0, lat) + 1.0)))
-        full = s["stats"]["expert_effective_supported"] == s["stats"]["expert_total"]
-        cov_tag = "" if full else f" ({s['stats']['expert_effective_supported']}/{s['stats']['expert_total']})"
-        cx = px_of(rss)
-        cy = py_of(ey)
-        ci = s["stats"]["expert_target_ci"]
-        y_ci_hi = y_ci_lo = None
-        if ci is not None and ci[1] - ci[0] > 1e-4:
-            ylo = py_of(ci[0] * 100.0)
-            yhi = py_of(ci[1] * 100.0)
-            y_ci_hi, y_ci_lo = yhi, ylo
-            svg.line(cx, yhi, cx, ylo, stroke=s["color"], stroke_width=1.4, opacity=0.55)
-            svg.line(cx - 3.5, yhi, cx + 3.5, yhi, stroke=s["color"], stroke_width=1.3, opacity=0.55)
-            svg.line(cx - 3.5, ylo, cx + 3.5, ylo, stroke=s["color"], stroke_width=1.3, opacity=0.55)
-        bubbles.append({
-            "s": s, "cx": cx, "cy": cy, "r": r, "full": full, "ey": ey,
-            "color": s["color"], "label": f"{s['compact']}{cov_tag}",
-            "y_ci_hi": y_ci_hi, "y_ci_lo": y_ci_lo,
-        })
-
-    for b in sorted(bubbles, key=lambda x: -x["r"]):
-        s = b["s"]
-        if b["full"]:
-            svg.circle(b["cx"], b["cy"], b["r"], fill=s["color"], stroke="#FFFFFF", stroke_width=1.5, fill_opacity=0.84)
-        else:
-            svg.circle(b["cx"], b["cy"], b["r"], fill="#FFFFFF", stroke=s["color"], stroke_width=1.9, fill_opacity=0.92, dash="3,2")
-            svg.circle(b["cx"], b["cy"], 2.6, fill=s["color"])
-
-    place_scatter_labels(
-        svg, bubbles, px0=px0, py0=py0, pw=pw, ph=ph,
-        obstacles=[(px0 + 6.0, py0 + 6.0, px0 + 142.0, py0 + 32.0)],
-        polyline_obstacles=frontier_segs,
-        font_size=8.4,
+    svg.text(
+        32, H - 12.0,
+        f"注：格子下方小字标示非满覆盖比例（如 5/6）或静默失效题数（kB）；全部 {n_rows} 个求解器在 {len(ordered_zones)} 个互不重叠分区上的明细同步导出至 results/tables/by_zone_target_success.csv。",
+        size=9.8, fill=C_MUTED,
     )
 
-    bl_y = py0 + ph + 56.0
-    svg.text(px0, bl_y, "气泡大小 = 均值求解延迟：", size=9.8, fill=C_SUBTEXT)
-    bx_cur = px0 + 142.0
-    for lat_ref, lbl in [(0.1, "0.1ms"), (20.0, "20ms"), (1500.0, "1.5s")]:
-        rr = max(5.6, min(15.5, 5.6 + 2.3 * math.log10(lat_ref + 1.0)))
-        svg.circle(bx_cur + rr, bl_y - 3.5, rr, fill="#E2E8F0", stroke="#64748B", stroke_width=1.0)
-        svg.text(bx_cur + 2 * rr + 6.0, bl_y, lbl, size=9.4, fill=C_SUBTEXT, font=FONT_MONO)
-        bx_cur += 2 * rr + 50.0
-
-    non_exp = [chart_legend_name(s) for s in solvers if s["stats"]["expert_supported"] == 0]
-    if non_exp:
-        svg.text(30, H - 10.0, f"注：右图仅绘出支持高难配方的求解器；不支持高难者（{', '.join(non_exp)}）见左侧热力图。", size=9.8, fill=C_MUTED)
-
-    save_svg_and_png(svg, "fig6_zone_heatmap_and_pareto", out, png_width=2800)
+    save_svg_and_png(svg, "fig6_zone_heatmap", out, png_width=2400)
 
 
 # =============================================================================
@@ -4149,7 +3996,7 @@ def write_csv_tables(
 
 
 # =============================================================================
-# REPORT.md Generation (Plain, Honest, Direct Developer Chinese)
+# docs/reports/single-craft.md Generation (Plain, Objective Developer Chinese)
 # =============================================================================
 
 def md_pct(val: float | None, digits: int = 1) -> str:
@@ -4177,11 +4024,45 @@ def write_report(
     by_id = {s["id"]: s for s in solvers}
 
     lines: list[str] = []
-    lines.append("# FF14 2.0–7.55 生产求解器评测报告\n")
+    lines.append("# FF14 2.0–7.55 常规单炉求解器评测报告\n")
     lines.append(
-        f"> 生成时间：{now_str} ｜ 数据集：`dataset/recipes_2x_to_7x.json`（{n_total} 道互异配方：2.0 ARR → 7.55 DT）｜ "
+        f"> 生成时间：{now_str} ｜ 数据集：`dataset/recipes_2x_to_7x.json`（{n_total} 道互异非宇宙配方：2.0 ARR → 7.55 DT）｜ "
         f"求解器：**{n_solvers}** 个 ｜ 步数上限：`max_steps={rmeta['max_steps_str']}` ｜ 局数：`{rmeta['ep_normal_str']} 普通 / {rmeta['ep_expert_str']} 高难`\n"
     )
+
+    # --- Executive Summary: 核心发现与结论梳理 ---
+    lines.append("## 核心发现与结论梳理\n")
+    def _top_pair(scope_key: str, id_a: str, id_b: str) -> dict[str, Any] | None:
+        return next((p for p in paired_stats if p["scope"] == scope_key and p["solver_a_id"] == id_a and p["solver_b_id"] == id_b), None)
+
+    sh50 = by_id.get("icexiv-sh-det-50ms", {}).get("stats")
+    sh20 = by_id.get("icexiv-sh-det-20ms", {}).get("stats")
+    puct20 = by_id.get("icexiv-puct-20ms", {}).get("stats")
+    pure_rl = by_id.get("icexiv-pure-rl", {}).get("stats")
+    cz = by_id.get("craftzero-192", {}).get("stats")
+    ro = by_id.get("raphael-optimal", {}).get("stats")
+    bc = by_id.get("bestcraft-dp", {}).get("stats")
+    p_sh50_cz_all = _top_pair("overall", "icexiv-sh-det-50ms", "craftzero-192")
+    p_sh50_cz_exp = _top_pair("expert", "icexiv-sh-det-50ms", "craftzero-192")
+
+    if sh50 and sh20 and puct20 and cz:
+        all_sig = f"（Holm 校正 `p={p_sh50_cz_all['p_holm']:.4f}`，{p_sh50_cz_all['verdict_holm']}）" if p_sh50_cz_all else ""
+        exp_sig = f"（差值 {fmt_diff_pp(p_sh50_cz_exp['diff_pp'])}，Holm 校正 `p={p_sh50_cz_exp['p_holm']:.4f}`，{p_sh50_cz_exp['verdict_holm']}）" if p_sh50_cz_exp else ""
+        lines.append(
+            f"- **全集与高难达标率分层**：在全部 {n_total} 道互异配方（{n_normal} 常规 + {n_expert} 高难）上，`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **{md_pct(sh50['target_success_rate'])} / {md_pct(sh20['target_success_rate'])} / {md_pct(puct20['target_success_rate'])}**，`CraftZero 192` 为 **{md_pct(cz['target_success_rate'])}**{all_sig}；在 {n_expert} 道专家高难子集上，四者位于 **{md_pct(cz['expert_target_success'])}–{md_pct(sh50['expert_target_success'])}** 同一区间{exp_sig}。"
+        )
+    if pure_rl and sh50 and cz and ro:
+        lines.append(
+            f"- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **{fmt_ms_short(pure_rl['mean_latency_ms'])}**、峰值内存 **{fmt_rss_short(pure_rl['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(pure_rl['expert_cpu_per_episode_ms'], '/局')}**，高难达标率 **{md_pct(pure_rl['expert_target_success'])}**；叠加 20–50ms 在线搜索后内存保持在 **{fmt_rss_short(sh20['peak_rss_mib_max'])}–{fmt_rss_short(sh50['peak_rss_mib_max'])}**；`CraftZero 192`（4 线程）峰值内存 **{fmt_rss_short(cz['peak_rss_mib_max'])}**、高难单局 CPU **{fmt_ms_short(cz['expert_cpu_per_episode_ms'], '/局')}**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **{fmt_rss_short(ro['peak_rss_mib_max'])}**。"
+        )
+    if pure_rl and cz:
+        lines.append(
+            f"- **真实品质规则得分（`mean_utility`）与球色敏感性**：按游戏内真实 HQ 概率与收藏品阶梯得分计算，`icexiv` 四档位于 **{md_pct(pure_rl['mean_utility'])}–{md_pct(sh50['mean_utility'])}**，`CraftZero 192` 为 **{md_pct(cz['mean_utility'])}**；将 6.x/7.x 球色权重由 `cn_live_755` 校准口径切换至社区权重（`community`）后，9 个对照求解器的整体排序保持稳定，7.55 水道 200 局对照见第 6 节。"
+        )
+    if bc:
+        lines.append(
+            f"- **覆盖范围、静默失效与赛道边界**：`BestCraft DP` 在 {bc['recipes_broken']} 道 7.x 配方上输出 0 进展宏（已显式标为 `broken` 并与正常支持分离）；`Artisan Standard / Expert` 分别面向常规与 Lv90+ 高难；FCO / Teamcraft / AdvTouch 等历史宏求解器存在明确版本上限。涉及共享限定技能充能池与跨炉策略的 7.21–7.51 宇宙探索任务另见独立报告 [宇宙探索任务评测报告](cosmic-mission.md)。\n"
+        )
 
     # --- Section 1 ---
     lines.append("## 1. 评测方法与统计口径\n")
@@ -4533,7 +4414,7 @@ def write_report(
     lines.append("## 8. 评测局限性说明\n")
     lines.append("1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前 11 态可观测球色，**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人工/宏操作延迟。")
     lines.append("2. **球色权重来源与敏感性对照**：默认 `dataset` 口径中 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重；第 6 节已提供切换为社区标准权重（`community`）的完整对照，两套口径均完整保留 11 态可观测 `Robust -> Sturdy` 规则。")
-    lines.append("3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、`COSMIC_MISSION_REPORT.md`）。")
+    lines.append("3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、[docs/reports/cosmic-mission.md](cosmic-mission.md)）。")
     lines.append(f"4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 {n_expert} 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 {n_normal} 道常规配方一并观察。\n")
 
     # --- Section 9: Figures & Artifacts ---
@@ -4545,11 +4426,11 @@ def write_report(
 
     charts: list[tuple[str, str]] = [
         (f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难，max_steps={rmeta['max_steps_str']}）", f"{out.rel_charts}/fig1_hero_timeline_target_success.png"),
-        (f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态全景矩阵（有效支持 / broken 静默失效 / 不支持）", f"{out.rel_charts}/fig2_all_solvers_faceted_timeline.png"),
+        (f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）", f"{out.rel_charts}/fig2_all_solvers_faceted_timeline.png"),
         ("图 3：四大常规高难区完工率、平均品质比与最终达标率对比", f"{out.rel_charts}/fig3_completion_and_quality_timeline.png"),
         (f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS 对比（对数纵轴）", f"{out.rel_charts}/fig4_memory_rss_timeline.png"),
         (f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）", f"{out.rel_charts}/fig5_latency_and_cpu_timeline.png"),
-        (f"图 6：{len(ZONE_DEFS)} 分区数值热力图与高难达标率-峰值内存 Pareto 前沿（带 95% CI）", f"{out.rel_charts}/fig6_zone_heatmap_and_pareto.png"),
+        (f"图 6：全量 {n_solvers} 求解器 × {len(ZONE_DEFS)} 版本/高难分区数值热力图", f"{out.rel_charts}/fig6_zone_heatmap.png"),
         (f"图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 {n_expert} 题步数分布", f"{out.rel_charts}/fig7_multi_metric_pareto.png"),
     ]
     if has_fig8:
@@ -5322,11 +5203,11 @@ def write_mobile_report(
 
     chart_specs = [
         ("fig1", "fig1_hero_timeline_target_success.png", f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难）", f"统一 max_steps={rmeta['max_steps_str']} 与 {rmeta['ep_normal_str']}/{rmeta['ep_expert_str']} 局，清晰标注版本断崖与 BestCraft 7.x 静默失效。"),
-        ("fig2", "fig2_all_solvers_faceted_timeline.png", f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态全景矩阵", "区分彩色格（有效支持）、暗红斜纹 B（静默失效 broken）与浅灰斜纹（明确不支持），右侧展示有效覆盖、高难均值与峰值内存。"),
+        ("fig2", "fig2_all_solvers_faceted_timeline.png", f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态支持与达标矩阵", "区分彩色格（有效支持）、暗红斜纹 B（静默失效 broken）与浅灰斜纹（明确不支持），右侧展示有效覆盖、高难均值与峰值内存。"),
         ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：四大常规高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在四大常规高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
         ("fig4", "fig4_memory_rss_timeline.png", f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
         ("fig5", "fig5_latency_and_cpu_timeline.png", f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
-        ("fig6", "fig6_zone_heatmap_and_pareto.png", f"图 6：{len(ZONE_DEFS)} 分区数值热力图与高难-峰值内存 Pareto 前沿（含 95% CI）", "左图区分正常值、0 进展失效 B 与不支持；右图带配方级自助法 95% CI 竖向误差棒。"),
+        ("fig6", "fig6_zone_heatmap.png", f"图 6：全量 {n_solvers} 求解器 × {len(ZONE_DEFS)} 版本/高难分区数值热力图", f"展示全部求解器在 {sum(1 for z in ZONE_DEFS if not z['highlight'])} 个常规版本段与 {sum(1 for z in ZONE_DEFS if z['highlight'])} 个专家高难区的目标达标率，显式区分 0 进展失效 B 与不支持。"),
         ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。"),
     ]
     if has_fig8:
@@ -5602,14 +5483,14 @@ document.addEventListener('DOMContentLoaded', () => {{
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Generate charts (fig1-fig9), statistical tables, REPORT.md, dashboard.html, and report.html from benchmark JSONs.",
+        description="Generate charts (fig1-fig9), statistical tables, docs/reports/single-craft.md, dashboard.html, and report.html from benchmark JSONs.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--dataset", type=Path, default=DEFAULT_DATASET_PATH, help="Path to recipes_2x_to_7x.json.")
     p.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR, help="Directory with main benchmark solver JSONs.")
     p.add_argument("--community-dir", type=Path, default=DEFAULT_COMMUNITY_DIR, help="Optional directory with community orb sensitivity JSONs.")
     p.add_argument("--waterway-dir", type=Path, default=DEFAULT_WATERWAY_DIR, help="Optional directory with 200-episode waterway JSONs.")
-    p.add_argument("--out-dir", type=Path, default=None, help="Optional isolated output directory (writes charts/, tables/, REPORT.md, dashboard.html, report.html inside it).")
+    p.add_argument("--out-dir", type=Path, default=None, help="Optional isolated output directory (writes charts/, tables/, single-craft.md, dashboard.html, report.html inside it).")
     return p.parse_args(argv)
 
 
@@ -5649,7 +5530,7 @@ def main(argv: list[str] | None = None) -> None:
     build_fig3_expert_triple(recipes, solvers, paired_stats, out)
     build_fig4_memory_rss(recipes, solvers, out)
     build_fig5_latency_cpu(recipes, solvers, out)
-    build_fig6_heatmap_pareto(recipes, solvers, out)
+    build_fig6_zone_heatmap(recipes, solvers, out)
     build_fig7_multi_metric_pareto(recipes, solvers, out)
     has_fig8 = build_fig8_sensitivity_and_waterway(recipes, solvers, sens_rows, waterway, out)
     build_fig9_objective_scoring(recipes, solvers, out)

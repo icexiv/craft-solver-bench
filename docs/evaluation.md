@@ -138,9 +138,9 @@
 
 套件保留三个常用别名映射：`era_bis_bare → pen_no_ns_150`、`era_bis → pen_fp_ns_150`、`current_lv100_175tool → pen_fp_ns_175`，并提供预设档组 `core3`、`core4`（`pen_fp_sp_175`, `pen_fp_ns_150`, `pen_no_ns_150`, `unm_fp_sp_150`）与 `full16`。
 
-在 `COSMIC_MISSION_REPORT.md` 中采用分层展示：
+在 [docs/reports/cosmic-mission.md](reports/cosmic-mission.md) 中采用分层展示：
 - 当档位数 `> 4`（例如完整 16 档跑测）时，主表聚焦 `core4` 代表档位以保持可读性；
-- 全部 16 档明细写入 `results/cosmic_tables/cosmic_two_pass_overview.csv`，并通过二级章节、跨档位演变图（`fig_c5`）、四因子边际净增益与 `食药 × 专家` 2×2 交互效应表与图（`cosmic_16tier_factor_effects.csv`、`fig_c6`）定量拆解每个配装因子的真实贡献。
+- 全部 16 档明细写入 `results/cosmic_tables/cosmic_two_pass_overview.csv`，并通过二级章节、16 档 EXD 配装速查表（`fig_c5_gear_lookup_4x4.png`）、四因子边际净增益、`食药 × 专家` 2×2 交互效应与升级阶梯图（`cosmic_16tier_factor_effects.csv`、`fig_c6_upgrade_ladder.png`）定量拆解每个配装因子的真实贡献。
 
 ---
 

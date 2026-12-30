@@ -1,6 +1,13 @@
-# FF14 2.0–7.55 生产求解器评测报告
+# FF14 2.0–7.55 常规单炉求解器评测报告
 
-> 生成时间：2026-12-30 01:12 ｜ 数据集：`dataset/recipes_2x_to_7x.json`（45 道互异配方：2.0 ARR → 7.55 DT）｜ 求解器：**20** 个 ｜ 步数上限：`max_steps=250` ｜ 局数：`30 普通 / 50 高难`
+> 生成时间：2026-12-30 12:57 ｜ 数据集：`dataset/recipes_2x_to_7x.json`（45 道互异非宇宙配方：2.0 ARR → 7.55 DT）｜ 求解器：**20** 个 ｜ 步数上限：`max_steps=250` ｜ 局数：`30 普通 / 50 高难`
+
+## 核心发现与结论梳理
+
+- **全集与高难达标率分层**：在全部 45 道互异配方（34 常规 + 11 高难）上，`icexiv` 三档搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **97.6% / 97.3% / 97.0%**，`CraftZero 192` 为 **95.7%**（Holm 校正 `p=0.0040`，显著（前者更高））；在 11 道专家高难子集上，四者位于 **89.3%–93.3%** 同一区间（差值 +4.0pp，Holm 校正 `p=0.0840`，名义显著（校正后不显著））。
+- **延迟、CPU 与内存开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03ms**、峰值内存 **5.4 MiB**、高难单局 CPU **1.7ms/局**，高难达标率 **86.7%**；叠加 20–50ms 在线搜索后内存保持在 **7.9 MiB–10.2 MiB**；`CraftZero 192`（4 线程）峰值内存 **1.49 GiB**、高难单局 CPU **907ms/局**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
+- **真实品质规则得分（`mean_utility`）与球色敏感性**：按游戏内真实 HQ 概率与收藏品阶梯得分计算，`icexiv` 四档位于 **97.2%–98.5%**，`CraftZero 192` 为 **96.4%**；将 6.x/7.x 球色权重由 `cn_live_755` 校准口径切换至社区权重（`community`）后，9 个对照求解器的整体排序保持稳定，7.55 水道 200 局对照见第 6 节。
+- **覆盖范围、静默失效与赛道边界**：`BestCraft DP` 在 4 道 7.x 配方上输出 0 进展宏（已显式标为 `broken` 并与正常支持分离）；`Artisan Standard / Expert` 分别面向常规与 Lv90+ 高难；FCO / Teamcraft / AdvTouch 等历史宏求解器存在明确版本上限。涉及共享限定技能充能池与跨炉策略的 7.21–7.51 宇宙探索任务另见独立报告 [宇宙探索任务评测报告](cosmic-mission.md)。
 
 ## 1. 评测方法与统计口径
 
@@ -222,47 +229,47 @@
 
 1. **仅评测完美状态下的纯求解器算法**：本基准直接向求解器提供精确的 CP、耐久、品质、Buff 与当前 11 态可观测球色，**不覆盖**游戏内实时 OCR 识别、窗口防抖、状态追踪误差及人工/宏操作延迟。
 2. **球色权重来源与敏感性对照**：默认 `dataset` 口径中 6.x/7.x 常规及 `flag=1523` 配方采用 `cn_live_755` 校准权重；第 6 节已提供切换为社区标准权重（`community`）的完整对照，两套口径均完整保留 11 态可观测 `Robust -> Sturdy` 规则。
-3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、`COSMIC_MISSION_REPORT.md`）。
+3. **双体系拆分**：本报告仅评测 45 道非宇宙单炉常规与常规高难配方；全部宇宙探索配方（含共享限定技能充能池、串行依赖链与 3 阶段限时恢复机制）已独立拆分至宇宙探索任务赛道（`dataset/cosmic_missions_7x.json`、[docs/reports/cosmic-mission.md](cosmic-mission.md)）。
 4. **训练分布与泛化范围**：`dt_7_55_aqueduct_5star` 位于 `icexiv-craft` 训练分布内，`CraftZero` 权重主要针对 7.x Lv100 训练；综合评估跨版本与泛化表现应结合全部 11 道常规高难（含 5.x 天穹街、5.51 辉煌工具、6.x 莫雯/水城及 7.55 水道）及 34 道常规配方一并观察。
 
 ## 9. 图表与数据文件
 
-- **交互式离线看板**：[`viz/dashboard.html`](viz/dashboard.html)
-- **CSV 数据表**：[`results/tables/overall_summary.csv`](results/tables/overall_summary.csv) ｜ [`results/tables/by_zone_target_success.csv`](results/tables/by_zone_target_success.csv) ｜ [`results/tables/per_recipe_matrix.csv`](results/tables/per_recipe_matrix.csv) ｜ [`results/tables/statistical_tests.csv`](results/tables/statistical_tests.csv) ｜ [`results/tables/orb_sensitivity.csv`](results/tables/orb_sensitivity.csv)
-- **单文件离线报告**：运行 `python3 viz/generate_all.py` 生成 `viz/report.html`（内嵌全部高清 PNG）
+- **交互式离线看板**：[`../../viz/dashboard.html`](../../viz/dashboard.html)
+- **CSV 数据表**：[`../../results/tables/overall_summary.csv`](../../results/tables/overall_summary.csv) ｜ [`../../results/tables/by_zone_target_success.csv`](../../results/tables/by_zone_target_success.csv) ｜ [`../../results/tables/per_recipe_matrix.csv`](../../results/tables/per_recipe_matrix.csv) ｜ [`../../results/tables/statistical_tests.csv`](../../results/tables/statistical_tests.csv) ｜ [`../../results/tables/orb_sensitivity.csv`](../../results/tables/orb_sensitivity.csv)
+- **单文件离线报告**：运行 `python3 viz/generate_all.py` 生成 `../../viz/report.html`（内嵌全部高清 PNG）
 
 ### 图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，max_steps=250）
 
-![图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，max_steps=250）](viz/charts/fig1_hero_timeline_target_success.png)
+![图 1：2.0–7.55 目标达标率双轨道时间轴（34 常规 / 11 高难，max_steps=250）](../../viz/charts/fig1_hero_timeline_target_success.png)
 
-### 图 2：全量 20 求解器 × 45 配方三态全景矩阵（有效支持 / broken 静默失效 / 不支持）
+### 图 2：全量 20 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）
 
-![图 2：全量 20 求解器 × 45 配方三态全景矩阵（有效支持 / broken 静默失效 / 不支持）](viz/charts/fig2_all_solvers_faceted_timeline.png)
+![图 2：全量 20 求解器 × 45 配方三态支持与达标矩阵（有效支持 / broken 静默失效 / 不支持）](../../viz/charts/fig2_all_solvers_faceted_timeline.png)
 
 ### 图 3：四大常规高难区完工率、平均品质比与最终达标率对比
 
-![图 3：四大常规高难区完工率、平均品质比与最终达标率对比](viz/charts/fig3_completion_and_quality_timeline.png)
+![图 3：四大常规高难区完工率、平均品质比与最终达标率对比](../../viz/charts/fig3_completion_and_quality_timeline.png)
 
 ### 图 4：10 版本里程碑峰值内存 RSS 对比（对数纵轴）
 
-![图 4：10 版本里程碑峰值内存 RSS 对比（对数纵轴）](viz/charts/fig4_memory_rss_timeline.png)
+![图 4：10 版本里程碑峰值内存 RSS 对比（对数纵轴）](../../viz/charts/fig4_memory_rss_timeline.png)
 
 ### 图 5：10 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）
 
-![图 5：10 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）](viz/charts/fig5_latency_and_cpu_timeline.png)
+![图 5：10 版本里程碑求解延迟与 CPU 核时对比（单步 /局 · 静态宏 /宏，对数纵轴）](../../viz/charts/fig5_latency_and_cpu_timeline.png)
 
-### 图 6：10 分区数值热力图与高难达标率-峰值内存 Pareto 前沿（带 95% CI）
+### 图 6：全量 20 求解器 × 10 版本/高难分区数值热力图
 
-![图 6：10 分区数值热力图与高难达标率-峰值内存 Pareto 前沿（带 95% CI）](viz/charts/fig6_zone_heatmap_and_pareto.png)
+![图 6：全量 20 求解器 × 10 版本/高难分区数值热力图](../../viz/charts/fig6_zone_heatmap.png)
 
 ### 图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 11 题步数分布
 
-![图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 11 题步数分布](viz/charts/fig7_multi_metric_pareto.png)
+![图 7：高难多指标 Pareto 前沿（内存 / CPU / 平均步数）与 11 题步数分布](../../viz/charts/fig7_multi_metric_pareto.png)
 
 ### 图 8：球色模型敏感性对照（dataset vs community）与 7.55 水道 200 局 Wilson 95% CI
 
-![图 8：球色模型敏感性对照（dataset vs community）与 7.55 水道 200 局 Wilson 95% CI](viz/charts/fig8_sensitivity_and_waterway.png)
+![图 8：球色模型敏感性对照（dataset vs community）与 7.55 水道 200 局 Wilson 95% CI](../../viz/charts/fig8_sensitivity_and_waterway.png)
 
 ### 图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层
 
-![图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层](viz/charts/fig9_objective_scoring_and_tiers.png)
+![图 9：按配方真实品质规则综合得分（mean_utility）与多档收藏品分层](../../viz/charts/fig9_objective_scoring_and_tiers.png)

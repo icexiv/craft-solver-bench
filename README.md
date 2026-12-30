@@ -2,77 +2,49 @@
 
 面向《最终幻想 14》（FFXIV）的离线生产求解算法基准测试套件，包含**两套独立、无重叠的评测体系**：
 
-1. **常规单炉评测（45 道非宇宙配方，[REPORT.md](REPORT.md)）**：覆盖 2.0（ARR, Lv50）至 7.55（DT, Lv100）共 **45 道互异非宇宙配方**（34 道常规/秘籍 + 11 道常规高难专家），对 20 个求解器配置（来自 11 个开源/社区项目）执行统一单炉测试，并附带社区球色权重敏感性对照与 7.55 水道 200 局高精对照。
-2. **宇宙探索任务评测（10 个 `WKSMissionUnit` / 14 道配方，[COSMIC_MISSION_REPORT.md](COSMIC_MISSION_REPORT.md)）**：面向 7.21–7.51 宇宙探索任务体系，使用国服 7.55 实测计分与阶段返还规则以及 EXD 16 档全正交配装（`禁断 × 食药 × 专家 × 1.75× 主手`），分两回同尺评测——第 1 回对全部 13 个活跃求解器执行 `(recipe, c)` 单炉扫测并由 Rust 离线 Bellman DP 计算理论最优跨炉分配；第 2 回对原生支持 Protocol v2 任务上下文的求解器执行在线端到端实测。
+1. **常规单炉评测（45 道非宇宙配方，[完整报告](docs/reports/single-craft.md)）**：覆盖 2.0（ARR, Lv50）至 7.55（DT, Lv100）共 **45 道互异非宇宙配方**（34 道常规/秘籍 + 11 道常规高难专家），对 20 个求解器配置（来自 11 个开源/社区项目）执行统一单炉测试，并附带社区球色权重敏感性对照与 7.55 水道 200 局高精对照。
+2. **宇宙探索任务评测（10 个 `WKSMissionUnit` / 14 道配方，[完整报告](docs/reports/cosmic-mission.md)）**：面向 7.21–7.51 宇宙探索任务体系，使用国服 7.55 实测计分与阶段返还规则以及 EXD 16 档全正交配装（`禁断 × 食药 × 专家 × 1.75× 主手`），分两回同尺评测——第 1 回对全部 13 个活跃求解器执行 `(recipe, c)` 单炉扫测并由 Rust 离线 Bellman DP 计算理论最优跨炉分配；第 2 回对原生支持 Protocol v2 任务上下文的求解器执行在线端到端实测。
 
 所有求解器通过统一的 NDJSON（`stdin`/`stdout`）进程隔离协议接入同一套 Rust 评测模拟器（`runner/`），按客户端可观测的 **11 种状态球**（含 `Robust` 强韧与 `Robust -> Sturdy` 100% 确定性转移）、统一 `max_steps = 250` 安全上限和 SHA-256 域分离配对随机流（`sha256_domain_separated_v2`）运行，并在外部通过 `/proc` 统一采集峰值内存 RSS、CPU 核时与步延迟。
+
+## 常规单炉评测概览（45 道非宇宙配方）
+
+- **全集与高难达标率**：在统一 30 普通 / 50 高难局、`era_bis` 同期属性下，`icexiv` 三档在线搜索（`SH-Det 50ms / 20ms`、`PUCT 20ms`）全集达标率为 **97.6% / 97.3% / 97.0%**（高难 11 题 **93.3% / 91.8% / 90.9%**），`CraftZero 192` 为全集 **95.7%** / 高难 **89.3%**（高难 11 题 Holm-Bonferroni 校正后统计接近）。
+- **资源开销权衡**：纯策略网络 `icexiv Pure RL` 单步延迟 **0.03 ms**、峰值内存 **5.4 MiB**、高难达标率 **86.7%**；叠加 20–50ms 在线搜索后峰值内存保持在 **7.8–10.2 MiB**；`CraftZero 192`（4 线程）峰值内存 **1.49 GiB**；确定性求宏工具 `Raphael-RS Optimal` 峰值内存 **304.1 MiB**。
+- **真实品质规则得分与敏感性**：按 FF14 官方 HQ 概率与收藏品阶梯得分（`mean_utility`），`icexiv` 四档位于 **97.2%–98.5%**，`CraftZero 192` 为 **96.4%**，`Artisan Standard` 在 34 道常规配方上为 **98.7%**；`dataset` 与 `community` 两套球色权重下核心求解器排序一致。
+- **完整数据与图表**：20 求解器总榜、Paired Bootstrap（`B=4000`）+ Holm-Bonferroni 检验、7.55 水道 200 局配对 McNemar 对照与全部 9 张图表见 **[docs/reports/single-craft.md](docs/reports/single-craft.md)**，交互式离线看板见 **[viz/dashboard.html](viz/dashboard.html)**。
+
+![2.0-7.55 双轨目标达标率时间轴](viz/charts/fig1_hero_timeline_target_success.png)
+
+## 宇宙探索任务评测概览（10 任务 / 16 档）
+
+- **高区分度主档（`pen_no_ns_150` · 禁断 · 无食药 · 非专 · 1.5×）**：第 1 回离线 Bellman DP（`dp_optimal`）下，`icexiv SH-Det 50ms` 标准 7 题金星率 **71.5%** / 3 阶段超难 **10911 分**，`icexiv PUCT 20ms` **71.3% / 11460 分**，`icexiv Pure RL` **65.4% / 10724 分**，`CraftZero 192` **64.5% / 9530 分**，`Artisan Expert`（6/7）**47.6% / 8402 分**。
+- **第 2 回原生在线实测逼近度**：顶配 `pen_fp_sp_175` 上 `icexiv PUCT 20ms` 在线实测标准 **100.0%**、超难 **16656 分**（达离线 DP 上限 16965 的 **98.2%**）；主档 `pen_no_ns_150` 达 **68.6% / 10917 分**（达理论上限的 **95.3%**），全部 16 档超 GCD 折损均为 `0.000s`。
+- **16 档配装提升优先级**：在 4 家代表性高难求解器上，**禁断**（`+30.5 pp / +5636 分`）与**食药**（`+21.7 pp / +3562 分`）是最大的两项属性杠杆，其次为**专家证**（`+8.9 pp / +1365 分`）与 **1.75× 主手**（`+4.7 pp / +1741 分`，在三阶段超难上 1.75× 红球倍率收益高于专家证）；无食药吃紧档位开启专家证的金星率收益明显高于满食药档位。
+- **完整数据与图表**：13 家求解器明细、逐任务热力图、充能策略消融、16 档配装速查格、配装升级阶梯图与 `prepare_timeout` 统计见 **[docs/reports/cosmic-mission.md](docs/reports/cosmic-mission.md)**。
+
+![宇宙探索两回核心对比](viz/cosmic_charts/fig_c1_two_pass_comparison.png)
 
 ## 文档导航
 
 | 文档 | 内容说明 |
 | :--- | :--- |
+| [docs/reports/single-craft.md](docs/reports/single-craft.md) | 常规单炉 45 题完整评测报告（含核心结论、20 求解器总榜、统计检验与 9 张图表） |
+| [docs/reports/cosmic-mission.md](docs/reports/cosmic-mission.md) | 宇宙探索任务两回评测报告（含核心结论、标准 7 题、3 阶段超难、16 档配装速查与 6 张图表） |
 | [docs/evaluation.md](docs/evaluation.md) | 评测方案与方法说明：常规单炉 45 题、宇宙探索两回体系、国服 7.55 计分、16 档配装与核绑定调度 |
 | [docs/adding-a-solver.md](docs/adding-a-solver.md) | 如何接入新求解器：NDJSON 协议流程、Python 最小模板、Protocol v2 任务上下文与冒烟验证 |
 | [protocol/SPEC.md](protocol/SPEC.md) | NDJSON 通信协议规范（v1 单炉 + v2 宇宙任务扩展、CLI 约定与输出结构） |
 | [dataset/DATASET_REPORT.md](dataset/DATASET_REPORT.md) | 配方与任务数据集说明、EXD 来源核验与属性档位明细 |
-| [REPORT.md](REPORT.md) | 常规单炉 45 题完整评测报告（含 9 张图表与统计检验） |
-| [COSMIC_MISSION_REPORT.md](COSMIC_MISSION_REPORT.md) | 宇宙探索任务两回评测报告（含标准 7 题、3 阶段超难与 16 档因子效应） |
 | [viz/dashboard.html](viz/dashboard.html) | 常规单炉交互式离线看板（单文件，可直接在浏览器打开） |
 
 结构化数据表位于 `results/tables/`（常规单炉：[overall_summary.csv](results/tables/overall_summary.csv) ｜ [by_zone_target_success.csv](results/tables/by_zone_target_success.csv) ｜ [per_recipe_matrix.csv](results/tables/per_recipe_matrix.csv) ｜ [statistical_tests.csv](results/tables/statistical_tests.csv) ｜ [orb_sensitivity.csv](results/tables/orb_sensitivity.csv)）与 `results/cosmic_tables/`（宇宙任务：[cosmic_two_pass_overview.csv](results/cosmic_tables/cosmic_two_pass_overview.csv) ｜ [cosmic_standard_7_summary.csv](results/cosmic_tables/cosmic_standard_7_summary.csv) ｜ [cosmic_timed_3_summary.csv](results/cosmic_tables/cosmic_timed_3_summary.csv) ｜ [cosmic_per_mission_detail.csv](results/cosmic_tables/cosmic_per_mission_detail.csv) ｜ [cosmic_pass1_policy_ablation.csv](results/cosmic_tables/cosmic_pass1_policy_ablation.csv) ｜ [cosmic_16tier_factor_effects.csv](results/cosmic_tables/cosmic_16tier_factor_effects.csv)）。
-
-## 常规单炉核心评测结果（45 道非宇宙配方）
-
-测试集按 `is_expert` 与版本划分为 10 个互不重叠分区（34 道常规/秘籍 + 11 道常规高难专家，采用同期 `era_bis` 属性、统一 **30 普通 / 50 高难** 局数与 `max_steps = 250`）。“有效 / 失效 / 不支持”列区分正常支持（`supported`）、0 进展失效（`broken`）与明确不支持（`unsupported`）。
-
-| 求解器 | 模式 | 有效 / 失效 / 不支持 | 完工率 | 目标达标率 | 规则得分 | 高难 (11道) | 高难均步数 | 峰值 RSS (最大) | 平均延迟 | 单局/单宏 CPU |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **icexiv craft-rl-v1 (SH-Det 50ms)** | `step` | 45 / 0 / 0 | 99.9% | **97.6%** | 98.5% | **93.3%** | 44.7 | 10.2 MiB | 31 ms/步 | 933 ms/局 |
-| **icexiv craft-rl-v1 (SH-Det 20ms)** | `step` | 45 / 0 / 0 | 100.0% | **97.3%** | 98.2% | **91.8%** | 45.0 | 7.9 MiB | 12 ms/步 | 377 ms/局 |
-| **icexiv craft-rl-v1 (PUCT 20ms)** | `step` | 45 / 0 / 0 | 99.8% | **97.0%** | 97.9% | **90.9%** | 45.1 | 7.8 MiB | 7.3 ms/步 | 207 ms/局 |
-| **CraftZero 192** | `step` | 45 / 0 / 0 | 100.0% | **95.7%** | 96.4% | **89.3%** | 41.5 | 1.49 GiB | 17 ms/步 | 637 ms/局 |
-| **icexiv craft-rl-v1 (Pure RL)** | `step` | 45 / 0 / 0 | 99.9% | **94.5%** | 97.2% | **86.7%** | 43.6 | 5.4 MiB | 0.03 ms/步 | 0.91 ms/局 |
-| **icexiv Heuristic 20ms** | `step` | 45 / 0 / 0 | 100.0% | **86.3%** | 92.0% | **62.9%** | 38.4 | 23.8 MiB | 20 ms/步 | 499 ms/局 |
-| **Craftimizer Step 50ms** | `step` | 45 / 0 / 0 | 92.4% | **49.4%** | 63.2% | **0.9%** | 26.5 | 171.4 MiB | 62 ms/步 | 1.98 s/局 |
-| **Raphael-RS Optimal** | `macro` | 45 / 0 / 0 | 99.7% | **62.3%** | 75.8% | **0.0%** | 23.0 | 304.1 MiB | 1.96 s/宏 | 4.30 s/宏 |
-| **Raphael-RS Backload** | `macro` | 45 / 0 / 0 | 100.0% | **60.4%** | 75.1% | **0.0%** | 25.2 | 206.3 MiB | 1.36 s/宏 | 2.92 s/宏 |
-| **Craftimizer Macro** | `macro` | 45 / 0 / 0 | 95.6% | **51.8%** | 67.0% | **0.0%** | 17.4 | 247.9 MiB | 2.04 s/宏 | 6.28 s/宏 |
-| **BestCraft DP** | `macro` | 41 / 4 / 0 | 68.9% | **44.7%** | 57.0% | **0.0%** | 16.2 | 976.9 MiB | 5.16 s/宏 | 4.38 s/宏 |
-| **RURI C# Search** | `step` | 45 / 0 / 0 | 75.6% | **37.3%** | 55.6% | **0.0%** | — | 150.9 MiB | 128 ms/步 | 1.86 s/局 |
-| **RURI G1 ONNX** | `step` | 45 / 0 / 0 | 2.3% | **0.3%** | 1.0% | **0.0%** | 23.4 | 64.4 MiB | 0.14 ms/步 | 2.3 ms/局 |
-| **Artisan Standard** | `step` | 34 / 0 / 11 | 99.5% | **91.4%** | 98.7% | — | — | 162.8 MiB | 2.3 ms/步 | 47 ms/局 |
-| **AdvancedTouch (<=6.4)** | `macro` | 30 / 2 / 13 | 80.6% | **52.5%** | 61.9% | 0.0% (7/11) | 11.0 | 29.1 MiB | 625 ms/宏 | 468 ms/宏 |
-| **Crafty MCTS** | `macro` | 34 / 0 / 11 | 100.0% | **52.1%** | 76.5% | — | — | 22.0 MiB | 798 ms/宏 | 2.17 s/宏 |
-| **Artisan Expert** | `step` | 5 / 0 / 40 | 100.0% | **47.2%** | 51.2% | 47.2% (5/11) | 57.3 | 104.5 MiB | 2.3 ms/步 | 155 ms/局 |
-| **FCO (<=5.21)** | `macro` | 8 / 11 / 26 | 5.3% | **5.3%** | 5.3% | — | — | 85.6 MiB | 192 ms/宏 | 210 ms/宏 |
-| **Teamcraft (<=6.0)** | `macro` | 12 / 9 / 24 | 11.4% | **3.3%** | 6.4% | — | — | 85.2 MiB | 422 ms/宏 | 380 ms/宏 |
-| **FFxivPythonCraft (5.3-5.4)** | `step` | 2 / 0 / 43 | 0.0% | **0.0%** | 0.0% | 0.0% (2/11) | 10.2 | 31.5 MiB | 10 ms/步 | 99 ms/局 |
-
-详细统计检验（Paired Bootstrap `B=4000` + Holm-Bonferroni 校正）、7.55 水道 200 局配对 McNemar 对照、社区球色敏感性结果与全部 9 张图表见 [REPORT.md](REPORT.md)。
-
-![2.0-7.55 双轨目标达标率时间轴](viz/charts/fig1_hero_timeline_target_success.png)
-
-## 宇宙探索任务两回核心结果摘要（10 任务 / 16 档）
-
-采用国服 7.55 真实计分（`official_cn_755_v1`）、`standard_live` 主计时档与每用例 30 局采样，在 16 档 EXD 全正交配装上完成全员 13 家第 1 回扫测 + Rust 离线 Bellman DP（208 组 / 8,320 用例）与 4 组 `icexiv` 原生 Protocol v2 第 2 回在线实测（64 组 / 19,200 任务局）。下表展示 4 个代表性核心档位的「7 标准任务金星率 / 3 阶段超难均总分」摘要（第 2 回在线实测列于括号外斜线后）：
-
-| 装备档位 | `icexiv SH-Det 50ms` (回1 DP / 回2 原生) | `icexiv PUCT 20ms` (回1 DP / 回2 原生) | `icexiv Pure RL` (回1 DP / 回2 原生) | `CraftZero 192` (回1 DP) | `Artisan Expert` (回1 DP, 6/7) | `Raphael-RS Optimal` (回1 DP) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`pen_fp_sp_175`**（禁断·食药·专家·1.75×） | 99.9% / 100.0% · 16564 / 16206 | 99.9% / 100.0% · 16965 / 16656 | 99.9% / 99.0% · 16048 / 15856 | 96.9% · 16219 | 90.8% · 10679 | 42.8% · 11009 |
-| **`pen_fp_ns_150`**（禁断·食药·非专·1.5×） | 97.3% / 95.7% · 14243 / 13800 | 96.2% / 95.7% · 14859 / 14378 | 95.2% / 91.0% · 13998 / 13393 | 93.8% · 14348 | 69.1% · 10242 | 47.1% · 7965 |
-| **`pen_no_ns_150`**（禁断·无食药·非专·1.5×） | 71.5% / 69.0% · 10911 / 10489 | 71.3% / 68.6% · 11460 / 10917 | 65.4% / 63.8% · 10724 / 9982 | 64.5% · 9530 | 47.6% · 8402 | 29.4% · 4365 |
-| **`unm_fp_sp_150`**（无禁断·食药·专家·1.5×） | 74.7% / 70.5% · 10360 / 10051 | 71.5% / 70.5% · 10850 / 10396 | 69.2% / 64.8% · 9817 / 9643 | 65.1% · 8921 | 48.8% · 7473 | 30.8% · 3893 |
-
-- **16 档四因子边际净增益（13 家第 1 回 `dp_optimal` 均值）**：禁断 **+21.3 pp / +4520 分**、食药 **+15.7 pp / +2854 分**、专家证 **+5.0 pp / +1145 分**、1.75× 主手 **+3.4 pp / +1393 分**，`食药 × 专家` 交互项为 **-2.0 pp**。
-- 全部 13 家求解器明细、逐任务热力图、充能策略消融、影子时钟对照、`prepare_timeout` 统计及全部 6 张图表见 [COSMIC_MISSION_REPORT.md](COSMIC_MISSION_REPORT.md)。
-
-![宇宙探索两回核心对比](viz/cosmic_charts/fig_c1_two_pass_comparison.png)
 
 ## 仓库目录结构
 
 ```text
 .
-├── docs/                  # 评测方案说明（evaluation.md）与新求解器接入说明（adding-a-solver.md）
+├── docs/                  # 评测方案（evaluation.md）、接入指南（adding-a-solver.md）与完整报告（reports/）
+│   └── reports/           # single-craft.md（常规单炉 45 题）与 cosmic-mission.md（宇宙探索两回）
 ├── protocol/              # NDJSON v1/v2 通信协议规范（SPEC.md）
 ├── dataset/               # 常规 45 题、宇宙 10 任务（14 配方）、16 档装备组件 JSON 及校验/构建脚本
 ├── runner/                # Rust 评测引擎（单炉、宇宙扫测、离线 Bellman DP、在线任务与 /proc 采样）
@@ -81,7 +53,7 @@
 ├── scripts/               # 拉取、构建、核绑定校准、L1/L2/L3 批量编排与结果脱敏脚本
 ├── results/tables/        # 常规单炉汇总与统计 CSV
 ├── results/cosmic_tables/ # 宇宙探索任务汇总与 16 档因子效应 CSV
-└── viz/                   # 常规与宇宙报告/图表生成脚本、图表文件与离线看板
+└── viz/                   # 共享视觉主题（theme.py）、常规与宇宙报告/图表生成脚本、图表文件与离线看板
 ```
 
 上游源码仓库、预训练权重、原始结果 JSON（`results/final/`、`results/cosmic_sweep/`、`results/cosmic_mission/` 等）及 L3 增量缓存（`results/.case_cache/`）不提交至仓库；上游版本通过 [solvers/manifest.json](solvers/manifest.json) 锁定 commit SHA 与文件 SHA-256。
@@ -129,7 +101,7 @@ python3 scripts/run_benchmark_suite.py --suite community
 # 7.55 水道 200 局高精对照（6 求解器 × dataset/community）-> results/waterway_200ep/
 python3 scripts/run_benchmark_suite.py --suite waterway200
 
-# 生成常规 9 张 SVG/PNG 图表、5 份 CSV、REPORT.md 与 viz/dashboard.html
+# 生成常规 9 张 SVG/PNG 图表、5 份 CSV、docs/reports/single-craft.md 与 viz/dashboard.html
 python3 viz/generate_all.py
 ```
 
@@ -207,7 +179,7 @@ python3 scripts/run_cosmic_pass2_native.py --profile-set full16 --episodes 30 --
 
 #### 无头生成宇宙任务报告、CSV 与图表
 
-`viz/generate_cosmic_report.py` 强制使用 `matplotlib` 的 `Agg` 后端，不依赖显示服务器，不会弹出 GUI 窗口：
+`viz/generate_cosmic_report.py` 强制使用 `matplotlib` 的 `Agg` 后端，不依赖显示服务器，不会弹出 GUI 窗口，默认生成 `docs/reports/cosmic-mission.md`、6 份 CSV 与 6 张高清 PNG：
 
 ```bash
 python3 viz/generate_cosmic_report.py \

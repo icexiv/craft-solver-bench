@@ -1,6 +1,13 @@
 # FF14 7.x 宇宙探索任务多求解器评测报告
 
-> 生成时间：2026-12-30 04:33 UTC ｜ 计分规则：国服 7.55 真实计分（`official_cn_755_v1`）｜ 任务集：`dataset/cosmic_missions_7x.json`（7 标准任务 + 3 三阶段超难，共 14 道配方）
+> 生成时间：2026-12-30 04:55 UTC ｜ 计分规则：国服 7.55 真实计分（`official_cn_755_v1`）｜ 任务集：`dataset/cosmic_missions_7x.json`（7 标准任务 + 3 三阶段超难，共 14 道配方）｜ 装备档位：**16 档**
+
+## 核心发现与结论梳理
+
+- **高区分度主档（`pen_no_ns_150` · 禁断 · 无食药 · 非专家 · 1.5x）**：在第 1 回离线最优分配（`dp_optimal`）下，各代表求解器表现为：`icexiv SH-Det 50ms` 标准 71.5% / 超难 10911 分；`icexiv PUCT 20ms` 标准 71.3% / 超难 11460 分；`icexiv Pure RL` 标准 65.4% / 超难 10724 分；`CraftZero 192` 标准 64.5% / 超难 9530 分；`Artisan Expert`（6/7） 标准 47.6% / 超难 8402 分。
+- **第 2 回原生在线实测逼近度**：顶配 `pen_fp_sp_175`上 `icexiv PUCT 20ms` 在线实测标准 100.0%（理论 99.9%）、超难 16656 分（达理论上限 16965 的 98.2%）；主档 `pen_no_ns_150`上 `icexiv PUCT 20ms` 在线实测标准 68.6%（理论 71.3%）、超难 10917 分（达理论上限 11460 的 95.3%），且 4 组原生配置在全部 16 档上保持 `0.000s` 超 GCD 折损。
+- **跨炉充能分配的价值**：以主档 `icexiv PUCT 20ms` 为例，从禁用限定技能（`zero_duty`：65.6% / 9512 分）到均分上限（`even_cap`：67.7% / 10686 分）再到离线最优分配（`dp_optimal`：71.3% / 11460 分），跨炉充能调度在标准任务与三阶段超难上均带来稳定提升。
+- **16 档配装提升优先级（4 家代表性高难求解器均值）**：禁断（`+30.5 pp` / `+5636` 分）与食药（`+21.7 pp` / `+3562` 分）是最大的两项属性杠杆；其次为专家证（`+8.9 pp` / `+1365` 分）与 1.75× 主手（`+4.7 pp` / `+1741` 分，在三阶段超难上 1.75× 红球倍率收益高于专家证）。此外，在无食药吃紧档位开启专家证（+15 CP 与专精技能）的金星率增幅明显大于满食药高配档（详见图 C5 速查格与图 C6 阶梯图）。
 
 ## 1. 评测结构与计分说明
 
@@ -26,7 +33,7 @@
 
 ## 2. 两回核心对比总表
 
-> 分层展示说明：本次共评测 **16 档**装备；主表聚焦代表性核心档位（`pen_fp_sp_175`、`pen_fp_ns_150`、`pen_no_ns_150`、`unm_fp_sp_150`），全部 16 档明细已写入 `results/cosmic_tables/cosmic_two_pass_overview.csv`，四因子主效应与 `食药 × 专家` 交互效应见第 6 节。
+> 分层展示说明：本次共评测 **16 档**装备；主表聚焦代表性核心档位（`pen_fp_sp_175`、`pen_fp_ns_150`、`pen_no_ns_150`、`unm_fp_sp_150`），全部 16 档明细已写入 `../../results/cosmic_tables/cosmic_two_pass_overview.csv`，四因子主效应与 `食药 × 专家` 交互效应见第 6 节。
 
 ### 2.1 装备档位：`pen_fp_sp_175`（禁断 · 食药 · 专家 · 1.75x）
 
@@ -100,7 +107,7 @@
 | Artisan Expert | 48.8% / 48.8% / 521 (6/7) | 7473 (7473) / 84.1% | — | — |
 | Artisan Standard | 0.1% / 0.1% / 753 (1/7) | — | — | — |
 
-![图 C1 两回核心对比](viz/cosmic_charts/fig_c1_two_pass_comparison.png)
+![图 C1 两回核心对比](../../viz/cosmic_charts/fig_c1_two_pass_comparison.png)
 
 ## 3. 7 个标准任务专项汇总（主档位：`pen_no_ns_150`）
 
@@ -124,7 +131,7 @@
 | Artisan Expert | 第 1 回 · dp_optimal | 6/7 | 47.6% | 47.6% | 53.1% | 503.1 | — | — | 1.66 |
 | Artisan Standard | 第 1 回 · dp_optimal | 1/7 | 0.1% | 1.2% | 100.0% | 794.7 | — | — | 2.00 |
 
-![图 C2 标准 7 题逐题金星率](viz/cosmic_charts/fig_c2_standard7_breakdown.png)
+![图 C2 标准 7 题逐题金星率](../../viz/cosmic_charts/fig_c2_standard7_breakdown.png)
 
 ## 4. 3 个三阶段超难任务专项汇总（主档位：`pen_no_ns_150`）
 
@@ -147,7 +154,7 @@
 | RURI G1 ONNX | 第 1 回 · dp_optimal | 3/3 | 21 | 21 | 0 | 0.0% | 0.0% | 0.21 | 0.00 |
 | Artisan Expert | 第 1 回 · dp_optimal | 3/3 | 8402 | 8402 | 0 | 90.8% | 88.4% | 5.43 | 6.39 |
 
-![图 C3 三阶段超难均总分与影子时钟](viz/cosmic_charts/fig_c3_timed3_stages_shadow.png)
+![图 C3 三阶段超难均总分与影子时钟](../../viz/cosmic_charts/fig_c3_timed3_stages_shadow.png)
 
 ## 5. 第 1 回跨炉充能策略消融（主档位：`pen_no_ns_150`）
 
@@ -167,11 +174,11 @@
 | Artisan Expert | 42.8% (6/7) | 42.9% (6/7) | 42.9% (6/7) | 47.6% (6/7) | +4.6 pp | 8165 | 8402 |
 | Artisan Standard | 0.1% (1/7) | 0.1% (1/7) | 0.1% (1/7) | 0.1% (1/7) | 0.0 pp | — | — |
 
-![图 C4 充能策略消融](viz/cosmic_charts/fig_c4_policy_ablation.png)
+![图 C4 充能策略消融](../../viz/cosmic_charts/fig_c4_policy_ablation.png)
 
-## 6. 16 档装备区分度与正交因子效应分析
+## 6. 16 档配装速查与升级阶梯分析
 
-![图 C5 跨装备档位表现演变](viz/cosmic_charts/fig_c5_gear_profile_scaling.png)
+![图 C5 16 档 EXD 配装速查表](../../viz/cosmic_charts/fig_c5_gear_lookup_4x4.png)
 
 ### 6.1 四因子正交边际净增益与 食药 × 专家 2×2 交互效应（第 1 回 `dp_optimal`）
 
@@ -191,7 +198,7 @@
 | Raphael-RS Backload | 16 | +14.2 pp / +6005 | +12.8 pp / +3578 | -0.9 pp / +2140 | +1.6 pp / +1067 | -3.5 pp / +1726 |
 | Craftimizer Macro | 16 | +9.9 pp / +1071 | +5.9 pp / +783 | +0.2 pp / +44 | +1.1 pp / +532 | -1.4 pp / +208 |
 
-![图 C6 正交因子效应与交互图](viz/cosmic_charts/fig_c6_factor_effects.png)
+![图 C6 配装升级阶梯与四因子收益拆解](../../viz/cosmic_charts/fig_c6_upgrade_ladder.png)
 
 ## 7. 口径说明与产物索引
 
@@ -199,9 +206,10 @@
 - **影子时钟与指标口径**：仅 `standard_live` 具备 `standard_live_shadow` 影子时钟对照（`ideal_gcd` 影子列留空不伪造零折损）；第 2 回 `备箱翻盘率` 为全部 7 个标准任务的均摊贡献，满足 `1 发金星率 + 备箱翻盘率 = 金星率`。
 - **初始化超时统计**：第 1 回单炉扫测统一设 `prepare_timeout_ms = 120000`（连续 2 次触发 `prepare_timeout` 时按失败计入同用例剩余局数，保持在支持分母内）。全部 8320 个扫测用例中，发生 `prepare_timeout` 的求解器为：`CraftZero 192` 共 22/640 用例（411/19200 局）；其余 12 家求解器为 0 例。
 - **数据表**：
-  - `results/cosmic_tables/cosmic_two_pass_overview.csv`
-  - `results/cosmic_tables/cosmic_standard_7_summary.csv`
-  - `results/cosmic_tables/cosmic_timed_3_summary.csv`
-  - `results/cosmic_tables/cosmic_per_mission_detail.csv`
-  - `results/cosmic_tables/cosmic_pass1_policy_ablation.csv`
-  - `results/cosmic_tables/cosmic_16tier_factor_effects.csv`
+  - [`cosmic_two_pass_overview.csv`](../../results/cosmic_tables/cosmic_two_pass_overview.csv)
+  - [`cosmic_standard_7_summary.csv`](../../results/cosmic_tables/cosmic_standard_7_summary.csv)
+  - [`cosmic_timed_3_summary.csv`](../../results/cosmic_tables/cosmic_timed_3_summary.csv)
+  - [`cosmic_per_mission_detail.csv`](../../results/cosmic_tables/cosmic_per_mission_detail.csv)
+  - [`cosmic_pass1_policy_ablation.csv`](../../results/cosmic_tables/cosmic_pass1_policy_ablation.csv)
+  - [`cosmic_16tier_factor_effects.csv`](../../results/cosmic_tables/cosmic_16tier_factor_effects.csv)
+- **关联报告**：常规 2.0–7.55 单炉 45 题评测见 [常规单炉评测报告](single-craft.md)。
