@@ -314,7 +314,7 @@
 
 ## 5. 向后兼容的 Protocol v2 宇宙任务扩展（Cosmic Mission Track）
 
-在保持上述 v1 单炉协议逐字节兼容的前提下，`bench-runner` 支持以 `--mode mission --mission-dataset <path>` 运行完整 `WKSMissionUnit` 在线评测，以及以 `--mode cosmic-sweep` + `--mode cosmic-dp` 运行第 1 回单炉扫测与离线 Bellman DP。所有 v1 适配器无需任何修改即可参评。
+在保持上述 v1 单炉协议逐字节兼容的前提下，`bench-runner` 支持以 `--mode mission --mission-dataset <path>` 运行完整 `WKSMissionUnit` 原生任务调度（端到端模拟，第 2 回），以及以 `--mode cosmic-sweep` + `--mode cosmic-dp` 运行第 1 回单炉扫测与离线 Bellman DP（`理论最优 (DP)`）。两回均为离线模拟器评测（非游戏服实机），所有 v1 适配器无需任何修改即可参评。
 
 ### 5.1 握手能力声明（`hello.capabilities`）
 

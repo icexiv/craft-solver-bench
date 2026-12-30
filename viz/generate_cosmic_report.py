@@ -5,7 +5,7 @@ FF14 7.x 宇宙探索任务（两回评测体系）报告、CSV 与无头图表�
 同时消费两套独立结果：
   - 第 1 回（离线 DP）：runner `--mode cosmic-dp` 产出的 `CosmicDpReport` JSON
     （全 13 家求解器的 `dp_optimal` + `even_cap` / `passthrough` / `zero_duty` 对照）
-  - 第 2 回（在线实测）：runner `--mode mission --mission-policy native` 产出的
+  - 第 2 回（原生调度）：runner `--mode mission --mission-policy native` 产出的
     `MissionBenchmarkReport` JSON（原生支持 Protocol v2 `mission_context` 的求解器）
 
 输出（默认独立于常规 45 题单炉报告，支持 --out-dir 隔离输出）：
@@ -1038,7 +1038,7 @@ def plot_fig_c1_two_pass_comparison(
                 edgecolor=col,
                 linewidth=1.1,
             )
-            ax_l.text(v2 + 1.2, yy, f"{v2:.1f}% (在线)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
+            ax_l.text(v2 + 1.2, yy, f"{v2:.1f}% (v2)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
 
         # Right panel: 3 Timed 3-Stage Missions Score & Shadow Score
         if t3_1 and t3_1.expected_score is not None:
@@ -1078,7 +1078,7 @@ def plot_fig_c1_two_pass_comparison(
                 edgecolor=col,
                 linewidth=1.1,
             )
-            ax_r.text(v2 + 180, yy, f"{v2:.0f} (在线)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
+            ax_r.text(v2 + 180, yy, f"{v2:.0f} (v2)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
 
     ax_l.set_yticks(y)
     ax_l.set_yticklabels(y_labels, fontsize=9.2)
@@ -1102,11 +1102,11 @@ def plot_fig_c1_two_pass_comparison(
     ax_r.set_title("3 个三阶段超难：均总分与影子时钟对比", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
     legend_handles = [
-        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优分配 (dp_optimal)"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优 (DP)"),
     ]
     if has_p2:
         legend_handles.append(
-            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生 Protocol v2 在线实测 (native)")
+            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生调度 (v2)")
         )
     fig.legend(
         handles=legend_handles,
@@ -1119,12 +1119,12 @@ def plot_fig_c1_two_pass_comparison(
     VIZ_THEME.add_header_and_footer(
         fig,
         title=f"图 C1  宇宙探索两回核心对比（{PROFILE_LABELS.get(profile, profile)}）",
-        subtitle="主计时档 standard_live · 国服 7.55 实测计分（official_cn_755_v1）· 全覆盖优先排序，[k/n] 为支持任务分母",
-        footer="注：实心柱为第 1 回离线 Bellman DP 理论上限，同色斜线柱为第 2 回在线实测；红三角标出影子时钟折损超过 25 分的条目。",
+        subtitle="主计时档 standard_live · 国服 7.55 实测计分（official_cn_755_v1）· 理论最优 (DP) vs 原生调度 (v2)，[k/n] 为支持任务分母",
+        footer="注：两回均为离线模拟器评测（非游戏服实机）；DP 为单炉扫测后离线理想充能分配上限，v2 为求解器接入 Protocol v2 任务上下文自主跨炉调度的端到端模拟结果；红三角标出影子时钟折损 > 25 分。",
         left_x=0.02,
         title_y=0.985,
         subtitle_y=0.943,
-        footer_y=0.012,
+        footer_y=0.010,
     )
     plt.tight_layout(rect=[0.0, 0.035, 1.0, 0.865])
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1281,8 +1281,8 @@ def plot_fig_c3_timed3_stages_shadow(
             ax.set_yticklabels([lbl for _, lbl, _ in display_runs], fontsize=8.6)
 
     legend_handles = [
-        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优 DP"),
-        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生在线实测"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优 (DP)"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生调度 (v2)"),
         plt.Line2D([0], [0], marker="v", color="w", markerfacecolor=VIZ_THEME.C_ACCENT_ROSE, markersize=7.5, label="影子时钟折损点（Δ > 25 分）"),
     ]
     fig.legend(handles=legend_handles, loc="upper left", ncol=3, frameon=False, bbox_to_anchor=(0.015, 0.905), fontsize=9.0)
@@ -2122,11 +2122,11 @@ def generate_markdown_report(
                 if t3_1.expected_score and t3_2.expected_score:
                     ratio = t3_2.expected_score / t3_1.expected_score * 100.0
                     gap_notes.append(
-                        f"{tag_zh}上 `icexiv PUCT 20ms` 在线实测标准 {fmt_pct(s7_2.gold_rate)}（理论 {fmt_pct(s7_1.gold_rate)}）、超难 {fmt_num(t3_2.expected_score, 0)} 分（达理论上限 {fmt_num(t3_1.expected_score, 0)} 的 {ratio:.1f}%）"
+                        f"{tag_zh}上 `icexiv PUCT 20ms` 原生调度标准 {fmt_pct(s7_2.gold_rate)}（理论最优 {fmt_pct(s7_1.gold_rate)}）、超难 {fmt_num(t3_2.expected_score, 0)} 分（达理论上限 {fmt_num(t3_1.expected_score, 0)} 的 {ratio:.1f}%）"
                     )
         if gap_notes:
             lines.append(
-                f"- **第 2 回原生在线实测逼近度**：{'；'.join(gap_notes)}，且 4 组原生配置在全部 {len(profiles)} 档上保持 `0.000s` 超 GCD 折损。"
+                f"- **第 2 回原生调度 (v2) 逼近度**：{'；'.join(gap_notes)}，且 4 组原生配置在全部 {len(profiles)} 档上保持 `0.000s` 超 GCD 折损。"
             )
 
     # 3) Cross-craft charge policy value
@@ -2167,13 +2167,13 @@ def generate_markdown_report(
     # Section 1: Overview & methodology
     lines.append("## 1. 评测结构与计分说明")
     lines.append("")
-    lines.append("本报告与常规 45 题单炉评测相互独立，专门评测 FF14 7.x 宇宙探索完整任务（`WKSMissionUnit`），采用两回结构：")
+    lines.append("本报告与常规 45 题单炉评测相互独立，专门评测 FF14 7.x 宇宙探索完整任务（`WKSMissionUnit`），采用「`理论最优 (DP)` vs `原生调度 (v2)`」两回结构。**两回均为离线模拟器评测（非游戏服实机）**：DP 为单炉扫测后离线理想充能分配上限，v2 为求解器接入 Protocol v2 任务上下文自主跨炉调度的端到端模拟结果。")
     lines.append("")
     lines.append(
-        "- **第 1 回 · 理论最优分配（全员同尺）**：对全部参评求解器按 `(配方, 初始品质, 充能档位 c)` 扫测单炉分布，再由 Rust 离线动态规划引擎直接调用同一套 7.55 计分模块算出每个任务的理论最优跨炉分配成绩（`dp_optimal`），同时输出 `even_cap`、`passthrough`、`zero_duty` 对照。"
+        "- **第 1 回 · 理论最优 (DP)（全员同尺）**：对全部参评求解器按 `(配方, 初始品质, 充能档位 c)` 扫测单炉分布，再由 Rust 离线动态规划引擎直接调用同一套 7.55 计分模块算出每个任务的理论最优跨炉分配成绩（`dp_optimal`），同时输出 `even_cap`、`passthrough`、`zero_duty` 对照。"
     )
     lines.append(
-        "- **第 2 回 · 任务级在线实测（原生适配）**：对支持 Protocol v2 `mission_context` 的求解器（如 `icexiv-*-native-v2`），在真实在线任务引擎上端到端实测，检验动态补分门槛、跨炉充能决策与限时步数护栏的实际效果。"
+        "- **第 2 回 · 原生调度 (v2)（原生任务调度·端到端模拟）**：对支持 Protocol v2 `mission_context` 的求解器（如 `icexiv-*-native-v2`），在离线任务状态机模拟器上端到端运行，检验动态补分门槛、跨炉充能决策与限时步数护栏的实际效果。"
     )
     lines.append("")
     lines.append("### 任务列表")
@@ -2197,7 +2197,7 @@ def generate_markdown_report(
     lines.append("")
     if not has_pass2:
         lines.append(
-            "> 说明：当前尚未检测到第 2 回原生在线实测 JSON，右列暂标为「—」；完成第 2 回实测后重跑本脚本即可自动填充两列同台对比。"
+            "> 说明：当前尚未检测到第 2 回原生调度 (v2) JSON，右列暂标为「—」；完成第 2 回端到端模拟后重跑本脚本即可自动填充两列同台对比。"
         )
         lines.append("")
 
@@ -2227,7 +2227,7 @@ def generate_markdown_report(
         lines.append(f"### 2.{d_idx} 装备档位：`{prof}`（{PROFILE_LABELS.get(prof, prof)}）")
         lines.append("")
         lines.append(
-            "| 求解器 | 列 1：第 1 回·理论最优分配 — 7 标准金星 / 银星 / 均分 | 列 1：第 1 回·理论最优分配 — 3 超难均分（影子） / S2 率 | 列 2：第 2 回·原生在线实测 — 7 标准金星 / 银星 / 均分 | 列 2：第 2 回·原生在线实测 — 3 超难均分（影子） / S2 率 |"
+            "| 求解器 | 列 1：第 1 回·理论最优 (DP) — 7 标准金星 / 银星 / 均分 | 列 1：第 1 回·理论最优 (DP) — 3 超难均分（影子） / S2 率 | 列 2：第 2 回·原生调度 (v2) — 7 标准金星 / 银星 / 均分 | 列 2：第 2 回·原生调度 (v2) — 3 超难均分（影子） / S2 率 |"
         )
         lines.append("| :--- | :---: | :---: | :---: | :---: |")
         for sid, r1, r2 in pairs:

@@ -3103,7 +3103,7 @@ def build_fig6_zone_heatmap(
         svg.text(cx, hm_y0 - 9.5, f"{zd['line2']} ({cnt})", size=8.8, fill="#B45309" if zd["highlight"] else C_SUBTEXT, anchor="middle")
 
     if has_cosmic:
-        for k_i, (cl1, cl2) in enumerate([("理论最优", "(DP)"), ("在线实测", "(v2)")]):
+        for k_i, (cl1, cl2) in enumerate([("理论最优", "(DP)"), ("原生调度", "(v2)")]):
             xa = cosmic_a_x0 + k_i * cosmic_col_w
             cxa = xa + cosmic_col_w / 2.0
             svg.rect(xa + 1.5, hm_y0 - 35.0, cosmic_col_w - 3.0, 29.0, fill="#ECFDF5", stroke="#6EE7B7", stroke_width=0.8, rx=3.0)
@@ -3239,14 +3239,14 @@ def build_fig6_zone_heatmap(
 
     if has_cosmic:
         foot = (
-            f"注：左 10 列为 {n_nor + n_exp} 题常规单炉目标达标率（明细见 results/tables/by_zone_target_success.csv）；"
-            "右 4 列为独立宇宙探索体系 era_bis（pen_fp_ns_150）档（详见 docs/reports/cosmic-mission.md），每列严格单一指标。"
+            "注：两回均为离线模拟器评测（非游戏服实机）；左 10 列为 45 题单炉目标达标率；"
+            "右 4 列为宇宙 era_bis 档，DP 为单炉扫测后离线理想充能分配上限，v2 为求解器接入 Protocol v2 任务上下文自主跨炉调度的端到端模拟结果。"
         )
     else:
         foot = (
             f"注：格子下方小字标示非满覆盖比例（如 5/6）或静默失效题数（kB）；全部 {n_rows} 个求解器在 {len(ordered_zones)} 个互不重叠分区上的明细同步导出至 results/tables/by_zone_target_success.csv。"
         )
-    svg.text(32, H - 12.0, foot, size=9.6, fill=C_MUTED)
+    svg.text(32, H - 12.0, foot, size=9.2, fill=C_MUTED)
 
     save_svg_and_png(svg, "fig6_zone_heatmap", out, png_width=2884)
 
@@ -5605,7 +5605,7 @@ def write_mobile_report(
         ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：四大常规高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在四大常规高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
         ("fig4", "fig4_memory_rss_timeline.png", f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
         ("fig5", "fig5_latency_and_cpu_timeline.png", f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
-        ("fig6", "fig6_zone_heatmap.png", f"图 6：全量 {n_solvers} 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图", f"左侧展示 {sum(1 for z in ZONE_DEFS if not z['highlight'])} 个常规版本段与 {sum(1 for z in ZONE_DEFS if z['highlight'])} 个专家高难区单炉达标率，右侧独立展示 10 任务宇宙探索 era_bis 档理论最优 DP 与原生 v2 在线实测表现。"),
+        ("fig6", "fig6_zone_heatmap.png", f"图 6：全量 {n_solvers} 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图", f"左侧展示 {sum(1 for z in ZONE_DEFS if not z['highlight'])} 个常规版本段与 {sum(1 for z in ZONE_DEFS if z['highlight'])} 个专家高难区单炉达标率，右侧独立展示 10 任务宇宙探索 era_bis 档理论最优 (DP) 与原生调度 (v2) 端到端模拟表现。"),
         ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。"),
     ]
     if has_fig8:

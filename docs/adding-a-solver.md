@@ -53,13 +53,13 @@ Runner ◀─ {ok:true} ──────────────────�
 只实现上述 Protocol v1 协议的适配器，**无需任何改动**即可同时参加：
 - 常规单炉 45 题评测（`--mode single`）；
 - 宇宙探索第 1 回全员扫测与离线 Bellman DP（`--mode cosmic-sweep` + `--mode cosmic-dp`）；
-- 宇宙探索外置包装策略在线评测（`--mode mission --mission-policy passthrough|even_cap|cap_first|cap_second|zero_duty`）。
+- 宇宙探索外置包装策略任务模拟（`--mode mission --mission-policy passthrough|even_cap|cap_first|cap_second|zero_duty`）。
 
 ---
 
 ## 3. 进阶：接入 Protocol v2 宇宙任务上下文
 
-如果求解器具备跨炉充能规划、动态补分或剩余时间感知能力，可在 Protocol v1 基础上向后兼容地扩展 Protocol v2，参加宇宙第 2 回原生在线评测（`--mode mission --mission-policy native`）：
+如果求解器具备跨炉充能规划、动态补分或剩余时间感知能力，可在 Protocol v1 基础上向后兼容地扩展 Protocol v2，参加宇宙第 2 回原生调度 (v2) 端到端模拟（`--mode mission --mission-policy native`）：
 
 1. **在 `hello` 响应中声明能力**：
    ```json
