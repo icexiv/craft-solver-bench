@@ -890,6 +890,7 @@ fn eval_sweep_case(
         }
         SolverMode::Step => {
             let mut consecutive_spawn_failures: u32 = 0;
+            let mut consecutive_prepare_timeouts: u32 = 0;
             let step_timeout_ms = cfg.budget_ms.saturating_add(cfg.step_timeout_grace_ms);
 
             for ep in 0..cfg.episodes {
@@ -973,6 +974,7 @@ fn eval_sweep_case(
 
                 let (prepare_wall_ms, reported_prepare_wall_ms) = match start_res {
                     Ok(resp) if !resp.ok => {
+                        consecutive_prepare_timeouts = 0;
                         respawn_kill(client_slot, monitor);
                         push_sweep_illegal(
                             &mut illegal_events,
@@ -1004,8 +1006,12 @@ fn eval_sweep_case(
                                 .unwrap_or_else(|| "unsupported_by_solver".to_string()),
                         );
                     }
-                    Ok(resp) => (start_wall_ms, resp.prepare_wall_ms),
+                    Ok(resp) => {
+                        consecutive_prepare_timeouts = 0;
+                        (start_wall_ms, resp.prepare_wall_ms)
+                    }
                     Err(RpcError::Timeout(_)) => {
+                        consecutive_prepare_timeouts += 1;
                         respawn_kill(client_slot, monitor);
                         episodes.push(failed_sweep_episode(
                             ep,
@@ -1020,9 +1026,28 @@ fn eval_sweep_case(
                             true,
                             "prepare_timeout",
                         ));
+                        if consecutive_prepare_timeouts >= 2 {
+                            for rem_ep in (ep + 1)..cfg.episodes {
+                                episodes.push(failed_sweep_episode(
+                                    rem_ep,
+                                    ep_ds_seed(rem_ep),
+                                    &recipe_spec,
+                                    case.charge_cap,
+                                    0.0,
+                                    start_wall_ms,
+                                    None,
+                                    start_subseq_overrun_sec,
+                                    false,
+                                    true,
+                                    "prepare_timeout",
+                                ));
+                            }
+                            break;
+                        }
                         continue;
                     }
                     Err(_) => {
+                        consecutive_prepare_timeouts = 0;
                         respawn_kill(client_slot, monitor);
                         push_sweep_illegal(
                             &mut illegal_events,

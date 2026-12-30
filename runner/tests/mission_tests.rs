@@ -4293,3 +4293,121 @@ for line in sys.stdin:
     assert_eq!(m_rep.per_mission[0].illegal_count, 0, "specialist actions must be legal in engine.rs");
     assert_eq!(m_rep.per_mission[0].crafter_profile, "e73_pen_fp_sp_150");
 }
+
+#[test]
+fn test_sweep_consecutive_prepare_timeout_circuit_breaker() {
+    use bench_runner::mission::{CosmicSweepConfig, run_cosmic_sweep};
+    // 1) Always timing out on episode_start must trip the 2-strike breaker instead of running all 6 episodes,
+    //    while still recording supported=true and all 6 episodes as prepare_timeout (kept in DP denominator).
+    let py_always_hang = r##"
+import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "prep-hang", "solver_name": "Prep Hang",
+            "mode": "step", "device": "cpu",
+            "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        time.sleep(5.0)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+    let t0 = std::time::Instant::now();
+    let cfg = CosmicSweepConfig {
+        mission_dataset_path: mission_dataset_path(),
+        profile: "era_bis".to_string(),
+        solver_cmd: py_cmd(py_always_hang),
+        solver_id: "prep-hang".to_string(),
+        solver_label: "Prep Hang".to_string(),
+        episodes: 6,
+        budget_ms: 200,
+        macro_budget_ms: 2000,
+        prepare_timeout_ms: 250,
+        step_timeout_grace_ms: 200,
+        macro_timeout_grace_ms: 500,
+        hello_timeout_ms: 5000,
+        threads: 1,
+        max_sims: None,
+        seed: 42,
+        solver_args: json!({}),
+        isolate_per_case: false,
+        only_missions: Some(vec!["U1060".to_string()]),
+        only_recipes: None,
+        only_cases: Some(vec!["r37520__e73_pen_fp_ns_150__iq0__stellar_steady_hand_c0".to_string()]),
+        max_steps: 50,
+        sample_interval_ms: 20,
+        force_specialist: false,
+        condition_model_override: Some("deterministic_normal".to_string()),
+        env_salt: None,
+        random_env_salt: false,
+        orb_model_override: OrbModelOverride::Dataset,
+        pin_cores: None,
+    };
+    let rep = run_cosmic_sweep(&cfg).expect("sweep with prepare timeout should succeed");
+    let elapsed_ms = t0.elapsed().as_millis();
+    assert_eq!(rep.cases.len(), 1);
+    let c = &rep.cases[0];
+    assert!(c.supported, "prepare_timeout must remain supported=true in denominator");
+    assert_eq!(c.episodes_run, 6);
+    assert_eq!(c.episodes.len(), 6);
+    assert_eq!(c.timeout_count, 6);
+    assert_eq!(c.illegal_count, 0);
+    assert_eq!(c.completion_rate, 0.0);
+    for (i, ep) in c.episodes.iter().enumerate() {
+        assert_eq!(ep.episode_idx, i);
+        assert_eq!(ep.outcome, "prepare_timeout");
+        assert!(!ep.completed);
+        assert_eq!(ep.timeouts, 1);
+    }
+    // 2 strikes x 250ms = ~500ms + respawn overhead, strictly less than 6 x 250ms = 1500ms
+    assert!(
+        c.episodes[2].wall_ms == 0.0 && c.episodes[5].wall_ms == 0.0,
+        "breaker-filled episodes 2..5 must have wall_ms=0.0"
+    );
+    assert!(
+        elapsed_ms < 1400,
+        "2-strike breaker should abort after 2 strikes, not wait all 6 (elapsed={elapsed_ms}ms)"
+    );
+
+    // 2) Single transient prepare_timeout on ep0 followed by success on ep1..2 must NOT trip the breaker.
+    let py_transient = r##"
+import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    op = msg.get("op")
+    if op == "hello":
+        print(json.dumps({
+            "ok": True, "solver_id": "prep-once", "solver_name": "Prep Once",
+            "mode": "step", "device": "cpu",
+            "supported_actions": ["BasicSynthesis"], "version": "1.0"
+        }), flush=True)
+    elif op == "episode_start":
+        if msg["episode_id"].endswith("#ep0"):
+            time.sleep(5.0)
+        else:
+            print(json.dumps({"req_id": msg["req_id"], "ok": True, "supported": True}), flush=True)
+    elif op == "step":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True, "action": "BasicSynthesis"}), flush=True)
+    elif op == "episode_end":
+        print(json.dumps({"req_id": msg["req_id"], "ok": True}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True}), flush=True)
+        break
+"##;
+    let mut cfg2 = cfg;
+    cfg2.solver_cmd = py_cmd(py_transient);
+    cfg2.solver_id = "prep-once".to_string();
+    cfg2.episodes = 3;
+    let rep2 = run_cosmic_sweep(&cfg2).expect("transient prepare timeout sweep failed");
+    let c2 = &rep2.cases[0];
+    assert!(c2.supported);
+    assert_eq!(c2.episodes.len(), 3);
+    assert_eq!(c2.episodes[0].outcome, "prepare_timeout");
+    assert_ne!(c2.episodes[1].outcome, "prepare_timeout");
+    assert_ne!(c2.episodes[2].outcome, "prepare_timeout");
+    assert_eq!(c2.timeout_count, 1);
+}
