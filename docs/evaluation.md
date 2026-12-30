@@ -105,7 +105,7 @@
 为了在不修改任何第三方求解器源码的前提下，公平比较“单炉求解能力”与“原生任务调度能力”，宇宙探索采用两回结构，且两回共用同一套 `runner/src/mission/scoring.rs` 计分与阶段返还规则：
 
 - **第 1 回（全员同尺：`(recipe, c)` 单炉扫测 + 离线 Bellman DP）**：
-  1. `bench-runner --mode cosmic-sweep` 对全部 13 个活跃 7.x 求解器，按 `(recipe_id, init_quality, duty_action, c)` 扫测合法充能上限 `c ∈ 0..=C_max`（标准任务 `C_max = total_charges`；三阶段超难取实用单炉上限：`MaterialMiracle` 上限 `4`、`StellarSteadyHand` 上限 `6`），记录每局完工、品质、HQ 概率、耗充能、动画时长与超 GCD 超支时间。同一 `(recipe_id, init_quality, ep_idx)` 跨不同 `c` 共用配对随机流（域前缀 `cosmic-sweep-env-v1:` / `cosmic-sweep-solver-v1:`）。
+  1. `bench-runner --mode cosmic-sweep` 对全部 14 个活跃 7.x 求解器，按 `(recipe_id, init_quality, duty_action, c)` 扫测合法充能上限 `c ∈ 0..=C_max`（标准任务 `C_max = total_charges`；三阶段超难取实用单炉上限：`MaterialMiracle` 上限 `4`、`StellarSteadyHand` 上限 `6`），记录每局完工、品质、HQ 概率、耗充能、动画时长与超 GCD 超支时间。同一 `(recipe_id, init_quality, ep_idx)` 跨不同 `c` 共用配对随机流（域前缀 `cosmic-sweep-env-v1:` / `cosmic-sweep-solver-v1:`）。
   2. `bench-runner --mode cosmic-dp` 将单炉经验样本压缩为精确概率桶（零蒙特卡洛二次方差），在 **`200ms` 离散时间步长**（`DP_TIME_TICK_MS = 200`）上执行倒推 Bellman DP——`standard_live`（`2.2s / 3.2s / 5.0s`）与 `ideal_gcd`（`2.0s / 3.0s / 3.0s`）恰好全是 `200ms` 的整数倍，因此每炉时长**零离散舍入误差**。
   3. 单次 `cosmic-dp` 同步产出 3 个计时视图（`standard_live`、`standard_live_shadow`、`ideal_gcd`）× 6 种跨炉充能策略：理论最优分配 `dp_optimal`（标准 7 题按 `金星率 > 银星及以上率 > 铜星及以上率 > 均分 > 少用充能` 字典序寻优；三阶段超难按 `期望总分 > S2 率 > S1 率 > 少用充能` 寻优）以及 `passthrough`、`even_cap`、`zero_duty`、`cap_first`、`cap_second` 固定基线。对宏求解器 0 步超时退化场景，DP 同步镜像在线引擎的防空转中止保护。
 - **第 2 回（原生任务调度在线实测）**：

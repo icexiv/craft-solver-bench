@@ -9,6 +9,8 @@ orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),expert,11,86.73,86.1
 orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),overall,45,94.46,96.18,1.72,0.43,3.30,社区更高（显著）,,,
 orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,expert,11,62.91,59.27,-3.64,-6.00,-1.09,校准更高（显著）,,,
 orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,overall,45,86.27,88.86,2.59,-0.03,5.85,无显著差异,,,
+orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,expert,11,96.73,96.91,0.18,0.00,0.55,无显著差异,,,
+orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,overall,45,98.01,99.10,1.08,0.27,2.16,社区更高（显著）,,,
 orb_sensitivity,craftzero-192,CraftZero 192,expert,11,89.27,89.27,0.00,-1.45,1.27,无显著差异,,,
 orb_sensitivity,craftzero-192,CraftZero 192,overall,45,95.67,96.56,0.89,0.06,1.90,社区更高（显著）,,,
 orb_sensitivity,artisan-expert,Artisan Expert,expert,5,47.20,43.60,-3.60,-8.40,0.40,无显著差异,,,
@@ -28,3 +30,5 @@ waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqued
 waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:community,200,,97.50,,94.28,98.93,Wilson 95% CI (comp=99.5%),,67.86,0
 waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),65.49,,0
 waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:community,200,,97.00,,93.61,98.62,Wilson 95% CI (comp=100.0%),,67.07,0
+waterway_200ep,sirencraft-2ply,SirenCraft 2-ply,dt_7_55_aqueduct_5star:dataset,200,98.50,,,95.68,99.49,Wilson 95% CI (comp=98.5%),59.66,,0
+waterway_200ep,sirencraft-2ply,SirenCraft 2-ply,dt_7_55_aqueduct_5star:community,200,,99.50,,97.22,99.91,Wilson 95% CI (comp=99.5%),,60.66,0

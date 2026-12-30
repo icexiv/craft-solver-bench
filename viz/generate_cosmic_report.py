@@ -1411,6 +1411,7 @@ def plot_fig_c4_policy_ablation(
 REPRESENTATIVE_EXPERT_SOLVERS: tuple[str, ...] = (
     "icexiv-sh-det-50ms",
     "icexiv-puct-20ms",
+    "sirencraft-2ply",
     "craftzero-192",
     "artisan-expert",
 )
@@ -1458,10 +1459,16 @@ def plot_fig_c5_gear_lookup_4x4(
     ]
 
     n_panels = len(chosen)
-    nrows_fig = 2 if n_panels > 2 else 1
-    ncols_fig = 2 if n_panels > 1 else 1
-    fig_h = 8.8 if nrows_fig == 2 else 5.2
-    fig, axes = plt.subplots(nrows_fig, ncols_fig, figsize=(15.4, fig_h))
+    if n_panels >= 5:
+        nrows_fig, ncols_fig = 2, 3
+        fig_w, fig_h = 18.2, 9.2
+    elif n_panels > 2:
+        nrows_fig, ncols_fig = 2, 2
+        fig_w, fig_h = 15.4, 8.8
+    else:
+        nrows_fig, ncols_fig = 1, max(1, n_panels)
+        fig_w, fig_h = 15.4, 5.2
+    fig, axes = plt.subplots(nrows_fig, ncols_fig, figsize=(fig_w, fig_h))
     if n_panels == 1:
         axes_flat = [axes]
     else:
@@ -1473,7 +1480,40 @@ def plot_fig_c5_gear_lookup_4x4(
 
     for p_idx, ax in enumerate(axes_flat):
         if p_idx >= n_panels:
-            ax.set_axis_off()
+            if n_panels == 5 and p_idx == 5:
+                # Populate 6th slot with a concise reading guide & solver legend card
+                ax.set_axis_off()
+                card_lines = [
+                    "16 档速查阅读指南",
+                    "",
+                    "• 纵轴：禁断 × 食药（自上而下递进）",
+                    "• 横轴：专家证 × 主手红球倍率",
+                    "• 格内上行：标准 7 题金星率 (%)",
+                    "• 格内下行：3 阶段超难平均总分",
+                    "",
+                    "入图 5 家代表性高难求解器：",
+                ]
+                for sid_c in chosen:
+                    card_lines.append(f"  · {solver_display_label(sid_c)}")
+                ax.text(
+                    0.06,
+                    0.92,
+                    "\n".join(card_lines),
+                    transform=ax.transAxes,
+                    ha="left",
+                    va="top",
+                    fontsize=9.4,
+                    linespacing=1.45,
+                    color=VIZ_THEME.C_TEXT,
+                    bbox=dict(
+                        boxstyle="round,pad=0.7",
+                        facecolor=VIZ_THEME.C_CARD_BG,
+                        edgecolor=VIZ_THEME.C_BORDER,
+                        linewidth=0.9,
+                    ),
+                )
+            else:
+                ax.set_axis_off()
             continue
         sid = chosen[p_idx]
         VIZ_THEME.style_axes(ax, grid_axis="none", show_all_spines=True)
@@ -1561,7 +1601,7 @@ def plot_fig_c5_gear_lookup_4x4(
 
     VIZ_THEME.add_header_and_footer(
         fig,
-        title="图 C5  16 档 EXD 配装速查表（4×4 热力格 · 4 家代表性高难求解器）",
+        title=f"图 C5  16 档 EXD 配装速查表（4×4 热力格 · {n_panels} 家代表性高难求解器）",
         subtitle="第 1 回 dp_optimal（standard_live）· 每格上行为 7 标准任务金星率，下行为 3 阶段超难平均总分",
         footer="注：按自身配装对照行（禁断×食药）与列（专家证×主手倍率）即可直接查格；Artisan Expert 仅覆盖 6/7 标准任务（不含普通配方 U31 成品）。",
         left_x=0.02,
@@ -1569,7 +1609,7 @@ def plot_fig_c5_gear_lookup_4x4(
         subtitle_y=0.946,
         footer_y=0.012,
     )
-    plt.subplots_adjust(left=0.115, right=0.905, top=0.875, bottom=0.095, wspace=0.10, hspace=0.28)
+    plt.subplots_adjust(left=0.095 if ncols_fig == 3 else 0.115, right=0.905, top=0.875, bottom=0.095, wspace=0.10, hspace=0.28)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path)
     plt.close(fig)
@@ -1783,7 +1823,7 @@ def plot_fig_c6_upgrade_ladder(
     VIZ_THEME.style_axes(ax_r, grid_axis="y")
 
     legend_handles = []
-    markers = ["o", "s", "D", "^"]
+    markers = ["o", "s", "P", "D", "^"]
 
     # Collect start/end y positions to avoid text overlaps
     l_end_pts: list[tuple[float, str, str]] = []
@@ -1916,11 +1956,11 @@ def plot_fig_c6_upgrade_ladder(
     ax_r.text(
         0.02,
         0.96,
-        f"4 家均值净提升：禁断 {rep_me['melded']:+.1f}pp ｜ 食药 {rep_me['food_potion']:+.1f}pp ｜ 专家 {rep_me['specialist']:+.1f}pp ｜ 1.75× {rep_me['tool_175']:+.1f}pp",
+        f"{len(chosen)} 家均值净提升：禁断 {rep_me['melded']:+.1f}pp ｜ 食药 {rep_me['food_potion']:+.1f}pp ｜ 专家 {rep_me['specialist']:+.1f}pp ｜ 1.75× {rep_me['tool_175']:+.1f}pp",
         transform=ax_r.transAxes,
         ha="left",
         va="top",
-        fontsize=7.6,
+        fontsize=7.5,
         color=VIZ_THEME.C_SUBTEXT,
         bbox=dict(boxstyle="round,pad=0.35", facecolor=VIZ_THEME.C_CARD_BG, edgecolor=VIZ_THEME.C_BORDER, linewidth=0.7),
     )
@@ -1933,16 +1973,16 @@ def plot_fig_c6_upgrade_ladder(
     fig.legend(
         handles=all_leg_handles,
         loc="upper left",
-        ncol=6,
+        ncol=len(all_leg_handles),
         frameon=False,
         bbox_to_anchor=(0.015, 0.892),
-        fontsize=8.6,
+        fontsize=8.3,
     )
     VIZ_THEME.add_header_and_footer(
         fig,
-        title="图 C6  配装升级阶梯与四因子收益拆解（4 家代表性高难求解器 · 第 1 回 dp_optimal）",
+        title=f"图 C6  配装升级阶梯与四因子收益拆解（{len(chosen)} 家代表性高难求解器 · 第 1 回 dp_optimal）",
         subtitle="左/中：按玩家常见投入顺序逐级叠加食药、禁断、专家证与 1.75× 主手；右：无食药与满食药下开启专家证的金星率净提升对照",
-        footer="注：4 因子边际净提升基于 16 档配对差分计算；头部高难求解器在无食药吃紧时专家证（+15 CP 与专精技）增幅更大，全部 13 家明细见表 6.1。",
+        footer=f"注：4 因子边际净提升基于 16 档配对差分计算；头部高难求解器在无食药吃紧时专家证（+15 CP 与专精技）增幅更大，全部 {len(per_solver)} 家明细见表 6.1。",
         left_x=0.02,
         title_y=0.985,
         subtitle_y=0.938,
@@ -2054,7 +2094,7 @@ def generate_markdown_report(
         timed_missions,
     )
     top_p1_items: list[str] = []
-    for sid in ("icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl", "craftzero-192", "artisan-expert"):
+    for sid in ("icexiv-sh-det-50ms", "icexiv-puct-20ms", "icexiv-pure-rl", "sirencraft-2ply", "craftzero-192", "artisan-expert"):
         r1 = p1_index_top.get((primary_profile, sid))
         if r1 is None:
             continue
@@ -2120,7 +2160,7 @@ def generate_markdown_report(
             s_s = _mean_opt([per_solver_factors[s]["main_effects"]["specialist"]["timed3_score_delta"] for s in rep_sids])
             t_s = _mean_opt([per_solver_factors[s]["main_effects"]["tool_175"]["timed3_score_delta"] for s in rep_sids])
             lines.append(
-                f"- **16 档配装提升优先级（4 家代表性高难求解器均值）**：禁断（`{m_g:+.1f} pp` / `{m_s:+.0f}` 分）与食药（`{f_g:+.1f} pp` / `{f_s:+.0f}` 分）是最大的两项属性杠杆；其次为专家证（`{s_g:+.1f} pp` / `{s_s:+.0f}` 分）与 1.75× 主手（`{t_g:+.1f} pp` / `{t_s:+.0f}` 分，在三阶段超难上 1.75× 红球倍率收益高于专家证）。此外，在无食药吃紧档位开启专家证（+15 CP 与专精技能）的金星率增幅明显大于满食药高配档（详见图 C5 速查格与图 C6 阶梯图）。"
+                f"- **16 档配装提升优先级（{len(rep_sids)} 家代表性高难求解器均值）**：禁断（`{m_g:+.1f} pp` / `{m_s:+.0f}` 分）与食药（`{f_g:+.1f} pp` / `{f_s:+.0f}` 分）是最大的两项属性杠杆；其次为专家证（`{s_g:+.1f} pp` / `{s_s:+.0f}` 分）与 1.75× 主手（`{t_g:+.1f} pp` / `{t_s:+.0f}` 分，在三阶段超难上 1.75× 红球倍率收益高于专家证）。此外，在无食药吃紧档位开启专家证（+15 CP 与专精技能）的金星率增幅明显大于满食药高配档（详见图 C5 速查格与图 C6 阶梯图）。"
             )
     lines.append("")
 

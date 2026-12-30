@@ -63,6 +63,7 @@ CJK_FONT_CANDIDATES: tuple[str, ...] = (
 # =============================================================================
 # Same solver ALWAYS keeps the exact same color in both single-craft & cosmic charts:
 #   - icexiv family   : deep-to-sky blue gradient (#1D4ED8 -> #93C5FD)
+#   - SirenCraft 2-ply: emerald green (#16A34A)
 #   - CraftZero 192   : deep teal (#0D9488)
 #   - Artisan family  : warm amber (#D97706 / #F59E0B)
 #   - Raphael-RS      : soft violet (#7C3AED / #A78BFA)
@@ -126,6 +127,16 @@ SOLVER_PALETTE: dict[str, dict[str, Any]] = {
         "color": "#93C5FD",
         "dash": "6,3",
         "width": 2.2,
+    },
+    "sirencraft-2ply": {
+        "label": "SirenCraft 2-ply",
+        "full_label": "SirenCraft (2-ply Expectimax)",
+        "compact": "SirenCraft 2-ply",
+        "family": 2,
+        "order": 19,
+        "color": "#16A34A",
+        "dash": "",
+        "width": 2.9,
     },
     "craftzero-192": {
         "label": "CraftZero 192",

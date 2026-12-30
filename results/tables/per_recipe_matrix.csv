@@ -4,6 +4,7 @@
 0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,9.83,0,2.236,21.67,650.0,7.35
 0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,9.87,0,0.023,0.33,10.0,5.43
 0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,9.70,0,20.438,197.33,5920.0,16.73
+0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,11.67,0,1.280,15.67,470.0,87.41
 0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,9.80,0,9.333,108.33,3250.0,33.05
 0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 0,arr_2_0_normal_lv50,1395,2.0,2.x,2.x 常规,显贵短上衣,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,9.90,0,1.117,14.67,440.0,61.45
@@ -24,6 +25,7 @@
 1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,10.37,0,2.332,24.00,720.0,7.29
 1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,10.23,0,0.023,0.00,0.0,5.43
 1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,10.30,0,20.381,209.00,6270.0,16.69
+1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,11.77,0,1.282,15.67,470.0,92.81
 1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,10.13,0,11.207,147.33,4420.0,34.37
 1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 1,arr_2_0_master_1star,1506,2.0,2.x,2.x 常规,五海杂烩汤,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,10.63,0,1.108,11.00,330.0,76.81
@@ -44,6 +46,7 @@
 2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.00,0,4.395,65.67,1970.0,7.23
 2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,15.53,0,0.028,0.67,20.0,5.43
 2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.80,0,20.401,341.33,10240.0,15.07
+2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,16.03,0,1.360,21.67,650.0,92.82
 2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,16.80,0,13.562,282.00,8460.0,46.81
 2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 2,arr_2_0_master_2star,1436,2.0,2.x,2.x 常规,绢布治愈长袍,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.30,0,3.025,58.67,1760.0,110.31
@@ -64,6 +67,7 @@
 3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,17.33,0,5.401,93.00,2790.0,7.36
 3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,17.97,0,0.024,0.33,10.0,5.43
 3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,93.33,100.00,98.43,18.50,0,20.311,374.00,11220.0,15.78
+3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,19.57,0,1.442,28.33,850.0,92.83
 3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,craftzero-192,CraftZero 192,step,1,supported,,,30,80.00,100.00,95.88,23.50,0,18.642,485.00,14550.0,73.96
 3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 3,arr_2_2_master_3star,30266,2.2,2.x,2.x 常规,羊绒治愈长袍,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,16.50,0,0.365,7.67,230.0,114.63
@@ -84,6 +88,7 @@
 4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.70,0,6.316,105.00,3150.0,7.34
 4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,96.67,100.00,99.95,17.43,0,0.022,0.67,20.0,5.43
 4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,96.67,100.00,99.61,18.17,0,20.354,367.67,11030.0,15.67
+4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,18.43,0,0.803,17.33,520.0,97.43
 4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,craftzero-192,CraftZero 192,step,1,supported,,,30,93.33,100.00,97.26,22.63,0,14.973,394.67,11840.0,74.83
 4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 4,arr_2_4_master_4star,30887,2.4,2.x,2.x 常规,奇蜥外套,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,16.17,0,0.489,12.33,370.0,114.64
@@ -104,6 +109,7 @@
 5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,10.67,0,5.878,62.33,1870.0,7.39
 5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,11.10,0,0.023,0.33,10.0,5.43
 5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,12.00,0,20.396,243.33,7300.0,17.58
+5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,11.20,0,0.134,1.67,50.0,97.43
 5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,10.30,0,14.183,191.00,5730.0,74.84
 5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 5,hw_3_0_normal_lv60,31165,3.0,3.x,3.x 常规,奇美纤维强袭罩衣,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,10.40,0,0.391,4.00,120.0,107.97
@@ -124,6 +130,7 @@
 6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,10.23,0,2.730,27.67,830.0,7.39
 6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,11.30,0,0.023,0.33,10.0,5.43
 6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,10.60,0,20.520,216.67,6500.0,17.29
+6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,10.57,0,0.132,1.67,50.0,97.43
 6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,10.10,0,14.092,182.00,5460.0,74.84
 6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 6,hw_3_0_master_1star,31095,3.0,3.x,3.x 常规,萨维奈短外套,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,10.43,0,0.641,7.00,210.0,107.97
@@ -144,6 +151,7 @@
 7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.27,0,7.224,109.67,3290.0,7.32
 7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,15.43,0,0.025,0.33,10.0,5.43
 7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.47,0,20.436,314.67,9440.0,17.36
+7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,15.37,0,0.142,2.33,70.0,97.43
 7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,17.40,0,14.233,298.00,8940.0,79.65
 7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 7,hw_3_05_master_2star,30977,3.05,3.x,3.x 常规,星桦木纺车,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.13,0,1.549,23.67,710.0,108.02
@@ -164,6 +172,7 @@
 8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.40,0,7.137,109.33,3280.0,7.20
 8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,15.30,0,0.023,0.33,10.0,5.43
 8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.13,0,20.427,307.67,9230.0,17.04
+8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,15.53,0,0.143,2.33,70.0,97.43
 8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,17.53,0,14.127,300.00,9000.0,80.21
 8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 8,hw_3_2_master_3star,31347,3.2,3.x,3.x 常规,荒神钢御敌耳坠,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,14.67,0,1.348,16.67,500.0,109.38
@@ -184,6 +193,7 @@
 9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.57,0,7.405,114.67,3440.0,7.41
 9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,15.97,0,0.023,0.67,20.0,5.43
 9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.20,0,20.422,329.33,9880.0,17.55
+9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,15.83,0,0.149,2.67,80.0,97.43
 9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,17.77,0,18.687,403.67,12110.0,80.47
 9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 9,hw_3_3_master_3star_ironworks,31866,3.3,3.x,3.x 常规,加隆德大地坎肩,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.13,0,1.267,17.33,520.0,109.38
@@ -204,6 +214,7 @@
 10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.13,0,7.551,113.67,3410.0,7.43
 10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,15.33,0,0.026,0.33,10.0,5.43
 10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.70,0,20.402,319.00,9570.0,17.11
+10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,16.43,0,0.140,2.33,70.0,97.43
 10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,18.07,0,16.767,377.33,11320.0,80.56
 10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 10,hw_3_4_master_4star,31987,3.4,3.x,3.x 常规,星绒强袭罩衣,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.43,0,1.324,16.33,490.0,109.23
@@ -224,6 +235,7 @@
 11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,9.50,0,4.884,46.00,1380.0,7.50
 11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,11.10,0,0.023,0.33,10.0,5.43
 11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,10.00,0,20.562,204.67,6140.0,18.09
+11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,9.87,0,0.175,2.00,60.0,97.43
 11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,13.37,0,7.927,163.33,4900.0,80.56
 11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 11,sb_4_0_normal_lv70,3498,4.0,4.x,4.x 常规,玉绸背带衬衫,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,9.83,0,0.629,6.00,180.0,109.73
@@ -244,6 +256,7 @@
 12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,12.30,0,5.169,63.33,1900.0,7.48
 12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,12.93,0,0.022,0.33,10.0,5.43
 12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,11.93,0,20.517,244.00,7320.0,18.51
+12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,11.83,0,0.186,2.33,70.0,97.43
 12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,15.27,0,10.746,245.00,7350.0,82.72
 12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 12,sb_4_0_master_1star,3558,4.0,4.x,4.x 常规,柿叶寿司,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,11.03,0,0.976,9.00,270.0,111.64
@@ -264,6 +277,7 @@
 13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,17.27,0,6.758,116.33,3490.0,7.41
 13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,16.27,0,0.025,0.67,20.0,5.43
 13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.43,0,20.435,334.67,10040.0,17.83
+13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,18.63,0,0.152,3.00,90.0,97.44
 13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,19.60,0,14.438,451.00,13530.0,169.96
 13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 13,sb_4_05_master_2star,32339,4.05,4.x,4.x 常规,铬铁长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,16.53,0,2.003,29.67,890.0,112.24
@@ -284,6 +298,7 @@
 14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.73,0,7.073,117.67,3530.0,7.37
 14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,17.37,0,0.019,0.33,10.0,5.43
 14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.53,0,20.484,337.67,10130.0,17.89
+14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,96.67,96.67,96.67,19.87,0,0.154,3.00,90.0,97.44
 14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,20.30,0,13.091,375.00,11250.0,169.96
 14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 14,sb_4_2_master_3star,32555,4.2,4.x,4.x 常规,夜钢长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.87,0,2.219,29.33,880.0,113.54
@@ -304,6 +319,7 @@
 15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.70,0,8.045,134.00,4020.0,7.52
 15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,17.90,0,0.020,0.33,10.0,5.43
 15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.30,0,20.480,332.67,9980.0,18.46
+15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,19.60,0,0.152,3.33,100.0,97.44
 15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,20.50,0,13.398,388.67,11660.0,165.79
 15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 15,sb_4_4_master_4star,33073,4.4,4.x,4.x 常规,罗刹剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,16.23,0,1.979,30.67,920.0,118.79
@@ -324,6 +340,7 @@
 16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,9.77,0,0.394,4.00,120.0,7.39
 16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,10.10,0,0.025,0.33,10.0,5.43
 16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,9.77,0,20.566,200.33,6010.0,19.83
+16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,10.63,0,0.212,2.33,70.0,97.44
 16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,14.70,0,7.477,200.00,6000.0,146.66
 16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 16,shb_5_0_normal_lv80,4376,5.0,5.x,5.x 常规,矮人银手锯,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,9.77,0,0.760,7.00,210.0,118.79
@@ -344,6 +361,7 @@
 17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,15.57,0,7.027,109.33,3280.0,7.56
 17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,16.53,0,0.029,0.67,20.0,5.43
 17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,19.37,0,20.398,393.67,11810.0,17.71
+17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,15.47,0,0.224,3.67,110.0,97.44
 17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,15.23,0,17.634,444.00,13320.0,185.84
 17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 17,shb_5_05_master_2star,33379,5.05,5.x,5.x 常规,中庸御敌战铠,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.23,0,1.825,26.67,800.0,113.23
@@ -364,6 +382,7 @@
 18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,16.70,0,6.962,116.00,3480.0,7.61
 18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,17.10,0,0.027,0.67,20.0,5.43
 18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,19.83,0,20.433,403.67,12110.0,17.42
+18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,16.60,0,0.244,4.33,130.0,97.44
 18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,16.30,0,14.973,418.33,12550.0,213.04
 18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 18,shb_5_2_master_3star,33801,5.2,5.x,5.x 常规,伊修加德新型长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,15.87,0,2.227,31.67,950.0,122.42
@@ -384,6 +403,7 @@
 19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,98.00,100.00,94.41,27.16,0,8.125,220.20,11010.0,7.60
 19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,96.00,100.00,96.02,28.24,0,0.033,1.20,60.0,5.43
 19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,92.00,100.00,98.52,31.62,0,20.314,640.20,32010.0,16.82
+19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,100.00,100.00,95.20,28.96,0,0.396,12.00,600.0,99.74
 19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,craftzero-192,CraftZero 192,step,1,supported,,,50,98.00,100.00,94.29,25.86,0,13.538,496.20,24810.0,319.06
 19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,artisan-expert,Artisan Expert,step,0,unsupported,requires_level_90,,0,,,,,0,,,,
 19,shb_5_21_ishgard_p2_expert,33753,5.21,5.x,5.x 天穹街高难,第二期重建用的特供衣柜,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -404,6 +424,7 @@
 20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,96.00,100.00,93.95,35.94,0,8.699,311.60,15580.0,7.64
 20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,86.00,100.00,94.85,37.12,0,0.028,1.20,60.0,5.43
 20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,68.00,100.00,94.29,35.28,0,20.303,713.80,35690.0,15.93
+20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,100.00,100.00,94.22,35.46,0,0.454,16.80,840.0,99.74
 20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,craftzero-192,CraftZero 192,step,1,supported,,,50,98.00,100.00,93.60,33.26,0,15.152,640.40,32020.0,332.93
 20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,artisan-expert,Artisan Expert,step,0,unsupported,requires_level_90,,0,,,,,0,,,,
 20,shb_5_31_ishgard_p3_expert,34415,5.31,5.x,5.x 天穹街高难,第三期重建用的特供金匠工作台,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -424,6 +445,7 @@
 21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,17.70,0,8.674,153.00,4590.0,7.52
 21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,18.17,0,0.030,0.67,20.0,5.43
 21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,20.87,0,20.409,424.33,12730.0,17.54
+21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,17.00,0,0.215,3.67,110.0,99.75
 21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,16.90,0,19.047,628.67,18860.0,332.93
 21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 21,shb_5_4_master_4star,34481,5.4,5.x,5.x 常规,总督长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,16.60,0,2.932,36.00,1080.0,130.29
@@ -444,6 +466,7 @@
 22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,94.00,100.00,92.36,34.24,0,8.937,305.00,15250.0,7.76
 22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,88.00,100.00,92.92,35.72,0,0.031,1.40,70.0,5.43
 22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,76.00,100.00,93.89,35.16,0,20.299,711.00,35550.0,18.04
+22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,100.00,100.00,91.99,35.62,0,0.606,23.40,1170.0,100.34
 22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,craftzero-192,CraftZero 192,step,1,supported,,,50,98.00,100.00,92.28,32.62,0,17.982,775.40,38770.0,415.80
 22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,artisan-expert,Artisan Expert,step,0,unsupported,requires_level_90,,0,,,,,0,,,,
 22,shb_5_41_ishgard_p4_expert,34473,5.41,5.x,5.x 天穹街高难,第四期重建用的特供冰盒,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -464,6 +487,7 @@
 23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,100.00,100.00,99.79,34.38,0,8.734,299.40,14970.0,7.74
 23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,96.00,100.00,99.31,36.60,0,0.028,1.20,60.0,5.43
 23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,78.00,100.00,97.95,35.60,0,20.302,720.00,36000.0,17.92
+23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,100.00,100.00,99.78,34.88,0,0.422,14.80,740.0,100.34
 23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,craftzero-192,CraftZero 192,step,1,supported,,,50,96.00,100.00,99.26,32.22,0,15.346,665.40,33270.0,415.80
 23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,artisan-expert,Artisan Expert,step,0,unsupported,requires_level_90,,0,,,,,0,,,,
 23,shb_5_51_resplendent_a,34603,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第一次加工部件：刻木,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -484,6 +508,7 @@
 24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,94.00,100.00,98.41,36.06,0,9.380,337.00,16850.0,7.79
 24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,78.00,100.00,95.31,39.00,0,0.026,1.40,70.0,5.43
 24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,78.00,100.00,97.05,34.08,0,20.301,689.20,34460.0,17.31
+24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,96.00,96.00,95.98,37.50,0,0.514,19.80,990.0,108.33
 24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,craftzero-192,CraftZero 192,step,1,supported,,,50,84.00,100.00,96.13,34.86,0,16.746,756.40,37820.0,441.12
 24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,artisan-expert,Artisan Expert,step,0,unsupported,requires_level_90,,0,,,,,0,,,,
 24,shb_5_51_resplendent_b,34611,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第二次加工部件：刻木,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -504,6 +529,7 @@
 25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,94.00,100.00,99.12,44.72,0,8.659,385.80,19290.0,7.75
 25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,78.00,100.00,94.77,44.34,0,0.027,1.40,70.0,5.43
 25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,54.00,100.00,94.71,37.46,0,20.305,757.80,37890.0,17.55
+25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,98.00,100.00,99.72,42.36,0,0.647,28.80,1440.0,108.62
 25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,craftzero-192,CraftZero 192,step,1,supported,,,50,84.00,100.00,96.19,42.66,0,20.142,1029.20,51460.0,441.12
 25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,artisan-expert,Artisan Expert,step,0,unsupported,requires_level_90,,0,,,,,0,,,,
 25,shb_5_51_resplendent_c,34619,5.51,5.x,5.51 辉煌工具高难,辉煌工具的第三次加工部件：刻木,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -524,6 +550,7 @@
 26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,13.23,0,8.264,108.67,3260.0,7.37
 26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,14.70,0,0.021,0.33,10.0,5.43
 26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,14.33,0,20.481,292.67,8780.0,20.38
+26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,14.17,0,0.222,3.33,100.0,108.62
 26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,14.33,0,13.864,320.67,9620.0,438.93
 26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 26,ew_6_0_normal_lv90,5166,6.0,6.x,6.x 常规,球粒陨石手锯,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,12.73,0,1.133,11.67,350.0,130.29
@@ -544,6 +571,7 @@
 27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,22.43,0,9.279,207.67,6230.0,7.75
 27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,93.33,100.00,99.90,22.60,0,0.030,1.00,30.0,5.43
 27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,93.33,100.00,99.77,23.33,0,20.356,473.33,14200.0,17.55
+27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,24.30,0,0.245,6.00,180.0,108.62
 27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,96.67,100.00,98.93,23.83,0,16.812,709.33,21280.0,297.31
 27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 27,ew_6_05_master_2star,34800,6.05,6.x,6.x 常规,古典风格长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,96.67,96.67,96.67,21.23,0,2.680,49.67,1490.0,128.39
@@ -564,6 +592,7 @@
 28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,93.33,100.00,98.84,23.90,0,8.944,213.33,6400.0,7.80
 28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,86.67,96.67,95.53,24.70,0,0.031,1.00,30.0,5.43
 28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,86.67,100.00,98.39,24.47,0,20.350,496.00,14880.0,16.95
+28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,93.33,100.00,98.40,25.60,0,0.348,9.67,290.0,108.62
 28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,93.33,100.00,96.69,25.97,0,14.676,681.00,20430.0,308.00
 28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 28,ew_6_2_master_3star,35026,6.2,6.x,6.x 常规,复兴长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,80.00,96.67,96.16,21.37,0,3.345,65.67,1970.0,123.16
@@ -584,6 +613,7 @@
 29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,70.00,98.00,89.20,69.42,0,10.324,714.00,35700.0,7.64
 29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,76.00,100.00,94.62,61.04,0,0.026,1.80,90.0,5.43
 29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,14.00,100.00,85.20,39.72,0,20.286,802.80,40140.0,18.12
+29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,92.00,92.00,91.54,58.48,0,0.624,37.40,1870.0,108.82
 29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,craftzero-192,CraftZero 192,step,1,supported,,,50,78.00,100.00,93.13,54.46,0,17.857,1135.40,56770.0,424.14
 29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,artisan-expert,Artisan Expert,step,1,supported,,,50,28.00,100.00,83.88,60.70,0,3.282,240.00,12000.0,104.12
 29,ew_6_3_water_otter_expert,35491,6.3,6.x,6.x 莫雯/辉煌工具与水城高难,家用獭獭喷泉部件,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -604,6 +634,7 @@
 30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,99.58,19.17,0,5.837,111.67,3350.0,7.74
 30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,99.91,21.00,0,0.031,1.00,30.0,5.43
 30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,21.10,0,20.378,428.67,12860.0,18.12
+30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,99.65,20.93,0,0.236,5.00,150.0,108.82
 30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,99.71,18.30,0,15.180,435.67,13070.0,424.13
 30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 30,ew_6_35_splendorous_step2,35409,6.35,6.x,6.x 常规,面向收藏家的马林巴琴,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,99.71,18.07,0,2.006,31.33,940.0,130.35
@@ -624,6 +655,7 @@
 31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,93.33,96.67,96.38,28.60,0,8.900,253.67,7610.0,7.77
 31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,90.00,100.00,99.62,28.00,0,0.030,1.00,30.0,5.43
 31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,86.67,100.00,97.94,27.80,0,20.326,563.00,16890.0,18.04
+31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,90.00,100.00,97.72,29.63,0,0.513,15.33,460.0,108.82
 31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,90.00,100.00,96.18,29.70,0,21.604,866.00,25980.0,345.86
 31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 31,ew_6_4_master_4star,35499,6.4,6.x,6.x 常规,继业者长剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,73.33,100.00,98.66,24.70,0,4.404,101.67,3050.0,139.00
@@ -644,6 +676,7 @@
 32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,99.98,24.70,0,6.393,157.33,4720.0,7.64
 32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,25.73,0,0.030,0.67,20.0,5.43
 32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,93.33,100.00,99.76,25.03,0,20.342,507.33,15220.0,17.33
+32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,99.99,25.57,0,0.240,6.33,190.0,108.82
 32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,99.97,23.13,0,19.799,752.67,22580.0,345.86
 32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 32,ew_6_45_splendorous_step4,35608,6.45,6.x,6.x 常规,面向收藏家的书柜,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,99.92,22.23,0,3.621,72.67,2180.0,143.75
@@ -664,6 +697,7 @@
 33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,64.00,100.00,89.26,85.58,0,10.757,918.60,45930.0,7.74
 33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,64.00,100.00,90.32,69.16,0,0.028,2.60,130.0,5.43
 33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,8.00,100.00,78.58,41.56,0,20.265,839.60,41980.0,18.12
+33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,82.00,88.00,86.48,74.64,0,0.611,48.60,2430.0,111.33
 33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,craftzero-192,CraftZero 192,step,1,supported,,,50,54.00,100.00,87.74,65.20,0,20.369,1523.60,76180.0,468.29
 33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,artisan-expert,Artisan Expert,step,1,supported,,,50,8.00,100.00,73.86,62.24,0,2.980,180.00,9000.0,104.18
 33,ew_6_5_aetherial_arbor_expert,35699,6.5,6.x,6.x 莫雯/辉煌工具与水城高难,魔法树建造用部件,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -684,6 +718,7 @@
 34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,98.00,100.00,98.73,30.96,0,9.008,278.00,13900.0,7.77
 34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,100.00,100.00,99.74,31.70,0,0.038,1.20,60.0,5.43
 34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,92.00,100.00,99.15,36.84,0,20.281,744.80,37240.0,17.55
+34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,100.00,100.00,98.98,33.64,0,0.432,15.60,780.0,111.41
 34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,craftzero-192,CraftZero 192,step,1,supported,,,50,100.00,100.00,99.20,31.98,0,14.801,636.80,31840.0,468.29
 34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,artisan-expert,Artisan Expert,step,1,supported,,,50,94.00,100.00,98.58,50.58,0,2.434,120.40,6020.0,104.20
 34,ew_6_51_splendorous_v_expert,35683,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的竹制篱笆墙,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -704,6 +739,7 @@
 35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,96.00,100.00,99.02,35.00,0,9.393,327.40,16370.0,7.81
 35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,92.00,100.00,99.04,35.18,0,0.036,1.60,80.0,5.43
 35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,74.00,100.00,96.39,38.18,0,20.271,771.80,38590.0,16.95
+35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,98.00,100.00,98.78,36.62,0,0.566,20.80,1040.0,111.41
 35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,craftzero-192,CraftZero 192,step,1,supported,,,50,98.00,100.00,98.83,39.24,0,18.939,966.00,48300.0,465.27
 35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,artisan-expert,Artisan Expert,step,1,supported,,,50,74.00,100.00,95.82,53.56,0,2.289,142.20,7110.0,104.51
 35,ew_6_51_splendorous_vi_expert,35691,6.51,6.x,6.x 莫雯/辉煌工具与水城高难,面向收藏家的添水,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
@@ -724,6 +760,7 @@
 36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,19.20,0,8.675,165.67,4970.0,7.61
 36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,100.00,19.33,0,0.032,1.00,30.0,5.43
 36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,24.77,0,20.373,502.67,15080.0,22.98
+36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,20.57,0,0.243,5.33,160.0,111.41
 36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,18.77,0,17.144,738.00,22140.0,465.27
 36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 36,dt_7_0_normal_lv100,6118,7.0,7.x,7.x 常规,卡扎纳尔手锯,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,19.03,0,3.127,57.67,1730.0,134.12
@@ -744,6 +781,7 @@
 37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,97.25,18.83,0,7.522,141.33,4240.0,7.67
 37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,100.00,100.00,98.16,19.83,0,0.033,1.00,30.0,5.43
 37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,100.00,100.00,100.00,24.90,0,20.346,505.00,15150.0,18.63
+37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,97.73,20.00,0,0.259,5.00,150.0,111.42
 37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,98.70,19.00,0,20.372,708.67,21260.0,428.04
 37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 37,dt_7_0_collectable_lv100,35829,7.0,7.x,7.x 常规,收藏用烤牛肉夹饼,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,97.70,18.63,0,2.182,32.67,980.0,134.77
@@ -764,6 +802,7 @@
 38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,96.67,100.00,99.60,31.17,0,8.526,264.67,7940.0,7.57
 38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,93.33,100.00,99.72,31.57,0,0.032,1.00,30.0,5.43
 38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,80.00,100.00,98.07,35.17,0,20.286,710.67,21320.0,16.20
+38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,30.87,0,0.290,9.33,280.0,111.42
 38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,31.60,0,24.927,1320.67,39620.0,446.66
 38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 38,dt_7_05_master_2star,35830,7.05,7.x,7.x 常规,旧日王国宽刃剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,63.33,93.33,92.87,31.20,0,5.724,163.00,4890.0,141.77
@@ -784,6 +823,7 @@
 39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,31.57,0,8.491,267.00,8010.0,7.61
 39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,90.00,100.00,99.47,32.17,0,0.031,1.33,40.0,5.43
 39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,76.67,100.00,97.94,33.80,0,20.281,682.67,20480.0,23.81
+39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,96.67,100.00,99.21,31.60,0,0.371,11.67,350.0,111.42
 39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,31.17,0,25.998,1261.00,37830.0,446.66
 39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 39,dt_7_1_master_2star_everseeker,35959,7.1,7.x,7.x 常规,探求永恒手锯,0,artisan-standard,Artisan Standard,step,1,supported,,,30,63.33,96.67,95.75,31.43,0,4.704,146.67,4400.0,151.36
@@ -804,6 +844,7 @@
 40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,35.27,0,8.193,288.00,8640.0,7.63
 40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,83.33,100.00,98.89,36.13,0,0.031,1.33,40.0,5.43
 40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,53.33,100.00,96.07,35.10,0,20.275,708.67,21260.0,15.69
+40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,93.33,100.00,99.55,35.10,0,0.509,18.00,540.0,111.42
 40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,craftzero-192,CraftZero 192,step,1,supported,,,30,93.33,100.00,98.84,34.53,0,24.801,1336.33,40090.0,458.53
 40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 40,dt_7_2_master_3star,36088,7.2,7.x,7.x 常规,仪仗长刀,0,artisan-standard,Artisan Standard,step,1,supported,,,30,36.67,100.00,94.78,33.73,0,5.367,179.33,5380.0,151.36
@@ -824,6 +865,7 @@
 41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,93.33,100.00,99.56,32.27,0,9.075,292.00,8760.0,7.68
 41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,93.33,100.00,98.36,31.87,0,0.033,1.33,40.0,5.43
 41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,83.33,100.00,97.33,34.30,0,20.317,694.33,20830.0,20.29
+41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,96.67,100.00,99.46,32.47,0,0.368,12.33,370.0,111.42
 41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,craftzero-192,CraftZero 192,step,1,supported,,,30,90.00,100.00,96.69,34.60,0,21.808,1150.67,34520.0,655.95
 41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 41,dt_7_3_master_3star_goldthumb,37430,7.3,7.x,7.x 常规,金拇指手锯,0,artisan-standard,Artisan Standard,step,1,supported,,,30,63.33,100.00,97.92,30.53,0,4.435,135.67,4070.0,143.46
@@ -844,6 +886,7 @@
 42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,86.67,100.00,98.46,38.10,0,8.257,313.33,9400.0,7.62
 42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,73.33,100.00,97.67,38.83,0,0.028,1.00,30.0,5.43
 42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,50.00,100.00,95.19,36.70,0,20.283,742.33,22270.0,16.73
+42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,80.00,100.00,95.88,38.13,0,0.757,29.00,870.0,111.42
 42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,craftzero-192,CraftZero 192,step,1,supported,,,30,86.67,100.00,95.22,39.60,0,24.157,1251.33,37540.0,652.76
 42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 42,dt_7_4_master_4star,37834,7.4,7.x,7.x 常规,宫廷爱人之剑,0,artisan-standard,Artisan Standard,step,1,supported,,,30,30.00,100.00,92.48,32.20,0,3.924,126.00,3780.0,153.97
@@ -864,6 +907,7 @@
 43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,30,100.00,100.00,100.00,21.97,0,7.854,172.00,5160.0,7.56
 43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,30,96.67,96.67,96.67,23.73,0,0.029,1.00,30.0,5.43
 43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,30,96.67,100.00,99.64,24.00,0,20.386,487.00,14610.0,16.62
+43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,30,100.00,100.00,100.00,21.03,0,0.226,5.00,150.0,111.42
 43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,craftzero-192,CraftZero 192,step,1,supported,,,30,100.00,100.00,100.00,19.90,0,17.733,654.00,19620.0,878.28
 43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,artisan-expert,Artisan Expert,step,0,unsupported,non_expert_recipe_not_supported_by_expert_solver,,0,,,,,0,,,,
 43,dt_7_55_master_4star_ascendant_twine,38243,7.55,7.x,7.x 常规,强化菜刀用的握柄材料,0,artisan-standard,Artisan Standard,step,1,supported,,,30,100.00,100.00,100.00,19.87,0,1.907,38.67,1160.0,162.78
@@ -884,6 +928,7 @@
 44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),step,1,supported,,,50,96.00,98.00,97.49,62.70,0,9.160,573.20,28660.0,7.61
 44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),step,1,supported,,,50,100.00,100.00,100.00,61.88,0,0.041,3.20,160.0,5.19
 44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,icexiv-heuristic-20ms,icexiv-craft (Heuristic MCTS 20ms),step,1,supported,,,50,58.00,100.00,95.66,57.22,0,20.252,1154.80,57740.0,15.93
+44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,sirencraft-2ply,SirenCraft (2-ply Expectimax),step,1,supported,,,50,98.00,98.00,98.00,59.40,0,0.700,41.60,2080.0,111.42
 44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,craftzero-192,CraftZero 192,step,1,supported,,,50,94.00,100.00,99.06,63.72,0,17.140,1356.80,67840.0,1525.88
 44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,artisan-expert,Artisan Expert,step,1,supported,,,50,32.00,100.00,90.90,59.44,0,0.551,94.20,4710.0,104.44
 44,dt_7_55_aqueduct_5star,38247,7.55,7.x,7.x 损毁的水道高难,7.55 损毁的水道 5★ 高难组件（裁衣/锻铁/炼金同参数合并）,1,artisan-standard,Artisan Standard,step,0,unsupported,expert_recipe_not_supported_by_standard_solver,,0,,,,,0,,,,
