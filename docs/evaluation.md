@@ -223,7 +223,30 @@
    - `bench-runner --episode-range <start..end>` 按全局局号派生完全一致的随机种子；单炉套件将 11 道 200 局高难按 `4 × 50` 局切块并合并原始步延迟数组以精确重建跨块 `p50`/`p95`；宇宙第 2 回按任务拆块并将 3 个三阶段限时重任务（`U1395`/`U1396`/`U1397`）按 `2 × 15` 局切分合并，全部统一接入 `LptScheduler` 与 L3 `CaseCache`。
    - **通用属性驱动常驻池（零求解器名白名单）**：对未声明每案隔离（`isolate_per_unit == False`）、低/中内存（`est_ram_gib <= 1.0 GiB`）且存在多于 1 个 `WorkUnit` 的求解器，调度器自动通过 `bench-runner --mode worker-loop` 复用同槽位常驻进程（涵盖 `.NET`、`Python+.NET`、`craftzero-v2` 与 `icexiv` 等多块求解器）。任务间对子进程树写入 `/proc/<pid>/clear_refs = 5` 重置内核 `VmHWM`，出错自动 `kill_tree` 隔离重启；worker stderr 重定向至独立临时日志文件消除 64 KiB 管道阻塞风险；任一求解器剩余任务归零即触发 `close_solver()` 释放其全部空闲进程，同时对全局空闲进程数实施 LRU 上限驱逐以控制物理内存驻留。高内存隔离求解器（`raphael-*`、`bestcraft-dp`）保持每案进程级隔离。传入 `--no-worker-pool` 可回退单次拉起模式。
 
-### 3.5 异常熔断与客观中立原则
+### 3.5 分数评测与 1P 独占性能/内存微基准解耦
+
+全量分数/达标率评测追求大样本统计精度，而步延迟与峰值内存（`peak_rss_mib`）对并发争用、全核睿频回落和 SMT 干扰高度敏感。框架按 `hello.capabilities.timing_sensitive` 将求解器分为两类，并把性能/内存测量从全量分数跑测中解耦：
+
+- **定工量/确定性求解器（`timing_sensitive = false`）**：固定模拟次数、固定搜索深度或纯网络单次前向，决策逻辑与墙钟耗时无关。在跨平台与跨核心池（含 `SMT24`）的 12,880 局配对实证中，达标率与逐局动作序列保持 **0 比特差异**；此类求解器的全量分数评测可在高吞吐核池或异构机器（含 macOS ARM64）安全并行执行。
+- **墙钟限时求解器（`timing_sensitive = true`）**：在 `budget_ms` / `macro_budget_ms` 时限内动态展开搜索，搜索节点数与单核主频正相关；全量分数评测须在统一基准机上按无降频物理核池（如 `strict-12p`）运行。
+- **独立 1P 独占性能与内存微基准（`scripts/run_perf_microbench.py`）**：在基准机上零并发串行逐个测量固定代表题集——单炉 4 题（`dt_7_0_normal_lv100`、`dt_7_55_aqueduct_5star`、`ew_6_5_aetherial_arbor_expert`、`shb_5_41_ishgard_p4_expert`，默认 `8` 局，宏求解器每题仅解 `1` 次）与宇宙高充能 2 案（`pen_fp_sp_175` 下 `U1396 c=4` 与 `U1397 c=4`，默认 `5` 局）。单线程求解器独占 CCD0 最高 `prefcore` 的 `1P` 物理核，多线程求解器独占整机 `req_cores` 物理核，零 SMT 且控制面严格隔离至其余核。产物按 `<solver_id>.json` 与 `summary.json` 写入 `results/perf_microbench/<host_slug>/`（含 `meta.isolated_1p = true`、`host_info`、`sim_fingerprint` 与 `step_ms_mean/p50/p95`、`runner_mean_step_ms`、`prepare_wall_ms_mean/max`、`peak_rss_mib`、`iterations_mean`、`cpu_core_ms`、`threads`）。
+- **可视化可选消费与跨平台调度兼容**：
+  - `viz/generate_all.py` 与 `viz/generate_cosmic_report.py` 支持可选 `--perf-dir <path>`（默认探测 `results/perf_microbench/default`，目录不存在时 100% 回退全量 JSON 内置指标）。命中时延迟/内存列与 Pareto/资源图优先使用 1P 独占微基准并标注来源，达标率与得分仍严格来自全量分数 JSON。
+  - 在 macOS ARM64（`darwin`）上，调度层自动通过 `sysctl -n hw.perflevel0.physicalcpu`（回退 `hw.physicalcpu`）识别 P-core 物理核数，并自动启用 `--no-pin` 跳过 Linux 专属的 `--pin-cores` / `--runner-pin-cores` 绑核参数。
+- **典型用法**：
+  ```bash
+  # 预览全员 1P 独占性能微基准串行计划（不执行求解）
+  python3 scripts/run_perf_microbench.py --track all --dry-run
+
+  # 在目标基准机上串行采集并落盘至指定主机目录
+  python3 scripts/run_perf_microbench.py --track all --host-slug 9950x3d2-linux --resume
+
+  # 报告生成时叠加 1P 独占微基准延迟与内存（达标率/得分仍取自全量分数 JSON）
+  python3 viz/generate_all.py --perf-dir results/perf_microbench/9950x3d2-linux
+  python3 viz/generate_cosmic_report.py --perf-dir results/perf_microbench/9950x3d2-linux
+  ```
+
+### 3.6 异常熔断与客观中立原则
 
 - **`prepare_timeout` 连续 2 次熔断**：在 `cosmic-sweep` 的 `step` 模式下，若同一 case 连续 2 局在 `episode_start` 阶段触及 `prepare_timeout_ms`（如高充能下初始化耗时超过时限），runner 终止该 case 剩余局数的重复重试，将剩余局记为 `outcome = "prepare_timeout"`（`completed = false`，`timeouts = 1`），并**保留 `supported = true` 与完整分母**，避免将运行期超时归类为“不支持”而改变支持子集分母。进程连续 2 次拉起失败同样触发 `spawn_circuit_breaker` 并保留分母。
 - **零改动上游算法与中立披露**：所有适配器仅负责数据格式与动作名转换，不修改任何上游求解器算法逻辑；在报告中如实披露每个求解器的线程数、时间预算、内存上限、版本适用范围以及部分覆盖子集口径，不做主观评价。

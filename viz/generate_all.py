@@ -33,6 +33,7 @@ DEFAULT_DATASET_PATH = ROOT / "dataset/recipes_2x_to_7x.json"
 DEFAULT_RESULTS_DIR = ROOT / "results/final"
 DEFAULT_COMMUNITY_DIR = ROOT / "results/sensitivity_community"
 DEFAULT_WATERWAY_DIR = ROOT / "results/waterway_200ep"
+DEFAULT_PERF_DIR = ROOT / "results/perf_microbench/default"
 RSVG_CONVERT = shutil.which("rsvg-convert") or ("/usr/bin/rsvg-convert" if Path("/usr/bin/rsvg-convert").exists() else None)
 OXIPNG_BIN = shutil.which("oxipng")
 OPTIPNG_BIN = shutil.which("optipng")
@@ -1032,6 +1033,133 @@ def load_solvers_from_dir(
 
     solvers.sort(key=lambda s: (s["family"], s["order"], s["id"]))
     return solvers
+
+
+def load_perf_microbench(perf_dir: Path | None) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Load optional 1P exclusive performance & memory microbench JSONs from `perf_dir`."""
+    if perf_dir is None or not perf_dir.is_dir():
+        return ({}, {})
+    records: dict[str, dict[str, Any]] = {}
+    perf_meta: dict[str, Any] = {"perf_dir": str(perf_dir)}
+
+    summary_path = perf_dir / "summary.json"
+    if summary_path.is_file():
+        try:
+            sdata = json.loads(summary_path.read_text(encoding="utf-8"))
+            if isinstance(sdata, dict):
+                sm = sdata.get("meta") or {}
+                if isinstance(sm, dict):
+                    perf_meta["host_slug"] = sm.get("host_slug") or perf_dir.name
+                    hi = sm.get("host_info") or {}
+                    if isinstance(hi, dict) and hi.get("cpu_model"):
+                        perf_meta["cpu_model"] = hi["cpu_model"]
+                for sid, srec in (sdata.get("solvers") or {}).items():
+                    if isinstance(srec, dict):
+                        records[str(sid)] = srec
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[WARN] Skipping perf summary {summary_path}: {e}", file=sys.stderr)
+
+    for path in sorted(perf_dir.glob("*.json")):
+        if path.name == "summary.json":
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[WARN] Skipping perf file {path.name}: {e}", file=sys.stderr)
+            continue
+        if not isinstance(raw, dict):
+            continue
+        meta = raw.get("meta") or {}
+        if not isinstance(meta, dict):
+            continue
+        sid = str(meta.get("solver_id") or path.stem)
+        records[sid] = raw
+        if "host_slug" not in perf_meta and meta.get("host_slug"):
+            perf_meta["host_slug"] = meta["host_slug"]
+        hi = meta.get("host_info") or {}
+        if "cpu_model" not in perf_meta and isinstance(hi, dict) and hi.get("cpu_model"):
+            perf_meta["cpu_model"] = hi["cpu_model"]
+
+    return (records, perf_meta)
+
+
+def apply_perf_microbench_overrides(
+    solvers: list[dict[str, Any]],
+    perf_records: dict[str, dict[str, Any]],
+    perf_meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Overlay 1P isolated latency & Peak RSS onto matched solvers (scores stay from full JSON)."""
+    matched_ids: list[str] = []
+    host_slug = str(perf_meta.get("host_slug") or "")
+    cpu_model = str(perf_meta.get("cpu_model") or "")
+    host_tag = cpu_model or host_slug
+
+    for s in solvers:
+        st = s["stats"]
+        st["perf_source"] = "full_run"
+        st["perf_host_tag"] = ""
+        rec = perf_records.get(s["id"])
+        if not isinstance(rec, dict):
+            continue
+        block = rec.get("single")
+        if not isinstance(block, dict):
+            continue
+
+        overridden = False
+        st["raw_mean_latency_ms"] = st.get("mean_latency_ms")
+        st["raw_mean_step_ms"] = st.get("mean_step_ms")
+        st["raw_peak_rss_mib_max"] = st.get("peak_rss_mib_max")
+        st["raw_peak_rss_mib_mean"] = st.get("peak_rss_mib_mean")
+
+        if s["mode"] == "macro":
+            lat = block.get("solve_wall_ms_mean")
+            if lat is None or float(lat) <= 0:
+                lat = block.get("prepare_wall_ms_mean")
+            if lat is not None and float(lat) > 0:
+                st["mean_latency_ms"] = float(lat)
+                st["mean_prepare_ms"] = float(lat)
+                overridden = True
+        else:
+            step_v = block.get("step_ms_mean")
+            if step_v is None or float(step_v) <= 0:
+                step_v = block.get("runner_mean_step_ms")
+            if step_v is None or float(step_v) <= 0:
+                step_v = block.get("step_ms_p50")
+            if step_v is not None and float(step_v) > 0:
+                st["mean_step_ms"] = float(step_v)
+                st["mean_latency_ms"] = float(step_v)
+                st["perf_step_ms_p50"] = block.get("step_ms_p50")
+                st["perf_step_ms_p95"] = block.get("step_ms_p95")
+                st["perf_runner_mean_step_ms"] = block.get("runner_mean_step_ms")
+                overridden = True
+
+        rss_v = block.get("peak_rss_mib")
+        if rss_v is not None and float(rss_v) > 0:
+            st["peak_rss_mib_max"] = float(rss_v)
+            rss_mean = block.get("peak_rss_mib_mean")
+            st["peak_rss_mib_mean"] = float(rss_mean) if (rss_mean is not None and float(rss_mean) > 0) else float(rss_v)
+            overridden = True
+
+        if overridden:
+            st["perf_source"] = "1p_microbench"
+            st["perf_host_tag"] = host_tag
+            matched_ids.append(s["id"])
+
+    return {
+        "enabled": len(matched_ids) > 0,
+        "matched_count": len(matched_ids),
+        "total_solvers": len(solvers),
+        "matched_ids": matched_ids,
+        "host_slug": host_slug,
+        "cpu_model": cpu_model,
+        "host_tag": host_tag,
+    }
+
+
+def _perf_source_summary(solvers: list[dict[str, Any]]) -> tuple[int, str]:
+    hits = [s for s in solvers if s["stats"].get("perf_source") == "1p_microbench"]
+    host_tag = next((s["stats"].get("perf_host_tag", "") for s in hits if s["stats"].get("perf_host_tag")), "")
+    return (len(hits), host_tag)
 
 
 def load_waterway_200ep(waterway_dir: Path) -> dict[str, dict[str, dict[str, Any]]]:
@@ -3009,10 +3137,12 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
         + (f"CraftZero v2 512 零表峰值 {cz_rss_s}，" if cz_rss_s else "")
         + "icexiv craft-rl-v1 系列全程低于 16 MiB"
     )
+    perf_hits, perf_host = _perf_source_summary(solvers)
+    perf_sub = f"；峰值 RSS 优先取自 1P 独占性能微基准（命中 {perf_hits}/{len(solvers)} 家）" if perf_hits > 0 else ""
     svg.text(36, 38, f"系统资源对比（一）：{len(ZONE_DEFS)} 版本里程碑峰值内存占用 RSS（对数纵轴）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
-        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取最大峰值 RSS（精选 {len(rep)} 条代表曲线）；{rss_note}",
+        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取最大峰值 RSS（精选 {len(rep)} 条代表曲线）；{rss_note}{perf_sub}",
         size=12.0, fill=C_SUBTEXT,
     )
 
@@ -3080,7 +3210,12 @@ def build_fig4_memory_rss(recipes: list[dict[str, Any]], solvers: list[dict[str,
     svg.text(x0 + 17.0, y_16m - 7.8, "16 MiB 轻量级线", size=9.8, fill="#047857", weight="bold")
 
     draw_right_direct_labels(svg, rlabels, x0 + plot_w, y0 + 10.0, y0 + plot_h - 10.0, min_gap=22.0, font_size=10.6)
-    svg.text(36, H - 10.0, f"注：带 ★ 彩色底列为 4 大常规高难区间；右侧数值为全集 {len(recipes)} 道配方最高峰值 RSS，静态宏均按单配方独立进程隔离采集。", size=10.0, fill=C_MUTED)
+    perf_foot4 = (
+        f" 右侧峰值 RSS 优先来源：1P 独占性能微基准（{perf_host}，命中 {perf_hits}/{len(solvers)} 家）。"
+        if perf_hits > 0
+        else ""
+    )
+    svg.text(36, H - 10.0, f"注：带 ★ 彩色底列为 4 大常规高难区间；右侧数值为全集 {len(recipes)} 道配方最高峰值 RSS，静态宏均按单配方独立进程隔离采集。{perf_foot4}", size=10.0, fill=C_MUTED)
     save_svg_and_png(svg, "fig4_memory_rss_timeline", out, png_width=2600)
 
 
@@ -3098,10 +3233,12 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
     W, H = 1440.0, 880.0
     svg = SvgCanvas(W, H)
 
+    perf_hits5, perf_host5 = _perf_source_summary(solvers)
+    perf_sub5 = f"；延迟均值优先取自 1P 独占性能微基准（命中 {perf_hits5}/{len(solvers)} 家）" if perf_hits5 > 0 else ""
     svg.text(36, 38, f"系统资源对比（二）：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（单局 / 单宏）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         36, 60,
-        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取支持配方均值（精选 {len(rep)} 条代表曲线）；实线=在线单步求解器，虚线=静态宏求解器",
+        f"按 {len(ZONE_DEFS)} 个版本与高难里程碑取支持配方均值（精选 {len(rep)} 条代表曲线）；实线=在线单步求解器，虚线=静态宏求解器{perf_sub5}",
         size=12.0, fill=C_SUBTEXT,
     )
 
@@ -3230,7 +3367,12 @@ def build_fig5_latency_cpu(recipes: list[dict[str, Any]], solvers: list[dict[str
         svg.text(bx + tw / 2.0, by + 13.0, note_txt, size=9.4, fill="#991B1B", weight="bold", anchor="middle")
 
     draw_right_direct_labels(svg, rl2, x0 + plot_w, py2 + 10.0, py2 + ph - 10.0, min_gap=22.0, font_size=10.5)
-    svg.text(36, H - 10.0, "注：上图右侧为全集均值延迟，下图按求解模式区分单局（/局）与单宏（/宏）CPU 核时并排除 broken 及全超时配方；Artisan Expert 仅覆盖 Lv90+ 高难。", size=10.0, fill=C_MUTED)
+    perf_foot5 = (
+        f" 延迟均值优先来源：1P 独占性能微基准（{perf_host5}，命中 {perf_hits5}/{len(solvers)} 家）。"
+        if perf_hits5 > 0
+        else ""
+    )
+    svg.text(36, H - 10.0, f"注：上图右侧为全集均值延迟，下图按求解模式区分单局（/局）与单宏（/宏）CPU 核时并排除 broken 及全超时配方；Artisan Expert 仅覆盖 Lv90+ 高难。{perf_foot5}", size=10.0, fill=C_MUTED)
     save_svg_and_png(svg, "fig5_latency_and_cpu_timeline", out, png_width=2600)
 
 
@@ -3714,10 +3856,12 @@ def build_fig7_multi_metric_pareto(recipes: list[dict[str, Any]], solvers: list[
     W, H = 1580.0, 1040.0
     svg = SvgCanvas(W, H)
 
+    perf_hits7, perf_host7 = _perf_source_summary(solvers)
+    perf_sub7 = f"；Panel A 峰值内存优先取自 1P 独占性能微基准（命中 {perf_hits7}/{len(solvers)} 家，达标率严格来自全量分数 JSON）" if perf_hits7 > 0 else ""
     svg.text(32, 36, f"高难求解器多维成本 Pareto 前沿与 {n_exp} 题步数分布（max_steps={rmeta['max_steps_str']}）", size=20.5, weight="bold", fill=C_TEXT)
     svg.text(
         32, 59,
-        f"A–C：统一语义（实心={n_exp}/{n_exp} 全高难有效支持且无 broken，虚线空心=部分有效支持或含 broken，竖线=95% CI）；D：头部求解器 {n_exp} 题步数盒须分布",
+        f"A–C：统一语义（实心={n_exp}/{n_exp} 全高难有效支持且无 broken，虚线空心=部分有效支持或含 broken，竖线=95% CI）；D：头部求解器 {n_exp} 题步数盒须分布{perf_sub7}",
         size=11.4, fill=C_SUBTEXT,
     )
 
@@ -3889,7 +4033,12 @@ def build_fig7_multi_metric_pareto(recipes: list[dict[str, Any]], solvers: list[
         )
 
     non_exp = [chart_legend_name(s) for s in solvers if s["stats"]["expert_supported"] == 0]
-    foot = f"注：Panel C/D 均在同一有效高难子集（排除 broken）上计算 X/Y 与步数分布，且 Panel C 前沿仅计达标≥50%且完工≥80%的可用求解器。不支持高难者（{', '.join(non_exp)}）未绘入。"
+    perf_foot7 = (
+        f" Panel A 峰值内存优先来源：1P 独占性能微基准（{perf_host7}，命中 {perf_hits7}/{len(solvers)} 家）；达标率严格来自全量分数 JSON。"
+        if perf_hits7 > 0
+        else ""
+    )
+    foot = f"注：Panel C/D 均在同一有效高难子集（排除 broken）上计算 X/Y 与步数分布，且 Panel C 前沿仅计达标≥50%且完工≥80%的可用求解器。不支持高难者（{', '.join(non_exp)}）未绘入。{perf_foot7}"
     svg.text(32, H - 10.0, foot, size=9.8, fill=C_MUTED)
     save_svg_and_png(svg, "fig7_multi_metric_pareto", out, png_width=2800)
 
@@ -4819,7 +4968,13 @@ def write_report(
     lines.append("  - **训练分布范围差异**：`icexiv craft-rl-v1`、`SirenCraft`（`expert.net`）与 `CraftZero v2`（`craftzero-v2-1230.safetensors`，V2 多版本 + 合成配方训练集覆盖 Lv50–100）均面向跨版本多属性场景训练；`RURI G1 ONNX` 词表为 36 动作（不含 `TrainedFinesse`、`StellarSteadyHand`、`MaterialMiracle`）。\n")
 
     # --- Section 2 ---
+    perf_hits_md, perf_host_md = _perf_source_summary(solvers)
     lines.append("## 2. 总体表现总榜\n")
+    if perf_hits_md > 0:
+        host_part = f"（基准机：`{perf_host_md}`）" if perf_host_md else ""
+        lines.append(
+            f"> 延迟与内存来源说明：下表「均值延迟」与「峰值 RSS」列优先采用 **1P 独占性能微基准**{host_part}（命中 {perf_hits_md}/{len(solvers)} 家，未命中者回退全量 JSON）；完工率、达标率、规则得分与步数仍严格来自全量分数 JSON。\n"
+        )
     lines.append(
         f"| 求解器 | 分组 | 模式 | 有效 / 失效 / 不支持 | 全集完工率 | 全集达标率 (95% CI) | 规则得分 | 平均品质比 | 高难达标率 ({n_expert}题, 95% CI) | 高难均步数 | 触顶次数 | 均值延迟 | 单局/单宏 CPU | 峰值 RSS |"
     )
@@ -5064,6 +5219,11 @@ def write_report(
 
     # --- Section 5: System Resources ---
     lines.append("## 5. 系统资源占用对比（延迟 / CPU / 内存 / 线程 / 异常）\n")
+    if perf_hits_md > 0:
+        host_part5 = f"（基准机：`{perf_host_md}`）" if perf_host_md else ""
+        lines.append(
+            f"> 延迟与内存来源：**1P 独占性能微基准**{host_part5}（命中 {perf_hits_md}/{len(solvers)} 家，未命中者回退全量 JSON）；其余指标来自全量分数 JSON。\n"
+        )
     lines.append("> 单位说明：`step` 求解器展示单局 CPU（`/局`），`macro` 求解器展示单次求宏 CPU（`/宏`），均在排除 `broken` 及全超时配方的有效子集上取均值。\n")
     lines.append("| 求解器 | 模式 | 延迟类型 | 均值延迟 | 单局耗时 | 全集单局/单宏 CPU | 高难单局/单宏 CPU | 总 CPU 核时 | 峰值 RSS (最大) | 峰值 RSS (均值) | 最大线程 | 非法 / 超时 / 触顶 |")
     lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
@@ -5980,14 +6140,16 @@ def write_mobile_report(
             f'</div>'
         )
 
+    perf_hits_m, _perf_host_m = _perf_source_summary(solvers)
+    perf_note_m = f"（优先来源：1P 独占性能微基准，命中 {perf_hits_m}/{len(solvers)} 家）" if perf_hits_m > 0 else ""
     chart_specs = [
         ("fig1", "fig1_hero_timeline_target_success.png", f"图 1：2.0–7.55 目标达标率双轨道时间轴（{n_normal} 常规 / {n_expert} 高难）", f"采用 80%–100% 分段双比例放大轴，右侧标注该轨支持配方全集均值，清晰呈现版本断崖与 BestCraft 7.x 静默失效。"),
         ("fig2", "fig2_all_solvers_faceted_timeline.png", f"图 2：全量 {n_solvers} 求解器 × {n_total} 配方三态支持与达标矩阵", "区分彩色格（有效支持）、暗红斜纹 B（静默失效 broken）与浅灰斜纹（明确不支持），右侧展示有效覆盖、高难均值与峰值内存。"),
         ("fig3", "fig3_completion_and_quality_timeline.png", "图 3：四大常规高难区完工率、平均品质比与最终达标率对比", "并排拆解 8 个代表求解器在四大常规高难区的完工、品质与达标差异，区分高完工低品质与实际达标。"),
-        ("fig4", "fig4_memory_rss_timeline.png", f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS（对数纵轴）", "对比不同架构求解器在各版本里程碑下的进程峰值内存开销。"),
-        ("fig5", "fig5_latency_and_cpu_timeline.png", f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（对数纵轴）", "上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。"),
+        ("fig4", "fig4_memory_rss_timeline.png", f"图 4：{len(ZONE_DEFS)} 版本里程碑峰值内存 RSS（对数纵轴）", f"对比不同架构求解器在各版本里程碑下的进程峰值内存开销。{perf_note_m}"),
+        ("fig5", "fig5_latency_and_cpu_timeline.png", f"图 5：{len(ZONE_DEFS)} 版本里程碑求解延迟与 CPU 核时（对数纵轴）", f"上栏对比在线单步延迟（ms/步）与静态整宏耗时（ms/宏），下栏按模式区分单局（ms/局）与单宏（ms/宏）CPU 核时。{perf_note_m}"),
         ("fig6", "fig6_zone_heatmap.png", f"图 6：全量 {n_solvers} 求解器分版本、高难与宇宙探索（era_bis）能力总览热力图", f"左侧展示 {sum(1 for z in ZONE_DEFS if not z['highlight'])} 个常规版本段与 {sum(1 for z in ZONE_DEFS if z['highlight'])} 个专家高难区单炉达标率，右侧独立展示 10 任务宇宙探索 era_bis 档理论最优 (DP) 与原生调度 (v2) 端到端模拟表现。"),
-        ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。"),
+        ("fig7", "fig7_multi_metric_pareto.png", f"图 7：高难多指标 Pareto 前沿与 {n_expert} 题步数分布", f"四象限展示内存、CPU、平均步数三维度 Pareto 前沿（均带 95% CI）及 {n_expert} 题步数盒须分布。{perf_note_m}"),
     ]
     if has_fig8:
         chart_specs.append(
@@ -6271,6 +6433,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--waterway-dir", type=Path, default=DEFAULT_WATERWAY_DIR, help="Optional directory with 200-episode waterway JSONs.")
     p.add_argument("--cosmic-dp-dir", type=Path, default=ROOT / "results/cosmic_sweep/pen_fp_ns_150", help="Optional directory with era_bis (pen_fp_ns_150) Cosmic Pass 1 DP JSONs.")
     p.add_argument("--cosmic-online-dir", type=Path, default=ROOT / "results/cosmic_mission/pen_fp_ns_150/standard_live/native", help="Optional directory with era_bis (pen_fp_ns_150) Cosmic Pass 2 Native v2 JSONs.")
+    p.add_argument("--perf-dir", type=Path, default=DEFAULT_PERF_DIR, help="Optional directory with standalone 1P exclusive performance & memory microbench JSONs (falls back seamlessly to full-run JSONs if absent).")
     p.add_argument("--out-dir", type=Path, default=None, help="Optional isolated output directory (writes charts/, tables/, single-craft.md, dashboard.html, report.html inside it).")
     return p.parse_args(argv)
 
@@ -6286,6 +6449,14 @@ def main(argv: list[str] | None = None) -> None:
     if not solvers:
         print(f"[ERROR] No valid result JSON files found in {args.results_dir}", file=sys.stderr)
         sys.exit(1)
+
+    perf_records, perf_meta = load_perf_microbench(args.perf_dir)
+    perf_info = apply_perf_microbench_overrides(solvers, perf_records, perf_meta)
+    if perf_info["enabled"]:
+        print(
+            f"Applied 1P exclusive perf microbench overrides from {args.perf_dir}: "
+            f"{perf_info['matched_count']}/{perf_info['total_solvers']} solver(s) matched"
+        )
 
     comm_solvers = load_solvers_from_dir(args.community_dir, recipes, boot_batch=boot_batch) if args.community_dir.exists() else []
     waterway = load_waterway_200ep(args.waterway_dir) if args.waterway_dir.exists() else {}

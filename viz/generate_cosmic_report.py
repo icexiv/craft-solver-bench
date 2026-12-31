@@ -56,6 +56,7 @@ DEFAULT_DATASET = ROOT / "dataset/cosmic_missions_7x.json"
 DEFAULT_DP_DIR = ROOT / "results/cosmic_dp"
 FALLBACK_DP_DIR = ROOT / "results/cosmic_sweep"
 DEFAULT_ONLINE_DIR = ROOT / "results/cosmic_mission"
+DEFAULT_PERF_DIR = ROOT / "results/perf_microbench/default"
 
 STANDARD_MISSION_TYPES = {"fixed_chain", "fixed_multi", "limited_multi_score"}
 TIMED3_MISSION_TYPES = {"score_timed_3stage"}
@@ -248,6 +249,11 @@ class SolverPolicyRun:
     total_cpu_core_ms: float
     source_path: str
     per_mission: dict[str, MissionMetrics] = field(default_factory=dict)
+    step_ms_mean: float | None = None
+    step_ms_p50: float | None = None
+    step_ms_p95: float | None = None
+    perf_source: str = "full_run"
+    perf_host_tag: str = ""
 
 
 @dataclass
@@ -487,6 +493,124 @@ def _parse_pass2_online_file(path: Path) -> SolverPolicyRun | None:
     return run
 
 
+def load_perf_microbench(perf_dir: Path | None) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Load optional standalone 1P exclusive performance & memory microbench JSONs from `perf_dir`."""
+    if perf_dir is None or not perf_dir.is_dir():
+        return ({}, {})
+    records: dict[str, dict[str, Any]] = {}
+    perf_meta: dict[str, Any] = {"perf_dir": str(perf_dir)}
+
+    summary_path = perf_dir / "summary.json"
+    if summary_path.is_file():
+        try:
+            sdata = json.loads(summary_path.read_text(encoding="utf-8"))
+            if isinstance(sdata, dict):
+                sm = sdata.get("meta") or {}
+                if isinstance(sm, dict):
+                    perf_meta["host_slug"] = sm.get("host_slug") or perf_dir.name
+                    hi = sm.get("host_info") or {}
+                    if isinstance(hi, dict) and hi.get("cpu_model"):
+                        perf_meta["cpu_model"] = hi["cpu_model"]
+                for sid, srec in (sdata.get("solvers") or {}).items():
+                    if isinstance(srec, dict):
+                        records[str(sid)] = srec
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[WARN] Skipping perf summary {summary_path}: {e}", file=sys.stderr)
+
+    for path in sorted(perf_dir.glob("*.json")):
+        if path.name == "summary.json":
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"[WARN] Skipping perf file {path.name}: {e}", file=sys.stderr)
+            continue
+        if not isinstance(raw, dict):
+            continue
+        meta = raw.get("meta") or {}
+        if not isinstance(meta, dict):
+            continue
+        sid = str(meta.get("solver_id") or path.stem)
+        records[sid] = raw
+        if "host_slug" not in perf_meta and meta.get("host_slug"):
+            perf_meta["host_slug"] = meta["host_slug"]
+        hi = meta.get("host_info") or {}
+        if "cpu_model" not in perf_meta and isinstance(hi, dict) and hi.get("cpu_model"):
+            perf_meta["cpu_model"] = hi["cpu_model"]
+
+    return (records, perf_meta)
+
+
+def apply_perf_microbench_to_runs(
+    runs: list[SolverPolicyRun],
+    perf_records: dict[str, dict[str, Any]],
+    perf_meta: dict[str, Any],
+) -> dict[str, Any]:
+    """Overlay 1P isolated latency & Peak RSS onto matched Cosmic runs (scores strictly unchanged)."""
+    host_slug = str(perf_meta.get("host_slug") or "")
+    cpu_model = str(perf_meta.get("cpu_model") or "")
+    host_tag = cpu_model or host_slug
+    matched_solvers: dict[str, dict[str, Any]] = {}
+
+    for r in runs:
+        rec = perf_records.get(r.base_solver_id) or perf_records.get(r.solver_id)
+        if not isinstance(rec, dict):
+            continue
+        block = rec.get("cosmic") if isinstance(rec.get("cosmic"), dict) else rec.get("single")
+        track_used = "cosmic" if isinstance(rec.get("cosmic"), dict) else "single"
+        if not isinstance(block, dict):
+            continue
+
+        overridden = False
+        if r.solver_mode == "macro":
+            lat = block.get("solve_wall_ms_mean")
+            if lat is None or float(lat) <= 0:
+                lat = block.get("prepare_wall_ms_mean")
+            if lat is not None and float(lat) > 0:
+                r.step_ms_mean = float(lat)
+                overridden = True
+        else:
+            step_v = block.get("step_ms_mean")
+            if step_v is None or float(step_v) <= 0:
+                step_v = block.get("runner_mean_step_ms")
+            if step_v is None or float(step_v) <= 0:
+                step_v = block.get("step_ms_p50")
+            if step_v is not None and float(step_v) > 0:
+                r.step_ms_mean = float(step_v)
+                r.step_ms_p50 = _opt_float(block.get("step_ms_p50"))
+                r.step_ms_p95 = _opt_float(block.get("step_ms_p95"))
+                overridden = True
+
+        rss_v = block.get("peak_rss_mib")
+        if rss_v is not None and float(rss_v) > 0:
+            r.peak_rss_mib = float(rss_v)
+            overridden = True
+
+        if overridden:
+            r.perf_source = "1p_microbench"
+            r.perf_host_tag = host_tag
+            if r.base_solver_id not in matched_solvers:
+                matched_solvers[r.base_solver_id] = {
+                    "solver_id": r.base_solver_id,
+                    "solver_label": solver_display_label(r.base_solver_id, r.solver_label),
+                    "mode": r.solver_mode,
+                    "track": track_used,
+                    "step_ms_mean": r.step_ms_mean,
+                    "step_ms_p50": r.step_ms_p50,
+                    "step_ms_p95": r.step_ms_p95,
+                    "peak_rss_mib": r.peak_rss_mib,
+                }
+
+    return {
+        "enabled": len(matched_solvers) > 0,
+        "matched_count": len(matched_solvers),
+        "matched_solvers": matched_solvers,
+        "host_slug": host_slug,
+        "cpu_model": cpu_model,
+        "host_tag": host_tag,
+    }
+
+
 def load_pass1_dp_reports(
     dp_dir: Path,
     *,
@@ -718,10 +842,12 @@ def generate_csv_tables(
     pass1_runs: list[SolverPolicyRun],
     pass2_runs: list[SolverPolicyRun],
     profiles: list[str],
+    perf_info: dict[str, Any] | None = None,
 ) -> list[Path]:
     std_missions = [m for m in missions if not m.is_timed_3stage]
     timed_missions = [m for m in missions if m.is_timed_3stage]
     created: list[Path] = []
+    has_perf = bool(perf_info and perf_info.get("enabled"))
 
     # 1. cosmic_two_pass_overview.csv
     rows_overview: list[list[Any]] = []
@@ -736,65 +862,76 @@ def generate_csv_tables(
             t3_1 = aggregate_timed_3(r1, timed_missions) if r1 else None
             s7_2 = aggregate_standard_7(r2, std_missions) if r2 else None
             t3_2 = aggregate_timed_3(r2, timed_missions) if r2 else None
-            rows_overview.append(
-                [
-                    prof,
-                    sid,
-                    solver_display_label(sid, (r1 or r2).solver_label if (r1 or r2) else sid),
-                    r1.solver_mode if r1 else (r2.solver_mode if r2 else ""),
-                    f"{s7_1.supported}/{s7_1.total}" if s7_1 else "",
-                    csv_val(s7_1.gold_rate, 100.0, 2) if s7_1 else "",
-                    csv_val(s7_1.silver_or_better_rate, 100.0, 2) if s7_1 else "",
-                    csv_val(s7_1.expected_score, 1.0, 1) if s7_1 else "",
-                    f"{t3_1.supported}/{t3_1.total}" if t3_1 else "",
-                    csv_val(t3_1.expected_score, 1.0, 1) if t3_1 else "",
-                    csv_val(t3_1.shadow_score, 1.0, 1) if t3_1 else "",
-                    csv_val(t3_1.stage2_rate, 100.0, 2) if t3_1 else "",
-                    csv_val(t3_1.avg_completed_crafts, 1.0, 2) if t3_1 else "",
-                    r2.solver_id if r2 else "",
-                    f"{s7_2.supported}/{s7_2.total}" if s7_2 else "",
-                    csv_val(s7_2.gold_rate, 100.0, 2) if s7_2 else "",
-                    csv_val(s7_2.silver_or_better_rate, 100.0, 2) if s7_2 else "",
-                    csv_val(s7_2.expected_score, 1.0, 1) if s7_2 else "",
-                    csv_val(s7_2.first_round_gold_rate, 100.0, 2) if s7_2 else "",
-                    csv_val(s7_2.spare_recovery_gold_rate, 100.0, 2) if s7_2 else "",
-                    f"{t3_2.supported}/{t3_2.total}" if t3_2 else "",
-                    csv_val(t3_2.expected_score, 1.0, 1) if t3_2 else "",
-                    csv_val(t3_2.shadow_score, 1.0, 1) if t3_2 else "",
-                    csv_val(t3_2.stage2_rate, 100.0, 2) if t3_2 else "",
-                    csv_val(t3_2.avg_completed_crafts, 1.0, 2) if t3_2 else "",
-                ]
-            )
+            ref_run = r1 or r2
+            row = [
+                prof,
+                sid,
+                solver_display_label(sid, ref_run.solver_label if ref_run else sid),
+                r1.solver_mode if r1 else (r2.solver_mode if r2 else ""),
+                f"{s7_1.supported}/{s7_1.total}" if s7_1 else "",
+                csv_val(s7_1.gold_rate, 100.0, 2) if s7_1 else "",
+                csv_val(s7_1.silver_or_better_rate, 100.0, 2) if s7_1 else "",
+                csv_val(s7_1.expected_score, 1.0, 1) if s7_1 else "",
+                f"{t3_1.supported}/{t3_1.total}" if t3_1 else "",
+                csv_val(t3_1.expected_score, 1.0, 1) if t3_1 else "",
+                csv_val(t3_1.shadow_score, 1.0, 1) if t3_1 else "",
+                csv_val(t3_1.stage2_rate, 100.0, 2) if t3_1 else "",
+                csv_val(t3_1.avg_completed_crafts, 1.0, 2) if t3_1 else "",
+                r2.solver_id if r2 else "",
+                f"{s7_2.supported}/{s7_2.total}" if s7_2 else "",
+                csv_val(s7_2.gold_rate, 100.0, 2) if s7_2 else "",
+                csv_val(s7_2.silver_or_better_rate, 100.0, 2) if s7_2 else "",
+                csv_val(s7_2.expected_score, 1.0, 1) if s7_2 else "",
+                csv_val(s7_2.first_round_gold_rate, 100.0, 2) if s7_2 else "",
+                csv_val(s7_2.spare_recovery_gold_rate, 100.0, 2) if s7_2 else "",
+                f"{t3_2.supported}/{t3_2.total}" if t3_2 else "",
+                csv_val(t3_2.expected_score, 1.0, 1) if t3_2 else "",
+                csv_val(t3_2.shadow_score, 1.0, 1) if t3_2 else "",
+                csv_val(t3_2.stage2_rate, 100.0, 2) if t3_2 else "",
+                csv_val(t3_2.avg_completed_crafts, 1.0, 2) if t3_2 else "",
+            ]
+            if has_perf:
+                row.extend(
+                    [
+                        csv_val(ref_run.step_ms_mean, 1.0, 3) if (ref_run and ref_run.step_ms_mean is not None) else "",
+                        csv_val(ref_run.peak_rss_mib, 1.0, 2) if (ref_run and ref_run.peak_rss_mib > 0) else "",
+                        ref_run.perf_source if ref_run else "full_run",
+                    ]
+                )
+            rows_overview.append(row)
     p1 = tables_dir / "cosmic_two_pass_overview.csv"
+    overview_headers = [
+        "profile",
+        "base_solver_id",
+        "solver_label",
+        "mode",
+        "p1_std7_supported",
+        "p1_dp_std7_gold_pct",
+        "p1_dp_std7_silver_pct",
+        "p1_dp_std7_score",
+        "p1_timed3_supported",
+        "p1_dp_timed3_score",
+        "p1_dp_timed3_shadow_score",
+        "p1_dp_timed3_stage2_pct",
+        "p1_dp_timed3_completed_crafts",
+        "p2_native_solver_id",
+        "p2_std7_supported",
+        "p2_native_std7_gold_pct",
+        "p2_native_std7_silver_pct",
+        "p2_native_std7_score",
+        "p2_native_std7_first_round_gold_pct",
+        "p2_native_std7_spare_recovery_gold_pct",
+        "p2_timed3_supported",
+        "p2_native_timed3_score",
+        "p2_native_timed3_shadow_score",
+        "p2_native_timed3_stage2_pct",
+        "p2_native_timed3_completed_crafts",
+    ]
+    if has_perf:
+        overview_headers.extend(["perf_step_ms_mean", "perf_peak_rss_mib", "perf_source"])
     write_csv(
         p1,
-        [
-            "profile",
-            "base_solver_id",
-            "solver_label",
-            "mode",
-            "p1_std7_supported",
-            "p1_dp_std7_gold_pct",
-            "p1_dp_std7_silver_pct",
-            "p1_dp_std7_score",
-            "p1_timed3_supported",
-            "p1_dp_timed3_score",
-            "p1_dp_timed3_shadow_score",
-            "p1_dp_timed3_stage2_pct",
-            "p1_dp_timed3_completed_crafts",
-            "p2_native_solver_id",
-            "p2_std7_supported",
-            "p2_native_std7_gold_pct",
-            "p2_native_std7_silver_pct",
-            "p2_native_std7_score",
-            "p2_native_std7_first_round_gold_pct",
-            "p2_native_std7_spare_recovery_gold_pct",
-            "p2_timed3_supported",
-            "p2_native_timed3_score",
-            "p2_native_timed3_shadow_score",
-            "p2_native_timed3_stage2_pct",
-            "p2_native_timed3_completed_crafts",
-        ],
+        overview_headers,
         rows_overview,
     )
     created.append(p1)
@@ -1063,6 +1200,7 @@ def plot_fig_c1_two_pass_comparison(
     pairs: list[tuple[str, SolverPolicyRun | None, SolverPolicyRun | None]],
     std_missions: list[MissionMeta],
     timed_missions: list[MissionMeta],
+    perf_info: dict[str, Any] | None = None,
 ) -> bool:
     if not pairs:
         return False
@@ -1189,11 +1327,16 @@ def plot_fig_c1_two_pass_comparison(
         bbox_to_anchor=(0.015, 0.905),
         fontsize=9.2,
     )
+    perf_footer_c1 = ""
+    if perf_info and perf_info.get("enabled"):
+        perf_footer_c1 = (
+            f" 延迟/内存附表来源：1P 独占性能微基准（命中 {perf_info['matched_count']} 家；得分严格来自全量 JSON）。"
+        )
     VIZ_THEME.add_header_and_footer(
         fig,
         title=f"图 C1  宇宙探索两回核心对比（{PROFILE_LABELS.get(profile, profile)}）",
         subtitle="主计时档 standard_live · 国服 7.55 实测计分（official_cn_755_v1）· 理论最优 (DP) vs 原生调度 (v2)，[k/n] 为支持任务分母",
-        footer="注：两回均为离线模拟器评测（非游戏服实机）；DP 为单炉扫测后离线理想充能分配上限，v2 为求解器接入 Protocol v2 任务上下文自主跨炉调度的端到端模拟结果；红三角标出影子时钟折损 > 25 分。",
+        footer=f"注：两回均为离线模拟器评测（非游戏服实机）；DP 为单炉扫测后离线理想充能分配上限，v2 为求解器接入 Protocol v2 任务上下文自主跨炉调度的端到端模拟结果；红三角标出影子时钟折损 > 25 分。{perf_footer_c1}",
         left_x=0.02,
         title_y=0.985,
         subtitle_y=0.943,
@@ -2191,6 +2334,7 @@ def generate_markdown_report(
     generated_charts: dict[str, bool],
     factor_data: dict[str, Any] | None = None,
     prepare_timeout_stats: dict[str, Any] | None = None,
+    perf_info: dict[str, Any] | None = None,
 ) -> None:
     std_missions = [m for m in missions if not m.is_timed_3stage]
     timed_missions = [m for m in missions if m.is_timed_3stage]
@@ -2549,6 +2693,32 @@ def generate_markdown_report(
 
     # Section 7 (or 6 when single-profile): Data files index & dynamically generated coverage notes
     idx_sec_num = 7 if has_sec6 else 6
+    if perf_info and perf_info.get("enabled"):
+        matched_map = perf_info.get("matched_solvers") or {}
+        host_tag = perf_info.get("host_tag") or ""
+        host_str = f"（基准机：`{host_tag}`）" if host_tag else ""
+        lines.append(f"## {idx_sec_num}. 1P 独占性能与内存微基准参考")
+        lines.append("")
+        lines.append(
+            f"> 来源：**1P 独占性能微基准**{host_str}（命中 {len(matched_map)} 家求解器）；任务得分、金星率与影子时钟折损仍严格来自全量分数 JSON。"
+        )
+        lines.append("")
+        lines.append("| 求解器 | 模式 | 轨道 | 均值延迟 (ms) | P50 / P95 (ms) | 峰值 RSS (MiB) |")
+        lines.append("| :--- | :---: | :---: | :---: | :---: | :---: |")
+        for sid in sorted(matched_map.keys(), key=solver_sort_order):
+            info = matched_map[sid]
+            lat_s = fmt_num(info.get("step_ms_mean"), 3) if info.get("step_ms_mean") is not None else "—"
+            if info.get("step_ms_p50") is not None or info.get("step_ms_p95") is not None:
+                p_s = f"{fmt_num(info.get('step_ms_p50'), 3)} / {fmt_num(info.get('step_ms_p95'), 3)}"
+            else:
+                p_s = "—"
+            rss_s = fmt_num(info.get("peak_rss_mib"), 1) if info.get("peak_rss_mib") else "—"
+            lines.append(
+                f"| {info['solver_label']} | `{info['mode']}` | `{info['track']}` | {lat_s} | {p_s} | {rss_s} |"
+            )
+        lines.append("")
+        idx_sec_num += 1
+
     lines.append(f"## {idx_sec_num}. 口径说明与产物索引")
     lines.append("")
     partial_notes: list[str] = []
@@ -2642,6 +2812,12 @@ def parse_args() -> argparse.Namespace:
         help="Primary gear profile highlighted in detailed sections and charts (default: era_bis_bare)",
     )
     ap.add_argument(
+        "--perf-dir",
+        type=Path,
+        default=DEFAULT_PERF_DIR,
+        help="Optional directory with standalone 1P exclusive performance & memory microbench JSONs (falls back seamlessly if absent)",
+    )
+    ap.add_argument(
         "--out-dir",
         type=Path,
         default=None,
@@ -2718,6 +2894,14 @@ def main() -> int:
         )
         return 1
 
+    perf_records, perf_meta = load_perf_microbench(args.perf_dir)
+    perf_info = apply_perf_microbench_to_runs(pass1_runs + pass2_runs, perf_records, perf_meta)
+    if perf_info["enabled"]:
+        print(
+            f"[INFO] Applied 1P exclusive perf microbench overrides from {args.perf_dir}: "
+            f"{perf_info['matched_count']} solver(s) matched"
+        )
+
     found_profiles = {r.profile for r in pass1_runs} | {r.profile for r in pass2_runs}
     profiles = [p for p in PROFILE_ORDER if p in found_profiles] + sorted(
         p for p in found_profiles if p not in PROFILE_ORDER
@@ -2764,6 +2948,7 @@ def main() -> int:
                 prim_pairs,
                 std_missions,
                 timed_missions,
+                perf_info,
             ),
         ),
         (
@@ -2827,7 +3012,7 @@ def main() -> int:
             try:
                 with concurrent.futures.ProcessPoolExecutor(max_workers=chart_workers, mp_context=mp_ctx) as pex:
                     futs = [pex.submit(_render_chart_worker_fork, cid) for cid, _ in chart_tasks]
-                    csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
+                    csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles, perf_info=perf_info)
                     factor_csv = write_factor_effects_csv(tables_dir, factor_data)
                     if factor_csv is not None:
                         csv_files.append(factor_csv)
@@ -2839,7 +3024,7 @@ def main() -> int:
         else:
             with concurrent.futures.ProcessPoolExecutor(max_workers=chart_workers, mp_context=mp_ctx) as pex:
                 futs = [pex.submit(_render_chart_worker, task) for task in chart_tasks]
-                csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
+                csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles, perf_info=perf_info)
                 factor_csv = write_factor_effects_csv(tables_dir, factor_data)
                 if factor_csv is not None:
                     csv_files.append(factor_csv)
@@ -2848,7 +3033,7 @@ def main() -> int:
                     generated_charts[cid] = ok
     except Exception:
         if csv_files is None:
-            csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
+            csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles, perf_info=perf_info)
             factor_csv = write_factor_effects_csv(tables_dir, factor_data)
             if factor_csv is not None:
                 csv_files.append(factor_csv)
@@ -2868,6 +3053,7 @@ def main() -> int:
         generated_charts=generated_charts,
         factor_data=factor_data,
         prepare_timeout_stats=prepare_timeout_stats,
+        perf_info=perf_info,
     )
 
     chart_cnt = sum(1 for ok in generated_charts.values() if ok)

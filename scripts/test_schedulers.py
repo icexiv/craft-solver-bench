@@ -76,10 +76,11 @@ def make_9950x3d2_topo(*, with_prefcore: bool = True) -> HostCpuTopology:
 class TestZeroHardcodingStaticScan(unittest.TestCase):
     def test_no_solver_id_hardcoding_in_schedulers_and_unified_runner(self) -> None:
         targets = sorted((SCRIPTS_DIR / "schedulers").glob("*.py"))
-        unified = SCRIPTS_DIR / "run_unified_suite.py"
-        if unified.is_file():
-            targets.append(unified)
-        self.assertGreaterEqual(len(targets), 6)
+        for extra in ("run_unified_suite.py", "run_perf_microbench.py"):
+            cand = SCRIPTS_DIR / extra
+            if cand.is_file():
+                targets.append(cand)
+        self.assertGreaterEqual(len(targets), 7)
 
         pattern = re.compile(
             r"\b(" + "|".join(re.escape(tok) for tok in FORBIDDEN_SOLVER_TOKENS) + r")\b",
@@ -605,6 +606,393 @@ class TestUnifiedDagAndResume(unittest.TestCase):
             self.assertEqual(loaded, 2)
             self.assertIn("main:s1", j2.completed_nodes)
             self.assertIn("main:asm", j2.completed_nodes)
+
+
+class TestMacosArm64AndPython39Compat(unittest.TestCase):
+    def test_no_runtime_pep604_union_in_schedulers_and_microbench(self) -> None:
+        import ast
+
+        targets = sorted((SCRIPTS_DIR / "schedulers").glob("*.py"))
+        mb = SCRIPTS_DIR / "run_perf_microbench.py"
+        if mb.is_file():
+            targets.append(mb)
+
+        for path in targets:
+            src = path.read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=str(path))
+            has_future = any(
+                isinstance(n, ast.ImportFrom)
+                and n.module == "__future__"
+                and any(a.name == "annotations" for a in n.names)
+                for n in tree.body[:10]
+            )
+            self.assertTrue(has_future, f"{path.name} must import annotations from __future__")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    for sub in ast.walk(node.value):
+                        if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                            seg = ast.get_source_segment(src, node) or ""
+                            if any(tok in seg for tok in ("None", "Callable", "WorkUnit", "PersistentWorkerPool")):
+                                self.fail(f"Runtime PEP 604 '|' found in {path.name}:{node.lineno}: {seg}")
+
+    def test_darwin_sysctl_pcore_detection_and_fallback(self) -> None:
+        import subprocess as _sp
+        from unittest import mock
+
+        # Primary: hw.perflevel0.physicalcpu returns P-core count (e.g. 12 on M4 Max)
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch("os.cpu_count", return_value=16),
+            mock.patch("schedulers.core_pool.subprocess.check_output", return_value="12\n") as m_co,
+        ):
+            topo = HostCpuTopology.detect(sys_cpu_root=Path("/nonexistent/sys/cpu"))
+            self.assertEqual(len(topo.all_physical_cores), 12)
+            self.assertEqual(topo.all_physical_cores, list(range(12)))
+            self.assertEqual(topo.total_logical_cpus, 16)
+            m_co.assert_called_once()
+            self.assertIn("hw.perflevel0.physicalcpu", m_co.call_args[0][0])
+
+        # Fallback: hw.perflevel0.physicalcpu fails -> falls back to hw.physicalcpu
+        def fake_sysctl(cmd: list[str], **_kwargs):
+            if "hw.perflevel0.physicalcpu" in cmd:
+                raise _sp.CalledProcessError(1, cmd)
+            if "hw.physicalcpu" in cmd:
+                return "10\n"
+            raise AssertionError(f"unexpected sysctl: {cmd}")
+
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch("os.cpu_count", return_value=10),
+            mock.patch("schedulers.core_pool.subprocess.check_output", side_effect=fake_sysctl),
+        ):
+            topo_fb = HostCpuTopology.detect(sys_cpu_root=Path("/nonexistent/sys/cpu"))
+            self.assertEqual(len(topo_fb.all_physical_cores), 10)
+
+    def test_non_linux_auto_no_pin(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+        from bench_scheduler import resolve_effective_no_pin
+
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            self.assertTrue(resolve_effective_no_pin(False, platform="darwin", warn=True, prefix="[test]"))
+        self.assertIn("Non-Linux platform (darwin)", buf.getvalue())
+        self.assertIn("--no-pin", buf.getvalue())
+
+        buf_linux = io.StringIO()
+        with redirect_stderr(buf_linux):
+            self.assertFalse(resolve_effective_no_pin(False, platform="linux", warn=True, prefix="[test]"))
+            self.assertTrue(resolve_effective_no_pin(True, platform="linux", warn=True, prefix="[test]"))
+        self.assertEqual(buf_linux.getvalue(), "")
+
+
+class TestPerfMicrobenchAndVizOverlay(unittest.TestCase):
+    def test_perf_microbench_dry_run_and_extractors(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        import run_perf_microbench as rpm
+
+        # Verify exclusive core selection picks highest-prefcore physical cores (zero SMT)
+        topo = make_9950x3d2_topo(with_prefcore=True)
+        w1, c1, cl1 = rpm.select_exclusive_cores(topo, 1)
+        self.assertEqual(w1, [1])
+        self.assertNotIn(1, c1)
+        self.assertNotIn(1, cl1)
+        self.assertNotIn(17, cl1)  # SMT sibling of core 1 must NOT be in control CPUs
+
+        w4, c4, _ = rpm.select_exclusive_cores(topo, 4)
+        self.assertEqual(w4, [1, 2, 4, 5])
+        self.assertTrue(set(w4).isdisjoint(set(c4)))
+
+        # Verify --dry-run runs cleanly across all/single/cosmic tracks with exact default recipes/cases
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = rpm.main(["--track", "all", "--dry-run"])
+        self.assertEqual(rc, 0)
+        out_txt = buf.getvalue()
+        for rid in rpm.DEFAULT_SINGLE_RECIPES:
+            self.assertIn(rid, out_txt)
+        for ck in rpm.DEFAULT_COSMIC_CASES:
+            self.assertIn(ck, out_txt)
+        self.assertIn("isolated_1p=True", out_txt)
+
+        # Verify report summarizers emit all required fields
+        single_mock = {
+            "meta": {"global_peak_rss_mib": 14.5},
+            "per_recipe": [
+                {
+                    "id": "dt_7_0_normal_lv100",
+                    "recipe_id": 35920,
+                    "is_expert": False,
+                    "supported": True,
+                    "episodes_run": 8,
+                    "mean_steps": 14.0,
+                    "step_ms_mean": 4.2,
+                    "step_ms_p50": 3.5,
+                    "step_ms_p95": 8.0,
+                    "runner_mean_step_ms": 4.4,
+                    "runner_step_ms_p50": 3.7,
+                    "runner_step_ms_p95": 8.2,
+                    "prepare_ms": 0.12,
+                    "peak_rss_mib": 12.5,
+                    "iterations": 512,
+                    "cpu_core_ms_per_recipe": 450.0,
+                    "max_threads": 1,
+                }
+            ],
+        }
+        s_sum = rpm.summarize_single_report(
+            single_mock,
+            requested_recipes=["dt_7_0_normal_lv100"],
+            episodes_per_recipe=8,
+            configured_threads=1,
+        )
+        for k in (
+            "step_ms_mean", "step_ms_p50", "step_ms_p95", "runner_mean_step_ms",
+            "prepare_wall_ms_mean", "prepare_wall_ms_max", "peak_rss_mib",
+            "iterations_mean", "cpu_core_ms", "threads",
+        ):
+            self.assertIn(k, s_sum)
+            self.assertIsNotNone(s_sum[k], f"missing value for {k}")
+
+        cosmic_mock = {
+            "meta": {"global_peak_rss_mib": 18.0},
+            "cases": [
+                {
+                    "case_key": rpm.DEFAULT_COSMIC_CASES[0],
+                    "mission_id": "dt_7_51_auxesia_u1396_timed_ssh4",
+                    "recipe_id": 38199,
+                    "duty_action": "stellar_steady_hand",
+                    "charge_cap": 4,
+                    "supported": True,
+                    "episodes_run": 2,
+                    "peak_rss_mib": 18.0,
+                    "cpu_core_ms": 620.0,
+                    "max_threads": 1,
+                    "episodes": [
+                        {"steps": 20, "wall_ms": 100.0, "prepare_wall_ms": 0.5},
+                        {"steps": 25, "wall_ms": 150.0, "prepare_wall_ms": 0.7},
+                    ],
+                }
+            ],
+        }
+        c_sum = rpm.summarize_cosmic_sweep_report(
+            cosmic_mock,
+            profile=rpm.DEFAULT_COSMIC_PROFILE,
+            requested_cases=[rpm.DEFAULT_COSMIC_CASES[0]],
+            episodes_per_case=2,
+            configured_threads=1,
+        )
+        self.assertAlmostEqual(c_sum["step_ms_mean"], 5.5, places=3)
+        self.assertAlmostEqual(c_sum["runner_mean_step_ms"], 250.0 / 45.0, places=3)
+        self.assertAlmostEqual(c_sum["prepare_wall_ms_max"], 0.7, places=3)
+        self.assertAlmostEqual(c_sum["peak_rss_mib"], 18.0, places=3)
+        self.assertEqual(c_sum["threads"], 1)
+
+    def test_viz_perf_dir_overlay_and_fallback(self) -> None:
+        import shutil
+        import importlib.util
+
+        tmp_root = Path("/tmp/csb-verify-perf")
+        if tmp_root.exists():
+            shutil.rmtree(tmp_root)
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        try:
+            perf_dir = tmp_root / "perf_1p"
+            perf_dir.mkdir(parents=True, exist_ok=True)
+            (perf_dir / "icexiv-puct-20ms.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "perf_microbench_v1",
+                        "meta": {
+                            "isolated_1p": True,
+                            "solver_id": "icexiv-puct-20ms",
+                            "solver_mode": "step",
+                            "host_slug": "test-host-1p",
+                            "host_info": {"cpu_model": "Test CPU 1P"},
+                        },
+                        "single": {
+                            "step_ms_mean": 7.77,
+                            "step_ms_p50": 5.55,
+                            "step_ms_p95": 19.99,
+                            "runner_mean_step_ms": 7.90,
+                            "peak_rss_mib": 9.25,
+                            "peak_rss_mib_mean": 8.90,
+                        },
+                        "cosmic": {
+                            "step_ms_mean": 8.88,
+                            "step_ms_p50": 6.66,
+                            "step_ms_p95": 20.10,
+                            "runner_mean_step_ms": 9.01,
+                            "peak_rss_mib": 10.50,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1) Test viz/generate_all.py overlay + missing-dir fallback
+            viz_dir = REPO_ROOT / "viz"
+            if str(viz_dir) not in sys.path:
+                sys.path.insert(0, str(viz_dir))
+            import generate_all as ga  # noqa: E402
+
+            # Fallback when --perf-dir does not exist
+            empty_recs, empty_meta = ga.load_perf_microbench(tmp_root / "nonexistent")
+            self.assertEqual(empty_recs, {})
+            mock_solvers_fb = [
+                {
+                    "id": "icexiv-puct-20ms",
+                    "mode": "step",
+                    "stats": {
+                        "target_success_rate": 0.95,
+                        "expert_target_success": 0.92,
+                        "mean_latency_ms": 12.3,
+                        "mean_step_ms": 12.3,
+                        "peak_rss_mib_max": 25.0,
+                        "peak_rss_mib_mean": 22.0,
+                    },
+                }
+            ]
+            fb_info = ga.apply_perf_microbench_overrides(mock_solvers_fb, empty_recs, empty_meta)
+            self.assertFalse(fb_info["enabled"])
+            self.assertEqual(mock_solvers_fb[0]["stats"]["perf_source"], "full_run")
+            self.assertAlmostEqual(mock_solvers_fb[0]["stats"]["mean_latency_ms"], 12.3)
+            self.assertAlmostEqual(mock_solvers_fb[0]["stats"]["peak_rss_mib_max"], 25.0)
+            self.assertAlmostEqual(mock_solvers_fb[0]["stats"]["target_success_rate"], 0.95)
+
+            # Overlay when --perf-dir exists
+            recs, meta = ga.load_perf_microbench(perf_dir)
+            mock_solvers_ov = [
+                {
+                    "id": "icexiv-puct-20ms",
+                    "mode": "step",
+                    "stats": {
+                        "target_success_rate": 0.95,
+                        "expert_target_success": 0.92,
+                        "mean_latency_ms": 12.3,
+                        "mean_step_ms": 12.3,
+                        "peak_rss_mib_max": 25.0,
+                        "peak_rss_mib_mean": 22.0,
+                    },
+                },
+                {
+                    "id": "unmatched-solver",
+                    "mode": "step",
+                    "stats": {
+                        "target_success_rate": 0.80,
+                        "expert_target_success": 0.70,
+                        "mean_latency_ms": 15.0,
+                        "mean_step_ms": 15.0,
+                        "peak_rss_mib_max": 30.0,
+                        "peak_rss_mib_mean": 28.0,
+                    },
+                },
+            ]
+            ov_info = ga.apply_perf_microbench_overrides(mock_solvers_ov, recs, meta)
+            self.assertTrue(ov_info["enabled"])
+            self.assertEqual(ov_info["matched_count"], 1)
+            # Matched solver gets 1P latency & RSS, while scores stay strictly from full JSON!
+            st0 = mock_solvers_ov[0]["stats"]
+            self.assertEqual(st0["perf_source"], "1p_microbench")
+            self.assertAlmostEqual(st0["mean_latency_ms"], 7.77)
+            self.assertAlmostEqual(st0["peak_rss_mib_max"], 9.25)
+            self.assertAlmostEqual(st0["target_success_rate"], 0.95)
+            self.assertAlmostEqual(st0["expert_target_success"], 0.92)
+            # Unmatched solver stays untouched
+            st1 = mock_solvers_ov[1]["stats"]
+            self.assertEqual(st1["perf_source"], "full_run")
+            self.assertAlmostEqual(st1["mean_latency_ms"], 15.0)
+            self.assertAlmostEqual(st1["peak_rss_mib_max"], 30.0)
+
+            # 2) Test viz/generate_cosmic_report.py overlay + fallback (when matplotlib available)
+            if importlib.util.find_spec("matplotlib") is not None:
+                import generate_cosmic_report as gcr  # noqa: E402
+
+                missions = gcr.load_dataset_missions(REPO_ROOT / "dataset/cosmic_missions_7x.json")
+                sample_run = gcr.SolverPolicyRun(
+                    pass_name="pass1_dp",
+                    profile="pen_fp_sp_175",
+                    timing="standard_live",
+                    policy="dp_optimal",
+                    solver_id="icexiv-puct-20ms",
+                    base_solver_id="icexiv-puct-20ms",
+                    solver_label="icexiv PUCT 20ms",
+                    solver_mode="step",
+                    episodes=30,
+                    peak_rss_mib=33.0,
+                    total_cpu_core_ms=5000.0,
+                    source_path="mock.dp.json",
+                    per_mission={
+                        missions[0].id: gcr.MissionMetrics(
+                            mission_id_str=missions[0].id,
+                            unit_num=missions[0].mission_id,
+                            mission_type=missions[0].mission_type,
+                            supported=True,
+                            unsupported_reason=None,
+                            gold_rate=0.90,
+                            silver_or_better_rate=0.95,
+                            bronze_or_better_rate=1.0,
+                            expected_score=870.0,
+                        )
+                    },
+                )
+                # Fallback with missing perf-dir
+                c_fb_recs, c_fb_meta = gcr.load_perf_microbench(tmp_root / "nonexistent")
+                c_fb_info = gcr.apply_perf_microbench_to_runs([sample_run], c_fb_recs, c_fb_meta)
+                self.assertFalse(c_fb_info["enabled"])
+                self.assertAlmostEqual(sample_run.peak_rss_mib, 33.0)
+                fb_tables = tmp_root / "tables_fb"
+                gcr.generate_csv_tables(fb_tables, missions, [sample_run], [], ["pen_fp_sp_175"], perf_info=c_fb_info)
+                fb_hdr = (fb_tables / "cosmic_two_pass_overview.csv").read_text(encoding="utf-8").splitlines()[0]
+                self.assertNotIn("perf_peak_rss_mib", fb_hdr)
+                fb_md = tmp_root / "report_fb.md"
+                gcr.generate_markdown_report(
+                    report_path=fb_md,
+                    missions=missions,
+                    pass1_runs=[sample_run],
+                    pass2_runs=[],
+                    profiles=["pen_fp_sp_175"],
+                    primary_profile="pen_fp_sp_175",
+                    charts_rel_prefix="charts",
+                    tables_rel_prefix="tables",
+                    generated_charts={},
+                    perf_info=c_fb_info,
+                )
+                self.assertNotIn("1P 独占性能微基准", fb_md.read_text(encoding="utf-8"))
+
+                # Overlay with perf-dir
+                c_recs, c_meta = gcr.load_perf_microbench(perf_dir)
+                c_ov_info = gcr.apply_perf_microbench_to_runs([sample_run], c_recs, c_meta)
+                self.assertTrue(c_ov_info["enabled"])
+                self.assertEqual(sample_run.perf_source, "1p_microbench")
+                self.assertAlmostEqual(sample_run.peak_rss_mib, 10.50)
+                self.assertAlmostEqual(sample_run.step_ms_mean or 0.0, 8.88)
+                # Score remains untouched!
+                self.assertAlmostEqual(sample_run.per_mission[missions[0].id].gold_rate or 0.0, 0.90)
+                ov_tables = tmp_root / "tables_ov"
+                gcr.generate_csv_tables(ov_tables, missions, [sample_run], [], ["pen_fp_sp_175"], perf_info=c_ov_info)
+                ov_csv = (ov_tables / "cosmic_two_pass_overview.csv").read_text(encoding="utf-8")
+                self.assertIn("perf_peak_rss_mib", ov_csv.splitlines()[0])
+                self.assertIn("1p_microbench", ov_csv)
+                ov_md = tmp_root / "report_ov.md"
+                gcr.generate_markdown_report(
+                    report_path=ov_md,
+                    missions=missions,
+                    pass1_runs=[sample_run],
+                    pass2_runs=[],
+                    profiles=["pen_fp_sp_175"],
+                    primary_profile="pen_fp_sp_175",
+                    charts_rel_prefix="charts",
+                    tables_rel_prefix="tables",
+                    generated_charts={},
+                    perf_info=c_ov_info,
+                )
+                ov_md_txt = ov_md.read_text(encoding="utf-8")
+                self.assertIn("1P 独占性能微基准", ov_md_txt)
+                self.assertIn("10.5", ov_md_txt)
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 if __name__ == "__main__":
