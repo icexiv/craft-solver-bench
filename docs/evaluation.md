@@ -136,7 +136,13 @@
 | **专家证** | `ns` / `sp` | 刻木匠之证（`+20 作业 / +20 加工 / +15 CP`），并解锁 `HeartAndSoul`、`CarefulObservation`（×3）、`QuickInnovation` |
 | **1.75× 主手** | `150` / `175` | 采用模型 A（纯 `splendorous_good_bonus` 高品质 1.75× 开关），隔离红球倍率净效应，避免混入跨星球主手白字差异 |
 
-套件保留三个常用别名映射：`era_bis_bare → pen_no_ns_150`、`era_bis → pen_fp_ns_150`、`current_lv100_175tool → pen_fp_ns_175`，并提供预设档组 `core3`、`core4`（`pen_fp_sp_175`, `pen_fp_ns_150`, `pen_no_ns_150`, `unm_fp_sp_150`）与 `full16`。
+套件保留三个常用别名映射：`era_bis_bare → pen_no_ns_150`、`era_bis → pen_fp_ns_150`、`current_lv100_175tool → pen_fp_ns_175`，并提供 5 个预设档组：
+
+- `core3`：`current_lv100_175tool`、`era_bis`、`era_bis_bare`（传统 3 档）。
+- `core4`：`pen_fp_sp_175`、`pen_fp_ns_150`、`pen_no_ns_150`、`unm_fp_sp_150`（4 档代表）。
+- `res4_8`（Resolution IV 半分式 8 档，定义关系 $I = +MFST$，较 `full16` 省 50% 核时）：`unm_no_ns_150`、`unm_no_sp_175`、`unm_fp_ns_175`、`unm_fp_sp_150`、`pen_no_ns_175`、`pen_no_sp_150`、`pen_fp_ns_150`、`pen_fp_sp_175`。
+- `dopt_12`（D-最优 12 档，`core4` 严格超集，解混 `MFS` 三因子交互，省 25% 核时）：`full16` 剔除 `unm_no_ns_150`、`unm_fp_sp_175`、`pen_no_sp_150`、`pen_fp_ns_175`。
+- `full16`：全部 16 档全正交笛卡尔积。
 
 在 [docs/reports/cosmic-mission.md](reports/cosmic-mission.md) 中采用分层展示：
 - 当档位数 `> 4`（例如完整 16 档跑测）时，主表聚焦 `core4` 代表档位以保持可读性；
@@ -146,20 +152,45 @@
 
 ## 3. 性能调度、增量缓存与公平性保障
 
-批量跑测的公共调度层实现在 `scripts/bench_scheduler.py` 中，兼顾高吞吐与测量不失真：
+评测执行链解耦为三层：
+1. **第一层（题库与配装元数据）**：`dataset/*.json` 定义配方参数、球色模型、宇宙任务与配装档组（`core3` / `core4` / `res4_8` / `dopt_12` / `full16`）。
+2. **第二层（协议 `hello.capabilities` 调度画像）**：各适配器在 `hello` 握手阶段声明 4 个可选硬件/时序属性，缺省按最保守值补齐，调度层仅消费协议画像，不按求解器 ID 硬编码分支：
+   - `timing_sensitive`（`bool`，默认 `true`）：解质量或终止条件是否依赖壁钟预算或硬超时边界；`false` 表示严格定工量/固定深度/单次前向，可安全进入高吞吐确定性池（Pool D）。
+   - `compute_profile`（`"heavy_simd" | "heap_managed" | "memory_heavy" | "standard"`，默认 `"standard"`）：主要微架构压力类型（宽向量 PPT 墙、托管堆 GC 带宽、大工作集 L3/DDR5 竞争或轻标量）。
+   - `memory_profile`（`"low" | "high"`，默认 `"low"`）：单进程峰值 RSS 量级（`high` 表示 ≥ 512 MiB 或具内存扩张风险）。
+   - `prefers_isolated_process`（`bool`，默认 `false`）：是否倾向每题/每用例独立启停子进程；`false` 且 `memory_profile == "low"` 时可自动纳入常驻 `PersistentWorkerPool`。
+3. **第三层（可插拔调度器与跨套件统一 DAG）**：核心实现位于 `scripts/schedulers/`（`scripts/bench_scheduler.py` 完整重导出兼容接口），所有单套件脚本与统一编排器 `scripts/run_unified_suite.py` 共用同一套 `ExecutionPolicy` 插件体系。
 
-### 3.1 L2 物理核独占绑定与 30 秒校准门禁
+### 3.1 L2 核心池、可插拔调度器与 1P 延迟校准
 
-- **禁用 SMT 超线程与 `prefcore` 控制核选址**：`HostCpuTopology` 读取 `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list`、L3 `shared_cpu_list` 以及 `cpufreq/amd_pstate_prefcore_ranking`（或 `acpi_cppc/highest_perf`），仅纳入物理核并按 CCD 分组。当内核提供 `prefcore` 体质排名时，`CorePoolAllocator` 优先挑选排名最低的物理核作为 `control_cores`，把高体质核（如 Ryzen 9 9950X3D2 的 `cpu1=236`）保留给求解器池；在 `14P`/`15P` 非对称预算下将控制核集中在同 CCD 最低排名核，保证另一 CCD 保持完整 8 核 `4T/2T` 对齐；缺少 `prefcore` 节点时回退默认核心顺序：
-  - `12P`（默认保守）：双 CCD 对称 `6+6`（含 `prefcore` 时每 CCD 剔除排名最低的 2 核作控制核，无 `prefcore` 时保留 `[0, 1, 14, 15]`）；
-  - `14P`（交互非对称 `8+6` / `6+8`）：完整 8 核 CCD + 6 核 CCD，同 CCD 预留 2 颗最低排名控制核；
-  - `15P`（过夜非对称 `8+7` / `7+8`）：完整 8 核 CCD + 7 核 CCD，预留 1 颗全局最低排名控制核；
-  - `16P`（确定性吞吐池 `8+8`）：全 16 物理核分配给求解器，仅用于无壁钟依赖的确定性求解器。
-  Python 编排脚本（含单炉、宇宙扫测、宇宙全任务与 Pass 2 原生套件）通过 `pin_self_to_cores()` 与 `bench-runner --runner-pin-cores` 将自身及监控/管道线程固定在控制核及其 SMT 兄弟上，与求解器物理核及 SMT 兄弟 100% 物理互斥。
-- **同 CCD 原子与双端防碎片分配**：`4T`/`2T` 优先在可用核数最多的 CCD（如完整 8 核 CCD）左端对齐分配，`1T` 优先消耗奇数或核数较少 CCD 的孤核并从右端逆序填充，避免切碎完整 8 核连续块；通过 `bench-runner --pin-cores` 在 `pre_exec` 阶段仅对求解器子进程树调用 `sched_setaffinity`。
-- **单向退化校准门禁**：`scripts/calibrate_core_pinning.py`（默认 `episodes = 8`）在 `dt_7_55_aqueduct_5star` 上对代表性求解器（`icexiv-sh-det-50ms`、`craftimizer-step-50ms`、`craftzero-v2-512`）执行 CCD0 单槽、CCD1 单槽与满载并发三阶段探测，以单向退化口径校验 `drift(step_ms_p50) < +2.0%`、`drift(step_ms_p95) < +5.0%` 与 `drift(iterations) > -2.0%`（读取 `RecipeResult.iterations`）。
+- **硬件拓扑与 `prefcore` 选核**：`HostCpuTopology` 读取 `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list`、L3 `shared_cpu_list` 及 `cpufreq/amd_pstate_prefcore_ranking`（回退 `acpi_cppc/highest_perf`）。`CorePoolAllocator` 在物理核模式下严禁 SMT 兄弟，优先将低 `prefcore` 核划为 `control_cores`，把高体质核（如 Ryzen 9 9950X3D2 的 `cpu1=236`、`cpu4=236`）留给求解器池；在 `allow_smt=True` 模式下按每 CCD 最高 `prefcore` 挑选物理核开启 SMT 兄弟（如 `24T = 16 物理主核 + 8 SMT 兄弟`），分配时始终优先物理主核，且对 `req_cores >= 2` 严禁将同物理核的 SMT 兄弟对分配给同一任务。
+- **4 个内置可插拔调度器（`--scheduler` / `--scheduler-opt` / `--no-latency-calibration`）**：
 
-### 3.2 L1 宽度优先 LPT 调度、模拟核心指纹与持久化 `macro_solve` 缓存
+| 插件名 (`--scheduler`) | 阶段与核心池 | 关键规则与报告口径 |
+| :--- | :--- | :--- |
+| `strict-12p`（默认） | 单阶段 `12P` 物理池（`6+6`，保留 4 控制核，零 SMT） | 零频偏、零 SMT；`--max-cores N` 直接覆盖物理核数 |
+| `dual-pool-16p` | 阶段 1 `Pool T`（`timing_sensitive=true` → `12P` 物理）；阶段 2 `Pool D`（`timing_sensitive=false` → `16P` 物理满载） | Pool T 零频偏；Pool D 0 比特偏差并可选附加 1P 校准分片 |
+| `dual-pool-smt24` | 阶段 1 `Pool T`（`12P` 物理）；阶段 2 `Pool D`（`24T = 16P + 8 SMT`）；阶段 3 `calib_1p` | 对全部 Pool D 步进求解器强制执行独占 `1P` 物理核（CCD0 最高 `prefcore` 核）校准，主跑延迟字段原样保留，顶层 `meta` 写入 `latency_contaminated_by_smt: true` 与 `isolated_latency_calibration`（含 `isolated_step_ms_p50/p95`、`pool_slowdown_ratio_p50` 及逐局 `decision_bit_identical` 0 比特断言；出现任意分歧即返回非零退出码） |
+| `hetero-14p` | 阶段 1 `Pool T`（`14P` 物理，保留 2 控制核）；阶段 2 `Pool D`（`16P` 或 `pool_d_mode=smt24`） | Pool T 通过异构错峰限制 `heavy_simd <= 10` 且单 CCD `<= 5`（支持 `--scheduler-opt max_heavy_simd_cores=N` 调档），同时每时刻最多并发 1 个 `4T` 非 SIMD 块并以 `2T`/`1T` 非 SIMD 填满剩余核位，压低宽向量全核降频 |
+
+- **单向退化校准门禁**：`scripts/calibrate_core_pinning.py`（默认 `episodes = 8`）在 `dt_7_55_aqueduct_5star` 上执行 CCD0 单槽、CCD1 单槽与并发满载三阶段探测，校验 `drift(step_ms_p50) < +2.0%`、`drift(step_ms_p95) < +5.0%` 与 `drift(iterations) > -2.0%`。
+
+### 3.2 跨套件统一 DAG 编排器（`scripts/run_unified_suite.py`）
+
+`scripts/run_unified_suite.py` 复用 `run_benchmark_suite.py`、`run_cosmic_sweep_suite.py` 与 `run_cosmic_pass2_native.py` 抽出的共享纯计划函数，将 `main`、`community`、`waterway200`、`cosmic_sweep`（含 `_150 → _175` 宏回放与 `cosmic-dp`）与 `pass2_native` 合并为统一 `DagNode` 依赖图，消除跨套件尾部排空与串行栅栏：
+
+- **跨套件零重复边**：`main` 落盘后直接向 `community` 供应 30 道未变题与 `macro_solve` 持久缓存；`main`/`community` 任一求解器组装完毕后，控制面立即在 `< 10ms` 内切片导出 `waterway200`；宇宙扫测 `_150` 规范宏就绪后流式触发 `_175` 回放与 `cosmic-dp`。
+- **三级断点续跑与输出隔离**：结合已落盘 JSON、L3 `.case_cache` 与 `<out_root>/.unified_runs/<run_id>/state.jsonl` 原子日志支持中断续跑；`--out-root <dir>` 可将全部产物与缓存完全隔离于现役 `results/` 之外。
+- **典型用法**：
+  ```bash
+  # 预览全 5 套件统一 DAG 并导出 Graphviz 拓扑图
+  python3 scripts/run_unified_suite.py --suites all --profile-set res4_8 --scheduler hetero-14p --dry-run --dag-dot /tmp/unified.dot
+
+  # 使用双池 SMT24（含强制 1P 延迟校准与 0 比特校验）执行 core4 套件
+  python3 scripts/run_unified_suite.py --suites all --profile-set core4 --scheduler dual-pool-smt24
+  ```
+
+### 3.3 L1 宽度优先 LPT 调度、模拟核心指纹与持久化 `macro_solve` 缓存
 
 - **L1 宽度优先 LPT 调度与 `t = 0` 独占优先**：`LptScheduler` 在 `(CorePoolAllocator, max_ram_gib)` 双约束下按 `(exclusive_rss 置首, -req_cores 宽度优先, -est_wall_s, -est_ram_gib)` 全局动态派发，无僵硬 Wave 栅栏：
   - `exclusive_rss = True` 任务（如单炉 `raphael-optimal` 或宇宙扫测规范校准档 `--calibrate-rss-profile pen_fp_sp_150`）在 `t = 0` 空池时立即独占启动，避免尾部饿死与双次排空；
@@ -171,7 +202,7 @@
   - 其余哈希维度完整纳入 `cache_format`、`suite_kind`、`solver_id`、`solver_cmd_args`、`adapter_tree_sha256`、`model_weights_sha256`、`solver_args`、`threads`、`budget_ms`、`macro_budget_ms`、`max_sims`、`isolate_per_case`、`force_specialist`、`condition_model_override`、`dataset_seed_protocol`、`dataset_timing_models`、完整 `case_payload`（含 `max_steps`）、`episodes`、`seed`、`env_salt`、`orb_model_override` 与 `duty_charge_cap`。
 - **独立持久化 `macro_solve` 缓存**：静态宏求解输出独立落盘于 `results/.case_cache/macro_solve/<solver_id>/<hash>.json`，键仅含 `(solver_fp, macro_budget_ms, threads, max_steps, seed, recipe_core_params, crafter_stats[按 macro_reads_good_bonus 决定是否含 splendorous_good_bonus], effective_ssh, effective_mm)`，与 `episodes`、`env_salt`、`orb_model_override` 及 `1.75×` 开关解耦。单炉套件（`--suite community`）与宇宙扫测命中后，通过 `bench-runner --reuse-macro-from` + `--reused-macro-meta` 在纯 Rust `SimEngine` 中跳过适配器冷启直接完成全量随机局回放。
 
-### 3.3 等价去重与零偏差调度加速
+### 3.4 等价去重与零偏差调度加速
 
 所有外部求解器均保持标准原版编译参数（`scripts/build_adapters.sh` 仅使用标准 `cargo build --release` / `dotnet build -c Release`，不注入 `-C target-cpu=native` 等非标准补丁）。评测框架侧的所有提速均满足 **0 比特决策与结果等价**：
 
@@ -192,7 +223,7 @@
    - `bench-runner --episode-range <start..end>` 按全局局号派生完全一致的随机种子；单炉套件将 11 道 200 局高难按 `4 × 50` 局切块并合并原始步延迟数组以精确重建跨块 `p50`/`p95`；宇宙第 2 回按任务拆块并将 3 个三阶段限时重任务（`U1395`/`U1396`/`U1397`）按 `2 × 15` 局切分合并，全部统一接入 `LptScheduler` 与 L3 `CaseCache`。
    - **通用属性驱动常驻池（零求解器名白名单）**：对未声明每案隔离（`isolate_per_unit == False`）、低/中内存（`est_ram_gib <= 1.0 GiB`）且存在多于 1 个 `WorkUnit` 的求解器，调度器自动通过 `bench-runner --mode worker-loop` 复用同槽位常驻进程（涵盖 `.NET`、`Python+.NET`、`craftzero-v2` 与 `icexiv` 等多块求解器）。任务间对子进程树写入 `/proc/<pid>/clear_refs = 5` 重置内核 `VmHWM`，出错自动 `kill_tree` 隔离重启；worker stderr 重定向至独立临时日志文件消除 64 KiB 管道阻塞风险；任一求解器剩余任务归零即触发 `close_solver()` 释放其全部空闲进程，同时对全局空闲进程数实施 LRU 上限驱逐以控制物理内存驻留。高内存隔离求解器（`raphael-*`、`bestcraft-dp`）保持每案进程级隔离。传入 `--no-worker-pool` 可回退单次拉起模式。
 
-### 3.4 异常熔断与客观中立原则
+### 3.5 异常熔断与客观中立原则
 
 - **`prepare_timeout` 连续 2 次熔断**：在 `cosmic-sweep` 的 `step` 模式下，若同一 case 连续 2 局在 `episode_start` 阶段触及 `prepare_timeout_ms`（如高充能下初始化耗时超过时限），runner 终止该 case 剩余局数的重复重试，将剩余局记为 `outcome = "prepare_timeout"`（`completed = false`，`timeouts = 1`），并**保留 `supported = true` 与完整分母**，避免将运行期超时归类为“不支持”而改变支持子集分母。进程连续 2 次拉起失败同样触发 `spawn_circuit_breaker` 并保留分母。
 - **零改动上游算法与中立披露**：所有适配器仅负责数据格式与动作名转换，不修改任何上游求解器算法逻辑；在报告中如实披露每个求解器的线程数、时间预算、内存上限、版本适用范围以及部分覆盖子集口径，不做主观评价。

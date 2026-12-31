@@ -559,5 +559,53 @@ class TestL1FullFourSuiteDiscreteSimulation(unittest.TestCase):
         print("\n[L1 Simulation Summary]", json.dumps(summary, indent=2))
 
 
+class TestUnifiedDagAndResume(unittest.TestCase):
+    def test_dag_acyclicity_dot_and_journal_resume(self) -> None:
+        import tempfile
+        import run_unified_suite as rus
+
+        self.assertEqual(rus.parse_suites_arg("all"), list(rus.ALL_SUITES))
+        self.assertEqual(rus.parse_suites_arg("main,cosmic,pass2"), ["main", "cosmic_sweep", "pass2_native"])
+
+        g = rus.UnifiedDagGraph()
+        g.add_node(rus.DagNode(node_id="main:s1", suite="main", kind="solve_single"))
+        g.add_node(rus.DagNode(node_id="main:asm", suite="main", kind="assemble_report", deps={"main:s1"}, is_control_plane=True))
+        g.add_node(rus.DagNode(node_id="comm:rpl", suite="community", kind="macro_replay", deps={"main:asm"}))
+        g.add_node(rus.DagNode(node_id="w200:sl", suite="waterway200", kind="slice_export", deps={"main:asm"}, is_control_plane=True))
+        g.finalize_edges()
+
+        self.assertTrue(g.is_ready("main:s1"))
+        self.assertFalse(g.is_ready("main:asm"))
+        g.nodes["main:s1"].status = "done"
+        self.assertTrue(g.is_ready("main:asm"))
+        g.nodes["main:asm"].status = "done"
+        self.assertTrue(g.is_ready("comm:rpl"))
+        self.assertTrue(g.is_ready("w200:sl"))
+
+        # Cycle detection
+        cyc = rus.UnifiedDagGraph()
+        cyc.add_node(rus.DagNode(node_id="a", suite="main", kind="solve_single", deps={"b"}))
+        cyc.add_node(rus.DagNode(node_id="b", suite="main", kind="solve_single", deps={"a"}))
+        with self.assertRaises(RuntimeError):
+            cyc.finalize_edges()
+
+        with tempfile.TemporaryDirectory(prefix="csb_test_dag_") as td:
+            dot_path = Path(td) / "dag.dot"
+            g.export_dot(dot_path)
+            dot_txt = dot_path.read_text(encoding="utf-8")
+            self.assertIn("digraph craft_solver_bench_unified", dot_txt)
+            self.assertIn("->", dot_txt)
+
+            state_file = Path(td) / "state.jsonl"
+            j1 = rus.UnifiedRunJournal(state_file, enabled=True)
+            j1.record("main:s1", "done")
+            j1.record("main:asm", "done")
+            j2 = rus.UnifiedRunJournal(state_file, enabled=True)
+            loaded = j2.load()
+            self.assertEqual(loaded, 2)
+            self.assertIn("main:s1", j2.completed_nodes)
+            self.assertIn("main:asm", j2.completed_nodes)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

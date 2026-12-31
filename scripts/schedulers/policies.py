@@ -184,12 +184,63 @@ def _compare_bit_identity(
     return (True, [])
 
 
+def _percentile_sorted(vals: list[float], p: float) -> float:
+    if not vals:
+        return 0.0
+    idx = int((len(vals) - 1) * max(0.0, min(1.0, p)) + 0.5)
+    return vals[min(idx, len(vals) - 1)]
+
+
+def _extract_step_ms_stats(payload: dict[str, Any] | None) -> tuple[float, float, float]:
+    """Return (p50_ms, p95_ms, mean_ms) from either single-recipe or cosmic-sweep payload."""
+    if not payload:
+        return (0.0, 0.0, 0.0)
+    p50 = float(
+        payload.get("isolated_step_ms_p50")
+        or payload.get("runner_step_ms_p50")
+        or payload.get("step_ms_p50")
+        or 0.0
+    )
+    p95 = float(
+        payload.get("isolated_step_ms_p95")
+        or payload.get("runner_step_ms_p95")
+        or payload.get("step_ms_p95")
+        or 0.0
+    )
+    mean_v = float(
+        payload.get("isolated_runner_mean_step_ms")
+        or payload.get("runner_mean_step_ms")
+        or payload.get("step_ms_mean")
+        or 0.0
+    )
+    if p50 > 0.0 or mean_v > 0.0:
+        return (p50, p95, mean_v if mean_v > 0.0 else p50)
+    eps = payload.get("episodes")
+    if isinstance(eps, list) and eps:
+        per_ep = sorted(
+            float(e.get("wall_ms") or 0.0) / max(1, int(e.get("steps") or 1))
+            for e in eps
+            if int(e.get("steps") or 0) > 0 and float(e.get("wall_ms") or 0.0) > 0.0
+        )
+        tot_w = sum(float(e.get("wall_ms") or 0.0) for e in eps)
+        tot_s = sum(int(e.get("steps") or 0) for e in eps)
+        if per_ep:
+            return (
+                _percentile_sorted(per_ep, 0.50),
+                _percentile_sorted(per_ep, 0.95),
+                (tot_w / tot_s) if tot_s > 0 else (sum(per_ep) / len(per_ep)),
+            )
+    return (0.0, 0.0, 0.0)
+
+
 def _populate_post_calibration(
     policy_name: str,
     main_results: list[WorkResult],
     calib_results: list[WorkResult],
     report_meta_sink: dict[str, dict[str, Any]],
     stage_map: dict[str, ExecutionStage] | None,
+    *,
+    strict_bit_identity: bool = True,
 ) -> CalibrationSummary:
     """Attach scheduler metadata & isolated_latency_calibration records to `report_meta_sink`."""
     # Record execution pool & SMT contamination flags per solver from main results
@@ -225,23 +276,13 @@ def _populate_post_calibration(
         target_id = str(cdata.get("target_id") or cmeta.get("target_id") or "")
         ep_range = list(cdata.get("episode_range") or cmeta.get("episode_range") or [0, 10])
 
-        iso_p50 = float(cdata.get("isolated_step_ms_p50") or cdata.get("step_ms_p50") or 0.0)
-        iso_p95 = float(cdata.get("isolated_step_ms_p95") or cdata.get("step_ms_p95") or 0.0)
-        iso_runner_mean = float(
-            cdata.get("isolated_runner_mean_step_ms")
-            or cdata.get("runner_mean_step_ms")
-            or iso_p50
-        )
+        iso_p50, iso_p95, iso_runner_mean = _extract_step_ms_stats(cdata)
 
         main_payload = main_data_by_target.get((sid, target_id))
         if main_payload is None and isinstance(cdata.get("main_target_payload"), dict):
             main_payload = cdata["main_target_payload"]
 
-        pool_p50 = float(
-            (main_payload or {}).get("step_ms_p50")
-            or (main_payload or {}).get("runner_step_ms_p50")
-            or 0.0
-        )
+        pool_p50, _pool_p95, _pool_mean = _extract_step_ms_stats(main_payload)
         slowdown_ratio = (pool_p50 / iso_p50) if (iso_p50 > 1e-9 and pool_p50 > 0.0) else None
 
         bit_ok, mismatch_eps = _compare_bit_identity(
@@ -251,7 +292,7 @@ def _populate_post_calibration(
         if not cres.ok:
             bit_ok = False
             bit_mismatches.append(f"{sid}: calibration failed ({cres.message})")
-        elif not bit_ok:
+        elif not bit_ok and strict_bit_identity:
             bit_mismatches.append(
                 f"{sid}@{target_id}: bit mismatch on episode(s) {mismatch_eps}"
             )
@@ -330,7 +371,12 @@ class StrictPhysicalPolicy(ExecutionPolicy):
         stage_map: dict[str, ExecutionStage] | None = None,
     ) -> CalibrationSummary:
         return _populate_post_calibration(
-            self.name, main_results, calib_results, report_meta_sink, stage_map
+            self.name,
+            main_results,
+            calib_results,
+            report_meta_sink,
+            stage_map,
+            strict_bit_identity=self.option_bool("strict_bit_identity", True),
         )
 
 
@@ -420,7 +466,12 @@ class DualPoolPhysicalPolicy(ExecutionPolicy):
         stage_map: dict[str, ExecutionStage] | None = None,
     ) -> CalibrationSummary:
         return _populate_post_calibration(
-            self.name, main_results, calib_results, report_meta_sink, stage_map
+            self.name,
+            main_results,
+            calib_results,
+            report_meta_sink,
+            stage_map,
+            strict_bit_identity=self.option_bool("strict_bit_identity", True),
         )
 
 
@@ -518,7 +569,12 @@ class DualPoolSmtPolicy(ExecutionPolicy):
         stage_map: dict[str, ExecutionStage] | None = None,
     ) -> CalibrationSummary:
         return _populate_post_calibration(
-            self.name, main_results, calib_results, report_meta_sink, stage_map
+            self.name,
+            main_results,
+            calib_results,
+            report_meta_sink,
+            stage_map,
+            strict_bit_identity=self.option_bool("strict_bit_identity", True),
         )
 
 
@@ -793,5 +849,10 @@ class HeteroStaggeredPolicy(ExecutionPolicy):
         stage_map: dict[str, ExecutionStage] | None = None,
     ) -> CalibrationSummary:
         return _populate_post_calibration(
-            self.name, main_results, calib_results, report_meta_sink, stage_map
+            self.name,
+            main_results,
+            calib_results,
+            report_meta_sink,
+            stage_map,
+            strict_bit_identity=self.option_bool("strict_bit_identity", True),
         )

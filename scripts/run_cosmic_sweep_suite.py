@@ -1482,16 +1482,33 @@ def plan_cosmic_sweep_dag(
                 ck = c_res["case_key"]
                 with g["lock"]:
                     main_case = g["cases_by_key"].get(ck)
+                c_eps = list(c_res.get("episodes") or [])
+                ep_step_ms = sorted(
+                    float(e.get("wall_ms") or 0.0) / max(1, int(e.get("steps") or 1))
+                    for e in c_eps
+                    if int(e.get("steps") or 0) > 0 and float(e.get("wall_ms") or 0.0) > 0.0
+                )
+                tot_w = sum(float(e.get("wall_ms") or 0.0) for e in c_eps)
+                tot_s = sum(int(e.get("steps") or 0) for e in c_eps)
+                def _pct(vals: list[float], p: float) -> float:
+                    if not vals:
+                        return 0.0
+                    return vals[min(int((len(vals) - 1) * p + 0.5), len(vals) - 1)]
+                iso_p50 = float(c_res.get("runner_step_ms_p50") or c_res.get("step_ms_p50") or _pct(ep_step_ms, 0.50))
+                iso_p95 = float(c_res.get("runner_step_ms_p95") or c_res.get("step_ms_p95") or _pct(ep_step_ms, 0.95))
+                iso_mean = float(
+                    c_res.get("runner_mean_step_ms")
+                    or c_res.get("step_ms_mean")
+                    or ((tot_w / tot_s) if tot_s > 0 else 0.0)
+                )
                 calib_data = {
                     "target_kind": "cosmic_sweep",
                     "target_id": ck,
                     "episode_range": [0, ep_cnt],
-                    "isolated_step_ms_p50": float(c_res.get("runner_step_ms_p50") or c_res.get("step_ms_p50") or 0.0),
-                    "isolated_step_ms_p95": float(c_res.get("runner_step_ms_p95") or c_res.get("step_ms_p95") or 0.0),
-                    "isolated_runner_mean_step_ms": float(
-                        c_res.get("runner_mean_step_ms") or c_res.get("step_ms_mean") or 0.0
-                    ),
-                    "episodes": list(c_res.get("episodes") or []),
+                    "isolated_step_ms_p50": iso_p50,
+                    "isolated_step_ms_p95": iso_p95,
+                    "isolated_runner_mean_step_ms": iso_mean,
+                    "episodes": c_eps,
                     "main_target_payload": main_case,
                 }
                 return (
