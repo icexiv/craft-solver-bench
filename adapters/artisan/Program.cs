@@ -1,10 +1,11 @@
 using System;
+using System.Buffers;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.Linq;
+using System.IO;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -108,6 +109,16 @@ internal static class Program
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    private static readonly JsonWriterOptions WriterOptions = new()
+    {
+        Indented = false,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private static readonly ArrayBufferWriter<byte> OutputBuffer = new(512);
+    private static readonly Utf8JsonWriter OutputWriter = new(OutputBuffer, WriterOptions);
+    private static Stream _stdout = Stream.Null;
+
     private static SolverMode _mode = SolverMode.Standard;
     private static bool _clearCacheOnRecipe = true;
     private static bool _clearCacheSpecifiedOnCli;
@@ -134,6 +145,9 @@ internal static class Program
 
         ApplyDefaultSolverConfig();
 
+        using var stdout = Console.OpenStandardOutput();
+        _stdout = stdout;
+
         try
         {
             string? line;
@@ -154,6 +168,7 @@ internal static class Program
         }
         finally
         {
+            OutputWriter.Dispose();
             StopCustomSchedulers();
             SolverThreads.Stop();
         }
@@ -279,54 +294,61 @@ internal static class Program
         }
         catch (JsonException ex)
         {
-            WriteJson(new { ok = false, error = $"invalid_json: {ex.Message}" });
+            WriteError(null, $"invalid_json: {ex.Message}");
             return true;
         }
 
         using (doc)
         {
             var root = doc.RootElement;
-            if (!root.TryGetProperty("op", out var opEl) || opEl.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("op"u8, out var opEl) || opEl.ValueKind != JsonValueKind.String)
             {
-                WriteJson(new { ok = false, error = "missing_op" });
+                WriteError(null, "missing_op");
                 return true;
             }
 
-            string op = opEl.GetString()!;
-            long? reqId = root.TryGetProperty("req_id", out var reqEl) && reqEl.ValueKind == JsonValueKind.Number
+            long? reqId = root.TryGetProperty("req_id"u8, out var reqEl) && reqEl.ValueKind == JsonValueKind.Number
                 ? reqEl.GetInt64()
                 : null;
 
             try
             {
-                switch (op)
+                if (opEl.ValueEquals("step"u8))
                 {
-                    case "hello":
-                        HandleHello(root, reqId);
-                        return true;
-                    case "episode_start":
-                        HandleEpisodeStart(root, reqId);
-                        return true;
-                    case "step":
-                        HandleStep(root, reqId);
-                        return true;
-                    case "episode_end":
-                        HandleEpisodeEnd(root, reqId);
-                        return true;
-                    case "shutdown":
-                        if (reqId.HasValue)
-                            WriteJson(new { req_id = reqId.Value, ok = true });
-                        else
-                            WriteJson(new { ok = true });
-                        return false;
-                    default:
-                        WriteError(reqId, $"unsupported_op:{op}");
-                        return true;
+                    HandleStep(root, reqId);
+                    return true;
                 }
+                if (opEl.ValueEquals("episode_start"u8))
+                {
+                    HandleEpisodeStart(root, reqId);
+                    return true;
+                }
+                if (opEl.ValueEquals("episode_end"u8))
+                {
+                    HandleEpisodeEnd(root, reqId);
+                    return true;
+                }
+                if (opEl.ValueEquals("hello"u8))
+                {
+                    HandleHello(root, reqId);
+                    return true;
+                }
+                if (opEl.ValueEquals("shutdown"u8))
+                {
+                    var w = BeginJson();
+                    w.WriteStartObject();
+                    WriteOptionalReqId(w, reqId);
+                    w.WriteBoolean("ok"u8, true);
+                    w.WriteEndObject();
+                    FlushJson();
+                    return false;
+                }
+                WriteError(reqId, $"unsupported_op:{opEl.GetString()}");
+                return true;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[artisan-adapter] Error handling '{op}': {ex}");
+                Console.Error.WriteLine($"[artisan-adapter] Error handling '{opEl.GetString()}': {ex}");
                 WriteError(reqId, $"internal_error:{ex.GetType().Name}:{ex.Message}");
                 return true;
             }
@@ -471,53 +493,30 @@ internal static class Program
             ? $"Artisan (ExpertSolver + Lookahead {ExpertSolverLookahead.Samples})"
             : $"Artisan (StandardSolver + Beam {StandardSolverPlanner.BeamWidth} + Lookahead)";
 
-        var capabilities = _mode == SolverMode.Expert
-            ? new
-            {
-                mission_context = false,
-                time_budget_aware = false,
-                supports_stellar_steady_hand = true,
-                supports_material_miracle = "full",
-                macro_reads_good_bonus = true,
-            }
-            : new
-            {
-                mission_context = false,
-                time_budget_aware = false,
-                supports_stellar_steady_hand = false,
-                supports_material_miracle = "none",
-                macro_reads_good_bonus = true,
-            };
-
-        if (reqId.HasValue)
-        {
-            WriteJson(new
-            {
-                req_id = reqId.Value,
-                ok = true,
-                solver_id = solverId,
-                solver_name = solverName,
-                mode = "step",
-                device = "cpu",
-                supported_actions = ProtocolMapping.CanonicalSupportedActions,
-                version = ProtocolMapping.ArtisanVersion,
-                capabilities,
-            });
-        }
-        else
-        {
-            WriteJson(new
-            {
-                ok = true,
-                solver_id = solverId,
-                solver_name = solverName,
-                mode = "step",
-                device = "cpu",
-                supported_actions = ProtocolMapping.CanonicalSupportedActions,
-                version = ProtocolMapping.ArtisanVersion,
-                capabilities,
-            });
-        }
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteString("solver_id"u8, solverId);
+        w.WriteString("solver_name"u8, solverName);
+        w.WriteString("mode"u8, "step"u8);
+        w.WriteString("device"u8, "cpu"u8);
+        w.WritePropertyName("supported_actions"u8);
+        w.WriteStartArray();
+        foreach (var act in ProtocolMapping.CanonicalSupportedActions)
+            w.WriteStringValue(act);
+        w.WriteEndArray();
+        w.WriteString("version"u8, ProtocolMapping.ArtisanVersion);
+        w.WritePropertyName("capabilities"u8);
+        w.WriteStartObject();
+        w.WriteBoolean("mission_context"u8, false);
+        w.WriteBoolean("time_budget_aware"u8, false);
+        w.WriteBoolean("supports_stellar_steady_hand"u8, _mode == SolverMode.Expert);
+        w.WriteString("supports_material_miracle"u8, _mode == SolverMode.Expert ? "full"u8 : "none"u8);
+        w.WriteBoolean("macro_reads_good_bonus"u8, true);
+        w.WriteEndObject();
+        w.WriteEndObject();
+        FlushJson();
     }
 
     private static void HandleEpisodeStart(JsonElement root, long? reqId)
@@ -542,13 +541,14 @@ internal static class Program
         if (unsupportedReason != null)
         {
             Episodes.Remove(episodeId);
-            WriteJson(new
-            {
-                req_id = reqId,
-                ok = true,
-                supported = false,
-                reason = unsupportedReason,
-            });
+            var wUnsupported = BeginJson();
+            wUnsupported.WriteStartObject();
+            WriteOptionalReqId(wUnsupported, reqId);
+            wUnsupported.WriteBoolean("ok"u8, true);
+            wUnsupported.WriteBoolean("supported"u8, false);
+            wUnsupported.WriteString("reason"u8, unsupportedReason);
+            wUnsupported.WriteEndObject();
+            FlushJson();
             return;
         }
 
@@ -601,13 +601,14 @@ internal static class Program
         };
 
         sw.Stop();
-        WriteJson(new
-        {
-            req_id = reqId,
-            ok = true,
-            supported = true,
-            prepare_wall_ms = Math.Round(sw.Elapsed.TotalMilliseconds, 3),
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteBoolean("supported"u8, true);
+        w.WriteNumber("prepare_wall_ms"u8, Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+        w.WriteEndObject();
+        FlushJson();
     }
 
     private static string? CheckSupportBoundary(CraftState craft)
@@ -615,11 +616,11 @@ internal static class Program
         if (_mode == SolverMode.Expert)
         {
             // Strictly follow upstream ExpertSolverDefinition.Flavours(craft)
-            var flavours = ExpertDef.Flavours(craft).ToList();
-            if (flavours.Count == 0)
+            using var enumerator = ExpertDef.Flavours(craft).GetEnumerator();
+            if (!enumerator.MoveNext())
                 return "non_expert_recipe_not_supported_by_expert_solver";
 
-            string reason = flavours[0].UnsupportedReason;
+            string reason = enumerator.Current.UnsupportedReason;
             if (!string.IsNullOrEmpty(reason))
             {
                 if (craft.StatLevel < 90)
@@ -648,7 +649,7 @@ internal static class Program
 
     private static void HandleStep(JsonElement root, long? reqId)
     {
-        string episodeId = root.TryGetProperty("episode_id", out var epEl) && epEl.ValueKind == JsonValueKind.String
+        string episodeId = root.TryGetProperty("episode_id"u8, out var epEl) && epEl.ValueKind == JsonValueKind.String
             ? epEl.GetString()!
             : "default";
 
@@ -658,14 +659,13 @@ internal static class Program
             return;
         }
 
-        if (!root.TryGetProperty("state", out var stateEl))
+        if (!root.TryGetProperty("state"u8, out var stateEl) || stateEl.ValueKind != JsonValueKind.Object)
         {
             WriteError(reqId, "missing_state");
             return;
         }
 
-        var dto = stateEl.Deserialize<StepStateDto>(JsonOpts) ?? throw new InvalidOperationException("failed_to_parse_state");
-        var step = BuildStepState(ep, dto);
+        var step = BuildStepState(ep, stateEl);
 
         P.Config.UseSpecialist = _useSpecialistOverride ?? ep.Craft.Specialist;
 
@@ -694,26 +694,91 @@ internal static class Program
             ? ExpertSolverLookahead.Samples
             : 0;
 
-        WriteJson(new
-        {
-            req_id = reqId,
-            ok = true,
-            action = actionName,
-            solve_wall_us = wallUs,
-            iterations,
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteString("action"u8, actionName);
+        w.WriteNumber("solve_wall_us"u8, wallUs);
+        w.WriteNumber("iterations"u8, iterations);
+        w.WriteEndObject();
+        FlushJson();
     }
 
-    private static StepState BuildStepState(EpisodeContext ep, StepStateDto dto)
-    {
-        var buffs = dto.Buffs ?? new BuffsDto();
-        var craft = ep.Craft;
-        var cond = ProtocolMapping.ParseCondition(dto.Condition);
+    private static int GetIntOrDefault(JsonElement obj, ReadOnlySpan<byte> prop, int fallback = 0) =>
+        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v)
+            ? v
+            : fallback;
 
-        // Keep dto.PreviousAction strictly for history counters / failure detection;
-        // PrevComboAction MUST come from authoritative buffs.Combo so non-combo StandardTouch never discounts AdvancedTouch.
-        Skills prevAction = ProtocolMapping.ParseAction(dto.PreviousAction);
-        Skills prevComboAction = ProtocolMapping.ParseCombo(buffs.Combo);
+    private static bool GetBoolOrDefault(JsonElement obj, ReadOnlySpan<byte> prop, bool fallback = false)
+    {
+        if (!obj.TryGetProperty(prop, out var el))
+            return fallback;
+        if (el.ValueKind == JsonValueKind.True) return true;
+        if (el.ValueKind == JsonValueKind.False) return false;
+        return fallback;
+    }
+
+    private static StepState BuildStepState(EpisodeContext ep, JsonElement stateEl)
+    {
+        var craft = ep.Craft;
+        var cond = stateEl.TryGetProperty("condition"u8, out var condEl)
+            ? ProtocolMapping.ParseCondition(condEl)
+            : Condition.Normal;
+
+        int stepIdx = GetIntOrDefault(stateEl, "step"u8);
+        int progress = GetIntOrDefault(stateEl, "progress"u8);
+        int quality = GetIntOrDefault(stateEl, "quality"u8);
+        int durability = GetIntOrDefault(stateEl, "durability"u8);
+        int cp = GetIntOrDefault(stateEl, "cp"u8);
+        int steadyHandLeft = GetIntOrDefault(stateEl, "steady_hand_left"u8);
+        int steadyHandCharges = GetIntOrDefault(stateEl, "steady_hand_charges"u8);
+        int materialMiracleLeft = GetIntOrDefault(stateEl, "material_miracle_left"u8);
+        int materialMiracleCharges = GetIntOrDefault(stateEl, "material_miracle_charges"u8);
+
+        // Keep previous_action strictly for history counters / failure detection;
+        // PrevComboAction MUST come from authoritative buffs.combo so non-combo StandardTouch never discounts AdvancedTouch.
+        Skills prevAction = stateEl.TryGetProperty("previous_action"u8, out var prevActEl)
+            ? ProtocolMapping.ParseAction(prevActEl)
+            : Skills.None;
+
+        int innerQuiet = 0;
+        int wasteNot = 0;
+        int innovation = 0;
+        int veneration = 0;
+        int greatStrides = 0;
+        int muscleMemory = 0;
+        int manipulation = 0;
+        int finalAppraisal = 0;
+        int carefulObsCharges = 0;
+        bool expedience = false;
+        bool trainedPerfectionAvailable = false;
+        bool trainedPerfectionActive = false;
+        bool heartAndSoulAvailable = false;
+        bool heartAndSoulActive = false;
+        bool quickInnovationAvailable = false;
+        Skills prevComboAction = Skills.None;
+
+        if (stateEl.TryGetProperty("buffs"u8, out var buffsEl) && buffsEl.ValueKind == JsonValueKind.Object)
+        {
+            innerQuiet = GetIntOrDefault(buffsEl, "inner_quiet"u8);
+            wasteNot = GetIntOrDefault(buffsEl, "waste_not"u8);
+            innovation = GetIntOrDefault(buffsEl, "innovation"u8);
+            veneration = GetIntOrDefault(buffsEl, "veneration"u8);
+            greatStrides = GetIntOrDefault(buffsEl, "great_strides"u8);
+            muscleMemory = GetIntOrDefault(buffsEl, "muscle_memory"u8);
+            manipulation = GetIntOrDefault(buffsEl, "manipulation"u8);
+            finalAppraisal = GetIntOrDefault(buffsEl, "final_appraisal"u8);
+            carefulObsCharges = GetIntOrDefault(buffsEl, "careful_observation_charges"u8);
+            expedience = GetBoolOrDefault(buffsEl, "expedience"u8);
+            trainedPerfectionAvailable = GetBoolOrDefault(buffsEl, "trained_perfection_available"u8);
+            trainedPerfectionActive = GetBoolOrDefault(buffsEl, "trained_perfection_active"u8);
+            heartAndSoulAvailable = GetBoolOrDefault(buffsEl, "heart_and_soul_available"u8);
+            heartAndSoulActive = GetBoolOrDefault(buffsEl, "heart_and_soul_active"u8);
+            quickInnovationAvailable = GetBoolOrDefault(buffsEl, "quick_innovation_available"u8);
+            if (buffsEl.TryGetProperty("combo"u8, out var comboEl))
+                prevComboAction = ProtocolMapping.ParseCombo(comboEl);
+        }
 
         if (ep.HasPrevStep)
         {
@@ -730,52 +795,52 @@ internal static class Program
         else
         {
             ep.ObserveCounter = prevAction == Skills.Observe ? 1 : 0;
-            ep.MaterialMiraclesUsed = Math.Max(0, ep.InitialMaterialMiracleCharges - dto.MaterialMiracleCharges);
-            ep.SteadyHandsUsed = Math.Max(0, ep.InitialSteadyHandCharges - dto.SteadyHandCharges);
+            ep.MaterialMiraclesUsed = Math.Max(0, ep.InitialMaterialMiracleCharges - materialMiracleCharges);
+            ep.SteadyHandsUsed = Math.Max(0, ep.InitialSteadyHandCharges - steadyHandCharges);
         }
 
         bool prevFailed = false;
         if (ep.HasPrevStep)
         {
-            if (prevAction == Skills.RapidSynthesis && dto.Progress == ep.LastProgress)
+            if (prevAction == Skills.RapidSynthesis && progress == ep.LastProgress)
                 prevFailed = true;
-            else if (prevAction is Skills.HastyTouch or Skills.DaringTouch && dto.Quality == ep.LastQuality)
+            else if (prevAction is Skills.HastyTouch or Skills.DaringTouch && quality == ep.LastQuality)
                 prevFailed = true;
         }
 
-        int quickInnoLeft = craft.Specialist && buffs.QuickInnovationAvailable ? 1 : 0;
-        bool mmActive = dto.MaterialMiracleLeft > 0;
+        int quickInnoLeft = craft.Specialist && quickInnovationAvailable ? 1 : 0;
+        bool mmActive = materialMiracleLeft > 0;
         // Protocol `material_miracle_left` is already in seconds (0..=45)
-        float mmSecondsLeft = mmActive ? (float)dto.MaterialMiracleLeft : 0f;
+        float mmSecondsLeft = mmActive ? (float)materialMiracleLeft : 0f;
 
         return new StepState
         {
-            Index = Math.Max(1, dto.Step),
-            Progress = dto.Progress,
-            Quality = dto.Quality,
-            Durability = dto.Durability,
-            RemainingCP = dto.Cp,
+            Index = Math.Max(1, stepIdx),
+            Progress = progress,
+            Quality = quality,
+            Durability = durability,
+            RemainingCP = cp,
             Condition = cond,
             PrevCondition = ep.PrevCondition,
-            IQStacks = buffs.InnerQuiet,
-            WasteNotLeft = buffs.WasteNot,
-            ManipulationLeft = buffs.Manipulation,
-            GreatStridesLeft = buffs.GreatStrides,
-            InnovationLeft = buffs.Innovation,
-            VenerationLeft = buffs.Veneration,
-            MuscleMemoryLeft = buffs.MuscleMemory,
-            FinalAppraisalLeft = buffs.FinalAppraisal,
-            CarefulObservationLeft = craft.Specialist ? buffs.CarefulObservationCharges : 0,
-            HeartAndSoulActive = craft.Specialist && buffs.HeartAndSoulActive,
-            HeartAndSoulAvailable = craft.Specialist && buffs.HeartAndSoulAvailable,
+            IQStacks = innerQuiet,
+            WasteNotLeft = wasteNot,
+            ManipulationLeft = manipulation,
+            GreatStridesLeft = greatStrides,
+            InnovationLeft = innovation,
+            VenerationLeft = veneration,
+            MuscleMemoryLeft = muscleMemory,
+            FinalAppraisalLeft = finalAppraisal,
+            CarefulObservationLeft = craft.Specialist ? carefulObsCharges : 0,
+            HeartAndSoulActive = craft.Specialist && heartAndSoulActive,
+            HeartAndSoulAvailable = craft.Specialist && heartAndSoulAvailable,
             PrevActionFailed = prevFailed,
-            ExpedienceLeft = buffs.Expedience ? 1 : 0,
+            ExpedienceLeft = expedience ? 1 : 0,
             QuickInnoLeft = quickInnoLeft,
-            QuickInnoAvailable = quickInnoLeft > 0 && buffs.Innovation == 0,
-            TrainedPerfectionAvailable = craft.StatLevel >= Simulator.MinLevel(Skills.TrainedPerfection) && buffs.TrainedPerfectionAvailable,
-            TrainedPerfectionActive = buffs.TrainedPerfectionActive,
+            QuickInnoAvailable = quickInnoLeft > 0 && innovation == 0,
+            TrainedPerfectionAvailable = craft.StatLevel >= Simulator.MinLevel(Skills.TrainedPerfection) && trainedPerfectionAvailable,
+            TrainedPerfectionActive = trainedPerfectionActive,
             PrevComboAction = prevComboAction,
-            MaterialMiracleCharges = (uint)Math.Max(0, dto.MaterialMiracleCharges),
+            MaterialMiracleCharges = (uint)Math.Max(0, materialMiracleCharges),
             MaterialMiracleActive = mmActive,
             MaterialMiraclesUsed = ep.MaterialMiraclesUsed,
             MaterialMiracleSecondsLeft = mmSecondsLeft,
@@ -783,35 +848,55 @@ internal static class Program
             ObserveCounter = ep.ObserveCounter,
             ExpertEmergency = ep.ExpertEmergency,
             ExpertMiracleTrigger = ep.ExpertMiracleTrigger,
-            SteadyHandCharges = Math.Max(0, dto.SteadyHandCharges),
-            SteadyHandLeft = Math.Max(0, dto.SteadyHandLeft),
+            SteadyHandCharges = Math.Max(0, steadyHandCharges),
+            SteadyHandLeft = Math.Max(0, steadyHandLeft),
             SteadyHandsUsed = ep.SteadyHandsUsed,
         };
     }
 
     private static void HandleEpisodeEnd(JsonElement root, long? reqId)
     {
-        if (root.TryGetProperty("episode_id", out var epEl) && epEl.ValueKind == JsonValueKind.String)
+        if (root.TryGetProperty("episode_id"u8, out var epEl) && epEl.ValueKind == JsonValueKind.String)
             Episodes.Remove(epEl.GetString()!);
 
-        WriteJson(new
-        {
-            req_id = reqId,
-            ok = true,
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteEndObject();
+        FlushJson();
+    }
+
+    private static Utf8JsonWriter BeginJson()
+    {
+        OutputBuffer.Clear();
+        OutputWriter.Reset(OutputBuffer);
+        return OutputWriter;
+    }
+
+    private static void FlushJson()
+    {
+        OutputWriter.Flush();
+        OutputBuffer.GetSpan(1)[0] = (byte)'\n';
+        OutputBuffer.Advance(1);
+        _stdout.Write(OutputBuffer.WrittenSpan);
+        _stdout.Flush();
+    }
+
+    private static void WriteOptionalReqId(Utf8JsonWriter w, long? reqId)
+    {
+        if (reqId.HasValue)
+            w.WriteNumber("req_id"u8, reqId.Value);
     }
 
     private static void WriteError(long? reqId, string message)
     {
-        if (reqId.HasValue)
-            WriteJson(new { req_id = reqId.Value, ok = false, error = message });
-        else
-            WriteJson(new { ok = false, error = message });
-    }
-
-    private static void WriteJson(object payload)
-    {
-        Console.Out.WriteLine(JsonSerializer.Serialize(payload, JsonOpts));
-        Console.Out.Flush();
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, false);
+        w.WriteString("error"u8, message);
+        w.WriteEndObject();
+        FlushJson();
     }
 }

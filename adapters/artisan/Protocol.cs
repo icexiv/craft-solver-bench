@@ -120,6 +120,26 @@ internal static class ProtocolMapping
         ["Robust"] = Condition.Robust,
     };
 
+    private static readonly Dictionary<Skills, string> SkillToProtocolName = BuildSkillToProtocolName();
+
+    private static Dictionary<Skills, string> BuildSkillToProtocolName()
+    {
+        var map = new Dictionary<Skills, string>();
+        foreach (var skill in Enum.GetValues<Skills>())
+        {
+            if (skill == Skills.None)
+                continue;
+            map[skill] = skill switch
+            {
+                Skills.MastersMend => "MasterMend",
+                Skills.TricksOfTrade => "TricksOfTheTrade",
+                Skills.SteadyHand => "StellarSteadyHand",
+                _ => skill.ToString(),
+            };
+        }
+        return map;
+    }
+
     public static Skills ParseAction(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
@@ -127,17 +147,77 @@ internal static class ProtocolMapping
         return NameToSkill.TryGetValue(name.Trim(), out var skill) ? skill : Skills.None;
     }
 
+    public static Skills ParseAction(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.String)
+            return Skills.None;
+        if (el.ValueEquals("Observe"u8)) return Skills.Observe;
+        if (el.ValueEquals("MaterialMiracle"u8)) return Skills.MaterialMiracle;
+        if (el.ValueEquals("StellarSteadyHand"u8)) return Skills.SteadyHand;
+        if (el.ValueEquals("RapidSynthesis"u8)) return Skills.RapidSynthesis;
+        if (el.ValueEquals("HastyTouch"u8)) return Skills.HastyTouch;
+        if (el.ValueEquals("DaringTouch"u8)) return Skills.DaringTouch;
+        if (el.ValueEquals("BasicTouch"u8)) return Skills.BasicTouch;
+        if (el.ValueEquals("StandardTouch"u8)) return Skills.StandardTouch;
+        if (el.ValueEquals("AdvancedTouch"u8)) return Skills.AdvancedTouch;
+        if (el.ValueEquals("PrudentTouch"u8)) return Skills.PrudentTouch;
+        if (el.ValueEquals("PreparatoryTouch"u8)) return Skills.PreparatoryTouch;
+        if (el.ValueEquals("PreciseTouch"u8)) return Skills.PreciseTouch;
+        if (el.ValueEquals("RefinedTouch"u8)) return Skills.RefinedTouch;
+        if (el.ValueEquals("ByregotsBlessing"u8)) return Skills.ByregotsBlessing;
+        if (el.ValueEquals("TrainedFinesse"u8)) return Skills.TrainedFinesse;
+        if (el.ValueEquals("DelicateSynthesis"u8)) return Skills.DelicateSynthesis;
+        if (el.ValueEquals("BasicSynthesis"u8)) return Skills.BasicSynthesis;
+        if (el.ValueEquals("CarefulSynthesis"u8)) return Skills.CarefulSynthesis;
+        if (el.ValueEquals("Groundwork"u8)) return Skills.Groundwork;
+        if (el.ValueEquals("IntensiveSynthesis"u8)) return Skills.IntensiveSynthesis;
+        if (el.ValueEquals("PrudentSynthesis"u8)) return Skills.PrudentSynthesis;
+        if (el.ValueEquals("MuscleMemory"u8)) return Skills.MuscleMemory;
+        if (el.ValueEquals("Reflect"u8)) return Skills.Reflect;
+        if (el.ValueEquals("Veneration"u8)) return Skills.Veneration;
+        if (el.ValueEquals("Innovation"u8)) return Skills.Innovation;
+        if (el.ValueEquals("GreatStrides"u8)) return Skills.GreatStrides;
+        if (el.ValueEquals("Manipulation"u8)) return Skills.Manipulation;
+        if (el.ValueEquals("WasteNot"u8)) return Skills.WasteNot;
+        if (el.ValueEquals("WasteNot2"u8)) return Skills.WasteNot2;
+        if (el.ValueEquals("MasterMend"u8)) return Skills.MastersMend;
+        if (el.ValueEquals("ImmaculateMend"u8)) return Skills.ImmaculateMend;
+        if (el.ValueEquals("TricksOfTheTrade"u8)) return Skills.TricksOfTrade;
+        if (el.ValueEquals("HeartAndSoul"u8)) return Skills.HeartAndSoul;
+        if (el.ValueEquals("CarefulObservation"u8)) return Skills.CarefulObservation;
+        if (el.ValueEquals("TrainedPerfection"u8)) return Skills.TrainedPerfection;
+        if (el.ValueEquals("QuickInnovation"u8)) return Skills.QuickInnovation;
+        if (el.ValueEquals("FinalAppraisal"u8)) return Skills.FinalAppraisal;
+        if (el.ValueEquals("TrainedEye"u8)) return Skills.TrainedEye;
+        return ParseAction(el.GetString());
+    }
+
     public static Skills ParseCombo(string? combo)
     {
         if (string.IsNullOrWhiteSpace(combo))
             return Skills.None;
-        return combo.Trim().ToLowerInvariant() switch
-        {
-            "basictouch" or "basic_touch" => Skills.BasicTouch,
-            "standardtouch" or "standard_touch" => Skills.StandardTouch,
-            "observe" => Skills.Observe,
-            _ => Skills.None,
-        };
+        var span = combo.AsSpan().Trim();
+        if (span.Equals("None", StringComparison.OrdinalIgnoreCase))
+            return Skills.None;
+        if (span.Equals("BasicTouch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("basic_touch", StringComparison.OrdinalIgnoreCase))
+            return Skills.BasicTouch;
+        if (span.Equals("StandardTouch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("standard_touch", StringComparison.OrdinalIgnoreCase))
+            return Skills.StandardTouch;
+        if (span.Equals("Observe", StringComparison.OrdinalIgnoreCase))
+            return Skills.Observe;
+        return Skills.None;
+    }
+
+    public static Skills ParseCombo(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.String || el.ValueEquals("None"u8) || el.ValueEquals(""u8))
+            return Skills.None;
+        if (el.ValueEquals("BasicTouch"u8)) return Skills.BasicTouch;
+        if (el.ValueEquals("StandardTouch"u8)) return Skills.StandardTouch;
+        if (el.ValueEquals("Observe"u8)) return Skills.Observe;
+        return ParseCombo(el.GetString());
     }
 
     public static string? ToProtocolAction(Skills skill, StepState step, CraftState craft)
@@ -147,14 +227,9 @@ internal static class ProtocolMapping
         else if (skill == Skills.TouchComboRefined)
             skill = Simulator.NextTouchComboRefined(step, craft);
 
-        return skill switch
-        {
-            Skills.None => null,
-            Skills.MastersMend => "MasterMend",
-            Skills.TricksOfTrade => "TricksOfTheTrade",
-            Skills.SteadyHand => "StellarSteadyHand",
-            _ => skill.ToString(),
-        };
+        if (skill == Skills.None)
+            return null;
+        return SkillToProtocolName.TryGetValue(skill, out var name) ? name : skill.ToString();
     }
 
     public static Condition ParseCondition(string? name)
@@ -162,6 +237,24 @@ internal static class ProtocolMapping
         if (string.IsNullOrWhiteSpace(name))
             return Condition.Normal;
         return NameToCondition.TryGetValue(name.Trim(), out var c) ? c : Condition.Normal;
+    }
+
+    public static Condition ParseCondition(JsonElement el)
+    {
+        if (el.ValueKind != JsonValueKind.String)
+            return Condition.Normal;
+        if (el.ValueEquals("Normal"u8)) return Condition.Normal;
+        if (el.ValueEquals("Good"u8)) return Condition.Good;
+        if (el.ValueEquals("Excellent"u8)) return Condition.Excellent;
+        if (el.ValueEquals("Poor"u8)) return Condition.Poor;
+        if (el.ValueEquals("Centered"u8)) return Condition.Centered;
+        if (el.ValueEquals("Sturdy"u8)) return Condition.Sturdy;
+        if (el.ValueEquals("Pliant"u8)) return Condition.Pliant;
+        if (el.ValueEquals("Malleable"u8)) return Condition.Malleable;
+        if (el.ValueEquals("Primed"u8)) return Condition.Primed;
+        if (el.ValueEquals("GoodOmen"u8)) return Condition.GoodOmen;
+        if (el.ValueEquals("Robust"u8)) return Condition.Robust;
+        return ParseCondition(el.GetString());
     }
 
     /// <summary>
@@ -436,40 +529,4 @@ internal sealed class CrafterDto
     [JsonPropertyName("splendorous_good_bonus")] public bool SplendorousGoodBonus { get; set; }
     [JsonPropertyName("base_progress")] public int BaseProgress { get; set; }
     [JsonPropertyName("base_quality")] public int BaseQuality { get; set; }
-}
-
-internal sealed class StepStateDto
-{
-    [JsonPropertyName("step")] public int Step { get; set; }
-    [JsonPropertyName("durability")] public int Durability { get; set; }
-    [JsonPropertyName("progress")] public int Progress { get; set; }
-    [JsonPropertyName("quality")] public int Quality { get; set; }
-    [JsonPropertyName("cp")] public int Cp { get; set; }
-    [JsonPropertyName("condition")] public string? Condition { get; set; }
-    [JsonPropertyName("steady_hand_left")] public int SteadyHandLeft { get; set; }
-    [JsonPropertyName("steady_hand_charges")] public int SteadyHandCharges { get; set; }
-    [JsonPropertyName("material_miracle_left")] public int MaterialMiracleLeft { get; set; }
-    [JsonPropertyName("material_miracle_charges")] public int MaterialMiracleCharges { get; set; }
-    [JsonPropertyName("previous_action")] public string? PreviousAction { get; set; }
-    [JsonPropertyName("buffs")] public BuffsDto? Buffs { get; set; }
-}
-
-internal sealed class BuffsDto
-{
-    [JsonPropertyName("inner_quiet")] public int InnerQuiet { get; set; }
-    [JsonPropertyName("waste_not")] public int WasteNot { get; set; }
-    [JsonPropertyName("innovation")] public int Innovation { get; set; }
-    [JsonPropertyName("veneration")] public int Veneration { get; set; }
-    [JsonPropertyName("great_strides")] public int GreatStrides { get; set; }
-    [JsonPropertyName("muscle_memory")] public int MuscleMemory { get; set; }
-    [JsonPropertyName("manipulation")] public int Manipulation { get; set; }
-    [JsonPropertyName("final_appraisal")] public int FinalAppraisal { get; set; }
-    [JsonPropertyName("combo")] public string? Combo { get; set; }
-    [JsonPropertyName("expedience")] public bool Expedience { get; set; }
-    [JsonPropertyName("trained_perfection_available")] public bool TrainedPerfectionAvailable { get; set; }
-    [JsonPropertyName("trained_perfection_active")] public bool TrainedPerfectionActive { get; set; }
-    [JsonPropertyName("heart_and_soul_available")] public bool HeartAndSoulAvailable { get; set; }
-    [JsonPropertyName("heart_and_soul_active")] public bool HeartAndSoulActive { get; set; }
-    [JsonPropertyName("quick_innovation_available")] public bool QuickInnovationAvailable { get; set; }
-    [JsonPropertyName("careful_observation_charges")] public int CarefulObservationCharges { get; set; }
 }

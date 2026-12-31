@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Once, OnceLock};
 use std::time::Instant;
 
@@ -16,6 +17,7 @@ use craftzero_search::{
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
     EpisodeEndRequest, EpisodeEndResponse, EpisodeStartRequest, EpisodeStartResponse,
@@ -25,9 +27,200 @@ use crate::protocol::{
 
 const MIB: u64 = 1024 * 1024;
 const TABLE_FREE_SLOT_BYTES: u64 = 4 * MIB;
-const TABLE_FREE_CACHE_SLOTS: u64 = 8;
+pub const DEFAULT_TABLE_FREE_CACHE_SLOTS: u64 = 128;
 /// Matches upstream `TABLE_FREE_OPENING_MIN_NODES` in `craftzero-search::session` and `craftzero-bench::study`.
 const TABLE_FREE_OPENING_MIN_NODES: u64 = 400_000;
+const TABLE_FREE_CERT_CACHE_VERSION: u32 = 1;
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Serialize, Deserialize)]
+struct OpeningCertDiskEntry {
+    version: u32,
+    key_hash: String,
+    opening_nodes: u64,
+    step_penalty_bits: u64,
+    opening_route: Option<Vec<u8>>,
+}
+
+struct TableFreeOpeningDiskCache {
+    dir: PathBuf,
+}
+
+impl TableFreeOpeningDiskCache {
+    fn new(cache_dir: &Path) -> Self {
+        Self {
+            dir: cache_dir.join("tf_opening_v1"),
+        }
+    }
+
+    fn key_hash_hex(key: &SimContextKey, opening_nodes: u64, step_penalty_bits: u64) -> String {
+        struct DualHasher {
+            h1: u64,
+            h2: u64,
+        }
+        impl DualHasher {
+            fn new() -> Self {
+                Self {
+                    h1: 0xcbf2_9ce4_8422_2325,
+                    h2: 0x1000_0000_01b3_9e37,
+                }
+            }
+            #[inline]
+            fn write_bytes(&mut self, bytes: &[u8]) {
+                for &b in bytes {
+                    self.h1 ^= u64::from(b);
+                    self.h1 = self.h1.wrapping_mul(0x0000_0100_0000_01b3);
+                    self.h2 = self
+                        .h2
+                        .wrapping_add(u64::from(b).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                    self.h2 = self.h2.rotate_left(13).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                }
+            }
+            #[inline]
+            fn write_u8(&mut self, v: u8) {
+                self.write_bytes(&[v]);
+            }
+            #[inline]
+            fn write_bool(&mut self, v: bool) {
+                self.write_u8(u8::from(v));
+            }
+            #[inline]
+            fn write_i32(&mut self, v: i32) {
+                self.write_bytes(&v.to_le_bytes());
+            }
+            #[inline]
+            fn write_u32(&mut self, v: u32) {
+                self.write_bytes(&v.to_le_bytes());
+            }
+            #[inline]
+            fn write_u64(&mut self, v: u64) {
+                self.write_bytes(&v.to_le_bytes());
+            }
+            #[inline]
+            fn finish(self) -> (u64, u64) {
+                let mut a = self.h1 ^ (self.h1 >> 30);
+                a = a.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                a = (a ^ (a >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                a ^= a >> 31;
+
+                let mut b = self.h2 ^ (self.h2 >> 30);
+                b = b.wrapping_mul(0x94d0_49bb_1331_11eb);
+                b = (b ^ (b >> 27)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                b ^= b >> 31;
+                (a, b)
+            }
+        }
+
+        let mut h = DualHasher::new();
+        h.write_u32(TABLE_FREE_CERT_CACHE_VERSION);
+        h.write_i32(key.craftsmanship);
+        h.write_i32(key.control);
+        h.write_i32(key.cp);
+        h.write_u8(key.level);
+        h.write_bool(key.specialist);
+        h.write_i32(key.delineations);
+        match key.recipe_id {
+            Some(rid) => {
+                h.write_u8(1);
+                h.write_u32(rid);
+            }
+            None => h.write_u8(0),
+        }
+        h.write_i32(key.progress);
+        h.write_i32(key.quality);
+        h.write_i32(key.durability);
+        h.write_i32(key.base_progress);
+        h.write_i32(key.base_quality);
+        h.write_u8(key.job_level);
+        h.write_bool(key.is_expert);
+        h.write_u32(key.conditions_flag);
+        h.write_u64(key.condition_version.len() as u64);
+        h.write_bytes(key.condition_version.as_bytes());
+        for bits in key.condition_probs_bits {
+            h.write_u64(bits);
+        }
+        h.write_bool(key.force_normal);
+        h.write_u32(key.decision_delay_us);
+        h.write_bool(key.manipulation);
+        h.write_bool(key.splendorous_buff);
+        h.write_u8(key.stellar_steady_hand_charges);
+        h.write_i32(key.starting_quality);
+        h.write_i32(key.target_quality);
+        h.write_i32(key.max_steps);
+        h.write_u64(opening_nodes);
+        h.write_u64(step_penalty_bits);
+        let (hi, lo) = h.finish();
+        format!("{hi:016x}{lo:016x}")
+    }
+
+    fn get(
+        &self,
+        key: &SimContextKey,
+        opening_nodes: u64,
+        step_penalty: f64,
+    ) -> Option<Option<Vec<Action>>> {
+        let step_penalty_bits = step_penalty.to_bits();
+        let hex = Self::key_hash_hex(key, opening_nodes, step_penalty_bits);
+        let path = self.dir.join(format!("{hex}.json"));
+        let bytes = std::fs::read(&path).ok()?;
+        let entry: OpeningCertDiskEntry = serde_json::from_slice(&bytes).ok()?;
+        if entry.version != TABLE_FREE_CERT_CACHE_VERSION
+            || entry.key_hash != hex
+            || entry.opening_nodes != opening_nodes
+            || entry.step_penalty_bits != step_penalty_bits
+        {
+            return None;
+        }
+        let route = match entry.opening_route {
+            None => None,
+            Some(indices) => {
+                let mut actions = Vec::with_capacity(indices.len());
+                for idx in indices {
+                    actions.push(*ALL_ACTIONS.get(idx as usize)?);
+                }
+                Some(actions)
+            }
+        };
+        Some(route)
+    }
+
+    fn put(
+        &self,
+        key: &SimContextKey,
+        opening_nodes: u64,
+        step_penalty: f64,
+        route: Option<&[Action]>,
+    ) {
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return;
+        }
+        let step_penalty_bits = step_penalty.to_bits();
+        let hex = Self::key_hash_hex(key, opening_nodes, step_penalty_bits);
+        let final_path = self.dir.join(format!("{hex}.json"));
+        let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = self
+            .dir
+            .join(format!(".{hex}.{}.{seq}.tmp", std::process::id()));
+        let entry = OpeningCertDiskEntry {
+            version: TABLE_FREE_CERT_CACHE_VERSION,
+            key_hash: hex,
+            opening_nodes,
+            step_penalty_bits,
+            opening_route: route.map(|acts| acts.iter().map(|&a| a as u8).collect()),
+        };
+        let Ok(payload) = serde_json::to_vec(&entry) else {
+            return;
+        };
+        if std::fs::write(&tmp_path, payload).is_ok() {
+            if std::fs::rename(&tmp_path, &final_path).is_err() {
+                let _ = std::fs::remove_file(&tmp_path);
+            }
+        } else {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    }
+}
 
 struct CachedScenario {
     ctx: SimContext,
@@ -272,7 +465,8 @@ pub struct CraftZeroAdapter {
     step_penalty: f64,
     handoff_cfg: HandoffConfig,
     disk_cache: Option<SolverDiskCache>,
-    /// Memory-budgeted LRU `ScenarioOracle` cache (8 slots in table-free mode; MiB-budgeted in table mode).
+    table_free_cert_cache: Option<TableFreeOpeningDiskCache>,
+    /// Memory-budgeted LRU `ScenarioOracle` cache (slot-budgeted in table-free mode; MiB-budgeted in table mode).
     oracle_cache: BudgetedLruCache<SimContextKey, CachedScenario>,
     live_session: Option<LiveSession>,
 }
@@ -284,6 +478,7 @@ impl CraftZeroAdapter {
         sims_cli: Option<usize>,
         table_free_cli: Option<bool>,
         table_free_nodes: u64,
+        table_free_cache_slots: u64,
         threads_cli: Option<usize>,
         force_threads: bool,
         oracle_cache_mib: u64,
@@ -307,6 +502,11 @@ impl CraftZeroAdapter {
         } else {
             cache_dir.map(|d| SolverDiskCache::new(d.to_path_buf(), 2048))
         };
+        let table_free_cert_cache = if table_free {
+            cache_dir.map(TableFreeOpeningDiskCache::new)
+        } else {
+            None
+        };
         let handoff_cfg = if is_legacy_v4 {
             HandoffConfig::default()
         } else {
@@ -316,7 +516,7 @@ impl CraftZeroAdapter {
             ensure_global_rayon_cap(default_threads, true);
         }
         let cache_budget_bytes = if table_free {
-            TABLE_FREE_SLOT_BYTES.saturating_mul(TABLE_FREE_CACHE_SLOTS)
+            TABLE_FREE_SLOT_BYTES.saturating_mul(table_free_cache_slots)
         } else {
             oracle_cache_mib.saturating_mul(MIB)
         };
@@ -333,6 +533,7 @@ impl CraftZeroAdapter {
             step_penalty,
             handoff_cfg,
             disk_cache,
+            table_free_cert_cache,
             oracle_cache: BudgetedLruCache::new(cache_budget_bytes),
             live_session: None,
         })
@@ -425,7 +626,25 @@ impl CraftZeroAdapter {
             // Pure-net mode (sims == 0) skips handoff and opening certificate search entirely.
             let opening_route = if self.sims > 0 {
                 let opening_nodes = self.table_free_nodes.max(TABLE_FREE_OPENING_MIN_NODES);
-                solve_table_free_opening_certificate(&ctx, &oracle, opening_nodes)
+                if let Some(cached) = self
+                    .table_free_cert_cache
+                    .as_ref()
+                    .and_then(|c| c.get(&new_key, opening_nodes, self.step_penalty))
+                {
+                    cached
+                } else {
+                    let computed =
+                        solve_table_free_opening_certificate(&ctx, &oracle, opening_nodes);
+                    if let Some(c) = self.table_free_cert_cache.as_ref() {
+                        c.put(
+                            &new_key,
+                            opening_nodes,
+                            self.step_penalty,
+                            computed.as_deref(),
+                        );
+                    }
+                    computed
+                }
             } else {
                 None
             };
@@ -821,18 +1040,18 @@ mod tests {
         let legal_spec = vec!["MasterMend".to_string(), "WasteNot2".to_string()];
         assert_eq!(
             format_output_action(Action::MastersMend, &legal_spec),
-            ("MasterMend".to_string(), true)
+            ("MasterMend", true)
         );
         assert_eq!(
             format_output_action(Action::WasteNot2, &legal_spec),
-            ("WasteNot2".to_string(), true)
+            ("WasteNot2", true)
         );
 
         // If upstream picks an action not in legal_actions, return honestly without substitution.
         let legal_lv50 = vec!["BasicSynthesis".to_string(), "BasicTouch".to_string()];
         assert_eq!(
             format_output_action(Action::Groundwork, &legal_lv50),
-            ("Groundwork".to_string(), false)
+            ("Groundwork", false)
         );
     }
 
@@ -1041,5 +1260,62 @@ mod tests {
         assert_eq!(single.len(), 1);
         assert_eq!(single.get_and_promote(&"a"), None);
         assert_eq!(single.get_and_promote(&"b"), Some(&20));
+    }
+
+    #[test]
+    fn table_free_opening_disk_cache_roundtrips_some_and_none() {
+        assert_eq!(DEFAULT_TABLE_FREE_CACHE_SLOTS, 128);
+        let dir = std::env::temp_dir().join(format!(
+            "csb-craftzero-cert-cache-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = TableFreeOpeningDiskCache::new(&dir);
+
+        let key = SimContextKey {
+            craftsmanship: 5855,
+            control: 5424,
+            cp: 776,
+            level: 100,
+            specialist: true,
+            delineations: 3,
+            recipe_id: Some(38246),
+            progress: 11250,
+            quality: 31520,
+            durability: 60,
+            base_progress: 324,
+            base_quality: 344,
+            job_level: 100,
+            is_expert: true,
+            conditions_flag: 1523,
+            condition_version: "v1/case".to_string(),
+            condition_probs_bits: [0u64; craftzero_core::NUM_CONDITIONS],
+            force_normal: false,
+            decision_delay_us: 0,
+            manipulation: true,
+            splendorous_buff: false,
+            stellar_steady_hand_charges: 0,
+            starting_quality: 0,
+            target_quality: 31500,
+            max_steps: 80,
+        };
+
+        assert_eq!(cache.get(&key, 400_000, 0.001), None);
+
+        let route = vec![Action::MuscleMemory, Action::Veneration, Action::Groundwork];
+        cache.put(&key, 400_000, 0.001, Some(&route));
+        assert_eq!(
+            cache.get(&key, 400_000, 0.001),
+            Some(Some(route.clone()))
+        );
+        // Different opening_nodes or step_penalty must miss.
+        assert_eq!(cache.get(&key, 600_000, 0.001), None);
+        assert_eq!(cache.get(&key, 400_000, 0.002), None);
+
+        // Verified `None` certificate also caches cleanly.
+        cache.put(&key, 600_000, 0.001, None);
+        assert_eq!(cache.get(&key, 600_000, 0.001), Some(None));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

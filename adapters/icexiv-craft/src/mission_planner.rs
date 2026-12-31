@@ -103,6 +103,67 @@ where
     Ok(out)
 }
 
+/// Lightweight timing model for `StepMissionContextInput` (omits unused `model_name: String`).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct StepMissionTimingInput {
+    pub buff_sec: f64,
+    pub action_sec: f64,
+    #[serde(default = "default_craft_overhead_sec")]
+    pub craft_overhead_sec: f64,
+}
+
+const fn default_craft_overhead_sec() -> f64 {
+    5.0
+}
+
+impl Default for StepMissionTimingInput {
+    fn default() -> Self {
+        Self {
+            buff_sec: 2.2,
+            action_sec: 3.2,
+            craft_overhead_sec: 5.0,
+        }
+    }
+}
+
+fn deserialize_duty_action<'de, D>(deserializer: D) -> Result<DutyActionKind, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct DutyVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for DutyVisitor {
+        type Value = DutyActionKind;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a duty_action string")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<DutyActionKind, E> {
+            Ok(DutyActionKind::parse(v))
+        }
+    }
+
+    deserializer.deserialize_str(DutyVisitor)
+}
+
+/// Lightweight subset of `MissionContextInput` used on `step` requests.
+/// Ignores per-step unused `remaining_supply` and `inventory` BTreeMaps to eliminate heap allocs.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StepMissionContextInput {
+    #[serde(default)]
+    pub remaining_duty_charges: u8,
+    #[serde(default, deserialize_with = "deserialize_duty_action")]
+    pub duty_action: DutyActionKind,
+    #[serde(default)]
+    pub mission_elapsed_sec: f64,
+    #[serde(default)]
+    pub time_remaining_sec: Option<f64>,
+    #[serde(default)]
+    pub timing_model: StepMissionTimingInput,
+}
+
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 pub struct MissionContextInput {
@@ -210,15 +271,22 @@ impl Default for MissionPlannerConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum DutyActionKind {
     StellarSteadyHand,
     MaterialMiracle,
+    #[default]
     None,
 }
 
 impl DutyActionKind {
     pub fn parse(raw: &str) -> Self {
+        match raw {
+            "stellar_steady_hand" | "StellarSteadyHand" => return Self::StellarSteadyHand,
+            "material_miracle" | "MaterialMiracle" => return Self::MaterialMiracle,
+            "" | "none" | "None" => return Self::None,
+            _ => {}
+        }
         let norm: String = raw
             .chars()
             .filter(|c| c.is_ascii_alphanumeric())
@@ -389,6 +457,10 @@ pub struct MappedMissionRecipe {
 pub struct CraftExecutionPlan {
     /// Adjusted `ExpertRecipeSpec` with updated `target_quality`, `quality_tiers`, `utility_weights`.
     pub adjusted_spec: ExpertRecipeSpec,
+    /// Pre-cached `ExpertRecipeSpec` for the lower charge slot (`b_low`) to avoid per-step deep clones.
+    pub spec_low: ExpertRecipeSpec,
+    /// Pre-cached `ExpertRecipeSpec` for the upper charge slot (`b_high`) to avoid per-step deep clones.
+    pub spec_high: ExpertRecipeSpec,
     /// `CollectibleGoalMode` to use (`MultiTier` whenever custom tiers/weights are set).
     pub goal_mode: CollectibleGoalMode,
     /// Lower candidate duty charge budget for this craft (typically `save` slot).
@@ -852,8 +924,13 @@ impl ActiveMissionState {
             SpeedPreferenceMode::Auto
         };
 
+        let spec_low = clone_spec_with_charges(&adjusted_spec, self.duty_action, b_low);
+        let spec_high = clone_spec_with_charges(&adjusted_spec, self.duty_action, b_high);
+
         CraftExecutionPlan {
             adjusted_spec,
+            spec_low,
+            spec_high,
             goal_mode,
             b_low,
             b_high,
@@ -1127,13 +1204,18 @@ pub fn apply_collectable_deficit_goal(
 /// conservative `action_sec` when `< 25s` remain, avoiding both premature mid-craft truncation
 /// and endgame timeout busts.
 #[inline]
-pub fn effective_horizon_step_sec(usable_sec: f64, timing: &MissionTimingInput) -> f64 {
-    let act = timing.action_sec.max(1.0);
-    let buff = timing.buff_sec.max(1.0).min(act);
+pub fn effective_horizon_step_sec_raw(usable_sec: f64, buff_sec: f64, action_sec: f64) -> f64 {
+    let act = action_sec.max(1.0);
+    let buff = buff_sec.max(1.0).min(act);
     let avg = 0.35 * buff + 0.65 * act;
     // >= 55s: pure avg (~2.85s); <= 25s: pure conservative act (3.2s); linear ramp in between.
     let alpha = ((55.0 - usable_sec) / 30.0).clamp(0.0, 1.0);
     avg * (1.0 - alpha) + act * alpha
+}
+
+#[inline]
+pub fn effective_horizon_step_sec(usable_sec: f64, timing: &MissionTimingInput) -> f64 {
+    effective_horizon_step_sec_raw(usable_sec, timing.buff_sec, timing.action_sec)
 }
 
 /// Compute initial total-step `max_steps_limit` at `episode_start` (`step == 1`).
@@ -1158,11 +1240,12 @@ pub fn compute_initial_max_steps_limit(
 /// - Allows BOTH tightening AND relaxation when early buffs save time (`candidate_total >= prev + hysteresis`);
 /// - Drops tightening hysteresis to `1` in the endgame danger zone (`safe_rem <= 8`) so 0-step skills
 ///   consuming `buff_sec` without incrementing `state.step` trigger immediate tightening before timeout.
-pub fn update_mid_craft_max_steps_limit(
+pub fn update_mid_craft_max_steps_limit_raw(
     current_limit: Option<u16>,
     current_step: u16,
     time_remaining_sec: Option<f64>,
-    timing: &MissionTimingInput,
+    buff_sec: f64,
+    action_sec: f64,
     safety_margin_sec: f64,
     hysteresis_steps: u16,
 ) -> Option<u16> {
@@ -1170,7 +1253,7 @@ pub fn update_mid_craft_max_steps_limit(
         return current_limit;
     };
     let usable = (t_rem - safety_margin_sec).max(0.0);
-    let step_sec = effective_horizon_step_sec(usable, timing);
+    let step_sec = effective_horizon_step_sec_raw(usable, buff_sec, action_sec);
     let safe_rem = (usable / step_sec).floor() as u16;
     let elapsed_steps = current_step.saturating_sub(1);
     let candidate_total = elapsed_steps.saturating_add(safe_rem.max(1));
@@ -1203,6 +1286,26 @@ pub fn update_mid_craft_max_steps_limit(
     }
 }
 
+#[allow(dead_code)]
+pub fn update_mid_craft_max_steps_limit(
+    current_limit: Option<u16>,
+    current_step: u16,
+    time_remaining_sec: Option<f64>,
+    timing: &MissionTimingInput,
+    safety_margin_sec: f64,
+    hysteresis_steps: u16,
+) -> Option<u16> {
+    update_mid_craft_max_steps_limit_raw(
+        current_limit,
+        current_step,
+        time_remaining_sec,
+        timing.buff_sec,
+        timing.action_sec,
+        safety_margin_sec,
+        hysteresis_steps,
+    )
+}
+
 // -----------------------------------------------------------------------------
 // Slot-isolated persistent solver pool (FIXES per-step `set_seed` tree reset!)
 // -----------------------------------------------------------------------------
@@ -1218,17 +1321,22 @@ pub fn derive_slot_seed(episode_seed: u64, slot_id: u8) -> u64 {
 }
 
 #[inline]
+pub fn set_spec_charges(spec: &mut ExpertRecipeSpec, duty_action: DutyActionKind, charges: u8) {
+    match duty_action {
+        DutyActionKind::StellarSteadyHand => spec.stellar_steady_hand_charges = charges,
+        DutyActionKind::MaterialMiracle => spec.material_miracle_charges = charges,
+        DutyActionKind::None => {}
+    }
+}
+
+#[inline]
 pub fn clone_spec_with_charges(
     spec: &ExpertRecipeSpec,
     duty_action: DutyActionKind,
     charges: u8,
 ) -> ExpertRecipeSpec {
     let mut s = spec.clone();
-    match duty_action {
-        DutyActionKind::StellarSteadyHand => s.stellar_steady_hand_charges = charges,
-        DutyActionKind::MaterialMiracle => s.material_miracle_charges = charges,
-        DutyActionKind::None => {}
-    }
+    set_spec_charges(&mut s, duty_action, charges);
     s
 }
 
@@ -1439,7 +1547,7 @@ pub fn decide_dual_slot_choice(
 #[allow(clippy::too_many_arguments)]
 pub fn solve_native_step(
     state: &ExpertState,
-    ctx: &MissionContextInput,
+    ctx: &StepMissionContextInput,
     plan: &mut CraftExecutionPlan,
     cfg: &MissionPlannerConfig,
     duty_action: DutyActionKind,
@@ -1459,29 +1567,35 @@ pub fn solve_native_step(
 
     // Update mid-craft time-horizon limit with hysteresis so tree stays warm.
     if cfg.time_budget_aware {
-        plan.max_steps_limit = update_mid_craft_max_steps_limit(
+        plan.max_steps_limit = update_mid_craft_max_steps_limit_raw(
             plan.max_steps_limit,
             state.step,
             ctx.time_remaining_sec,
-            &ctx.timing_model,
+            ctx.timing_model.buff_sec,
+            ctx.timing_model.action_sec,
             cfg.time_safety_margin_sec,
             cfg.horizon_hysteresis_steps,
         );
     }
 
-    // Build runner-authoritative legal action map.
-    let mut allowed_map: HashMap<ExpertAction, String> =
-        HashMap::with_capacity(legal_actions_raw.len());
+    // Build stack-allocated runner-authoritative legal action lookup (0 heap allocs).
+    let mut allowed_names: [Option<&str>; EXPERT_ACTION_COUNT] = [None; EXPERT_ACTION_COUNT];
+    let mut allowed_len: usize = 0;
+    let mut single_name: Option<&str> = None;
     for raw in legal_actions_raw {
         if let Some(act) = parse_action(raw) {
-            allowed_map.entry(act).or_insert_with(|| raw.clone());
+            let idx = act.bit_index() as usize;
+            if allowed_names[idx].is_none() {
+                allowed_names[idx] = Some(raw.as_str());
+                single_name = Some(raw.as_str());
+                allowed_len += 1;
+            }
         }
     }
     let enforce_legal = !legal_actions_raw.is_empty();
-    if enforce_legal && allowed_map.len() == 1 {
-        let (_, name) = allowed_map.into_iter().next().unwrap();
+    if enforce_legal && allowed_len == 1 {
         return Ok(NativeStepDecision {
-            action: name,
+            action: single_name.unwrap().to_owned(),
             solve_wall_us: t0.elapsed().as_micros() as u64,
             iterations: 0,
             chosen_budget_slot: 0,
@@ -1509,7 +1623,7 @@ pub fn solve_native_step(
     let (chosen_out, total_iters, chosen_slot) = if b_low == b_high || goal_already_met || budget_ms == 1 {
         let b = if goal_already_met { b_low } else { b_high };
         let st_b = clone_state_with_charges(state, duty_action, b);
-        let sp_b = clone_spec_with_charges(&plan.adjusted_spec, duty_action, b);
+        set_spec_charges(&mut plan.spec_low, duty_action, b);
         let out = pool.solve_slot(
             0,
             engine,
@@ -1524,7 +1638,7 @@ pub fn solve_native_step(
             enable_tree_reuse,
             enable_adaptive_time,
             &st_b,
-            &sp_b,
+            &plan.spec_low,
         );
         let iters = out.simulations;
         (out, iters, b)
@@ -1551,7 +1665,7 @@ pub fn solve_native_step(
         };
 
         let st_low = clone_state_with_charges(state, duty_action, b_low);
-        let sp_low = clone_spec_with_charges(&plan.adjusted_spec, duty_action, b_low);
+        set_spec_charges(&mut plan.spec_low, duty_action, b_low);
         let out_low = pool.solve_slot(
             0,
             engine,
@@ -1566,11 +1680,11 @@ pub fn solve_native_step(
             enable_tree_reuse,
             enable_adaptive_time,
             &st_low,
-            &sp_low,
+            &plan.spec_low,
         );
 
         let st_high = clone_state_with_charges(state, duty_action, b_high);
-        let sp_high = clone_spec_with_charges(&plan.adjusted_spec, duty_action, b_high);
+        set_spec_charges(&mut plan.spec_high, duty_action, b_high);
         let out_high = pool.solve_slot(
             1,
             engine,
@@ -1585,7 +1699,7 @@ pub fn solve_native_step(
             enable_tree_reuse,
             enable_adaptive_time,
             &st_high,
-            &sp_high,
+            &plan.spec_high,
         );
 
         let iters = out_low.simulations.saturating_add(out_high.simulations);
@@ -1597,10 +1711,10 @@ pub fn solve_native_step(
     };
 
     for rec in &chosen_out.recommendations {
-        if !enforce_legal || allowed_map.contains_key(&rec.action) {
-            let name = allowed_map
-                .get(&rec.action)
-                .cloned()
+        let idx = rec.action.bit_index() as usize;
+        if !enforce_legal || allowed_names[idx].is_some() {
+            let name = allowed_names[idx]
+                .map(str::to_owned)
                 .unwrap_or_else(|| action_canonical_name(rec.action).to_string());
             return Ok(NativeStepDecision {
                 action: name,
@@ -1839,8 +1953,11 @@ mod tests {
 
     #[test]
     fn u586_zero_retry_chain_bellman_reserves_charge_for_harder_final() {
+        let base_spec = sample_spec(23000, false, true);
         let plan = CraftExecutionPlan {
-            adjusted_spec: sample_spec(23000, false, true),
+            spec_low: clone_spec_with_charges(&base_spec, DutyActionKind::MaterialMiracle, 0),
+            spec_high: clone_spec_with_charges(&base_spec, DutyActionKind::MaterialMiracle, 1),
+            adjusted_spec: base_spec,
             goal_mode: CollectibleGoalMode::MultiTier,
             b_low: 0,
             b_high: 1,

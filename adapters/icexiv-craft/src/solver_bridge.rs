@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -214,30 +213,31 @@ pub fn solve_step(
 ) -> Result<StepDecision, String> {
     let start = Instant::now();
 
-    // Build mapping from ExpertAction -> exact legal action string provided by the runner.
-    // All 38 actions (including FinalAppraisal / TrainedEye / MaterialMiracle) are mapped.
-    let mut allowed_map: HashMap<ExpertAction, String> =
-        HashMap::with_capacity(legal_actions_raw.len());
-    let mut allowed_actions: Vec<ExpertAction> = Vec::with_capacity(legal_actions_raw.len());
+    // Build stack-allocated mapping from ExpertAction -> exact legal action string provided by the runner.
+    // All 38 actions (including FinalAppraisal / TrainedEye / MaterialMiracle) are mapped with 0 heap allocs.
+    let mut allowed_names: [Option<&str>; EXPERT_ACTION_COUNT] = [None; EXPERT_ACTION_COUNT];
+    let mut allowed_actions: [ExpertAction; EXPERT_ACTION_COUNT] =
+        [ExpertAction::MuscleMemory; EXPERT_ACTION_COUNT];
+    let mut allowed_len: usize = 0;
     for raw in legal_actions_raw {
-        if let Some(act) = parse_action_name(raw)
-            && let std::collections::hash_map::Entry::Vacant(e) = allowed_map.entry(act)
-        {
-            e.insert(raw.clone());
-            allowed_actions.push(act);
+        if let Some(act) = parse_action_name(raw) {
+            let idx = act.bit_index() as usize;
+            if allowed_names[idx].is_none() {
+                allowed_names[idx] = Some(raw.as_str());
+                allowed_actions[allowed_len] = act;
+                allowed_len += 1;
+            }
         }
     }
+    let allowed_slice = &allowed_actions[..allowed_len];
 
     // If runner didn't send legal_actions (defensive), fall back to craft-sim legal actions.
     let enforce_runner_legal = !legal_actions_raw.is_empty();
 
     // Trivial single-action shortcut when only 1 intersected action is legal.
-    if enforce_runner_legal && allowed_actions.len() == 1 {
+    if enforce_runner_legal && allowed_len == 1 {
         let act = allowed_actions[0];
-        let name = allowed_map
-            .get(&act)
-            .cloned()
-            .unwrap_or_else(|| action_canonical_name(act).to_string());
+        let name = resolve_output_name(act, &allowed_names);
         return Ok(StepDecision {
             action: name,
             solve_wall_us: start.elapsed().as_micros() as u64,
@@ -246,7 +246,7 @@ pub fn solve_step(
     }
 
     // Extreme fallback: runner's legal_actions has ZERO overlap with our 38 actions.
-    if enforce_runner_legal && allowed_actions.is_empty() {
+    if enforce_runner_legal && allowed_len == 0 {
         return Ok(StepDecision {
             action: legal_actions_raw[0].clone(),
             solve_wall_us: start.elapsed().as_micros() as u64,
@@ -261,12 +261,14 @@ pub fn solve_step(
     // - For PureRl / ShDet(0ms) / Puct(0ms): run PureRl (0 search, <50us).
     // - For Heuristic(0ms): evaluate HeuristicEvaluator directly (0 search).
     if params.engine == AdapterEngine::Heuristic && zero_budget {
-        let legal_for_eval = if enforce_runner_legal {
-            allowed_actions.clone()
+        let fallback_legal;
+        let legal_for_eval: &[ExpertAction] = if enforce_runner_legal {
+            allowed_slice
         } else {
-            craft_sim::ExpertSim::legal_actions(state, spec)
+            fallback_legal = craft_sim::ExpertSim::legal_actions(state, spec);
+            &fallback_legal
         };
-        let eval = HeuristicEvaluator.evaluate(state, spec, &legal_for_eval);
+        let eval = HeuristicEvaluator.evaluate(state, spec, legal_for_eval);
         let best_act = eval
             .priors
             .into_iter()
@@ -274,7 +276,7 @@ pub fn solve_step(
             .map(|(a, _)| a)
             .or_else(|| legal_for_eval.first().copied())
             .ok_or_else(|| "no_legal_actions_available".to_string())?;
-        let action_name = resolve_output_name(best_act, &allowed_map);
+        let action_name = resolve_output_name(best_act, &allowed_names);
         return Ok(StepDecision {
             action: action_name,
             solve_wall_us: start.elapsed().as_micros() as u64,
@@ -331,9 +333,9 @@ pub fn solve_step(
 
     // Strictly filter recommendations to the intersection with runner's `legal_actions`.
     for rec in &out.recommendations {
-        if !enforce_runner_legal || allowed_map.contains_key(&rec.action) {
+        if !enforce_runner_legal || allowed_names[rec.action.bit_index() as usize].is_some() {
             return Ok(StepDecision {
-                action: resolve_output_name(rec.action, &allowed_map),
+                action: resolve_output_name(rec.action, &allowed_names),
                 solve_wall_us: start.elapsed().as_micros() as u64,
                 iterations: out.simulations,
             });
@@ -341,54 +343,57 @@ pub fn solve_step(
     }
 
     // Fallback if solver recommendations had no overlap with runner's `legal_actions`
-    // (e.g., subtle rule boundary difference): directly score `allowed_actions`.
+    // (e.g., subtle rule boundary difference): directly score `allowed_slice`.
     if let Some(net) = neural {
         let u_eff = match params.speed_pref.normalized() {
             SpeedPreferenceMode::Auto => {
                 let probe = net.evaluate_detailed_with_speed(
                     state,
                     spec,
-                    &allowed_actions,
+                    allowed_slice,
                     AUTO_SPEED_PREF_FLOOR,
                 );
                 compute_auto_speed_pref(probe.value)
             }
             SpeedPreferenceMode::Manual(u) => u,
         };
-        let eval = net.evaluate_detailed_with_speed(state, spec, &allowed_actions, u_eff);
+        let eval = net.evaluate_detailed_with_speed(state, spec, allowed_slice, u_eff);
         if let Some((best_act, _)) = eval
             .priors
             .into_iter()
             .max_by(|a, b| a.1.total_cmp(&b.1))
         {
             return Ok(StepDecision {
-                action: resolve_output_name(best_act, &allowed_map),
+                action: resolve_output_name(best_act, &allowed_names),
                 solve_wall_us: start.elapsed().as_micros() as u64,
                 iterations: out.simulations,
             });
         }
     }
 
-    let heur = HeuristicEvaluator.evaluate(state, spec, &allowed_actions);
+    let heur = HeuristicEvaluator.evaluate(state, spec, allowed_slice);
     let best_act = heur
         .priors
         .into_iter()
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(a, _)| a)
-        .or_else(|| allowed_actions.first().copied())
+        .or_else(|| allowed_slice.first().copied())
         .ok_or_else(|| "no_legal_actions_available".to_string())?;
 
     Ok(StepDecision {
-        action: resolve_output_name(best_act, &allowed_map),
+        action: resolve_output_name(best_act, &allowed_names),
         solve_wall_us: start.elapsed().as_micros() as u64,
         iterations: out.simulations,
     })
 }
 
-fn resolve_output_name(action: ExpertAction, allowed_map: &HashMap<ExpertAction, String>) -> String {
-    allowed_map
-        .get(&action)
-        .cloned()
+#[inline]
+fn resolve_output_name(
+    action: ExpertAction,
+    allowed_names: &[Option<&str>; EXPERT_ACTION_COUNT],
+) -> String {
+    allowed_names[action.bit_index() as usize]
+        .map(str::to_owned)
         .unwrap_or_else(|| action_canonical_name(action).to_string())
 }
 

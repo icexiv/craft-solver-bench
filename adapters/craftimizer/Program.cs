@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Diagnostics;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -45,15 +47,57 @@ internal sealed class EpisodeContext
 internal static class Program
 {
     private const string CraftimizerVersion = "2.11.0.2";
+    private const int DefaultStepIterations = 100_000;
 
-    private static readonly FieldInfo? SolverProgressField =
-        typeof(SolverClass).GetField("progress", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly Func<SolverClass, int>? SolverProgressGetter = CompileProgressGetter();
+    private static readonly string[] ProtocolActionNames = BuildProtocolActionNames();
 
     private static readonly JsonWriterOptions WriterOptions = new()
     {
         Indented = false,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
+
+    private static readonly ArrayBufferWriter<byte> OutputBuffer = new(512);
+    private static readonly Utf8JsonWriter OutputWriter = new(OutputBuffer, WriterOptions);
+    private static CancellationTokenSource _stepCts = new();
+
+    private static Func<SolverClass, int>? CompileProgressGetter()
+    {
+        var field = typeof(SolverClass).GetField("progress", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (field is null || field.FieldType != typeof(int))
+            return null;
+        var param = Expression.Parameter(typeof(SolverClass), "solver");
+        var access = Expression.Field(param, field);
+        return Expression.Lambda<Func<SolverClass, int>>(access, param).Compile();
+    }
+
+    private static string[] BuildProtocolActionNames()
+    {
+        var values = Enum.GetValues<ActionType>();
+        var max = 0;
+        foreach (var v in values)
+        {
+            if ((int)v > max)
+                max = (int)v;
+        }
+        var table = new string[max + 1];
+        foreach (var v in values)
+        {
+            table[(int)v] = v switch
+            {
+                ActionType.MastersMend => "MasterMend",
+                ActionType.WasteNot2 => "WasteNot2",
+                _ => v.ToString() switch
+                {
+                    "MastersMend" => "MasterMend",
+                    "WasteNotII" => "WasteNot2",
+                    var s => s,
+                },
+            };
+        }
+        return table;
+    }
 
     private static int Main(string[] args)
     {
@@ -76,79 +120,90 @@ internal static class Program
         using var stdout = Console.OpenStandardOutput();
         var episodes = new Dictionary<string, EpisodeContext>(StringComparer.Ordinal);
 
-        string? line;
-        while ((line = Console.In.ReadLine()) is not null)
+        try
         {
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            JsonDocument? doc = null;
-            JsonElement? reqId = null;
-            try
+            string? line;
+            while ((line = Console.In.ReadLine()) is not null)
             {
-                doc = JsonDocument.Parse(line);
-                var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object)
-                {
-                    WriteError(stdout, null, "invalid_request: expected JSON object");
+                if (string.IsNullOrWhiteSpace(line))
                     continue;
-                }
 
-                if (root.TryGetProperty("req_id", out var reqIdEl))
-                    reqId = reqIdEl.Clone();
-
-                if (!root.TryGetProperty("op", out var opEl) || opEl.ValueKind != JsonValueKind.String)
+                JsonDocument? doc = null;
+                JsonElement? reqId = null;
+                try
                 {
-                    WriteError(stdout, reqId, "missing_op");
-                    continue;
-                }
+                    doc = JsonDocument.Parse(line);
+                    var root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                    {
+                        WriteError(stdout, null, "invalid_request: expected JSON object");
+                        continue;
+                    }
 
-                var op = opEl.GetString()!;
-                switch (op)
-                {
-                    case "hello":
-                        HandleHello(stdout, root, reqId, options);
-                        break;
-                    case "solve_macro":
-                        HandleSolveMacro(stdout, root, reqId, options);
-                        break;
-                    case "episode_start":
-                        HandleEpisodeStart(stdout, root, reqId, options, episodes);
-                        break;
-                    case "step":
+                    if (root.TryGetProperty("req_id"u8, out var reqIdEl))
+                        reqId = reqIdEl;
+
+                    if (!root.TryGetProperty("op"u8, out var opEl) || opEl.ValueKind != JsonValueKind.String)
+                    {
+                        WriteError(stdout, reqId, "missing_op");
+                        continue;
+                    }
+
+                    if (opEl.ValueEquals("step"u8))
+                    {
                         HandleStep(stdout, root, reqId, options, episodes);
-                        break;
-                    case "episode_end":
+                    }
+                    else if (opEl.ValueEquals("episode_start"u8))
+                    {
+                        HandleEpisodeStart(stdout, root, reqId, options, episodes);
+                    }
+                    else if (opEl.ValueEquals("episode_end"u8))
+                    {
                         HandleEpisodeEnd(stdout, root, reqId, episodes);
-                        break;
-                    case "shutdown":
-                        WriteJson(stdout, w =>
-                        {
-                            w.WriteStartObject();
-                            WriteOptionalReqId(w, reqId);
-                            w.WriteBoolean("ok", true);
-                            w.WriteEndObject();
-                        });
+                    }
+                    else if (opEl.ValueEquals("hello"u8))
+                    {
+                        HandleHello(stdout, root, reqId, options);
+                    }
+                    else if (opEl.ValueEquals("solve_macro"u8))
+                    {
+                        HandleSolveMacro(stdout, root, reqId, options);
+                    }
+                    else if (opEl.ValueEquals("shutdown"u8))
+                    {
+                        var w = BeginJson();
+                        w.WriteStartObject();
+                        WriteOptionalReqId(w, reqId);
+                        w.WriteBoolean("ok"u8, true);
+                        w.WriteEndObject();
+                        FlushJson(stdout);
                         return 0;
-                    default:
-                        WriteError(stdout, reqId, $"unknown_op:{op}");
-                        break;
+                    }
+                    else
+                    {
+                        WriteError(stdout, reqId, $"unknown_op:{opEl.GetString()}");
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    Console.Error.WriteLine($"[craftimizer-adapter] JSON parse error: {ex.Message}");
+                    WriteError(stdout, reqId, $"json_parse_error:{ex.Message}");
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[craftimizer-adapter] Unhandled error: {ex}");
+                    WriteError(stdout, reqId, $"internal_error:{ex.GetType().Name}:{ex.Message}");
+                }
+                finally
+                {
+                    doc?.Dispose();
                 }
             }
-            catch (JsonException ex)
-            {
-                Console.Error.WriteLine($"[craftimizer-adapter] JSON parse error: {ex.Message}");
-                WriteError(stdout, reqId, $"json_parse_error:{ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"[craftimizer-adapter] Unhandled error: {ex}");
-                WriteError(stdout, reqId, $"internal_error:{ex.GetType().Name}:{ex.Message}");
-            }
-            finally
-            {
-                doc?.Dispose();
-            }
+        }
+        finally
+        {
+            _stepCts.Dispose();
+            OutputWriter.Dispose();
         }
 
         return 0;
@@ -189,31 +244,30 @@ internal static class Program
         var modeStr = options.Mode == AdapterMode.Macro ? "macro" : "step";
         var supportedActions = GetSupportedProtocolActions(options.Mode);
 
-        WriteJson(stdout, w =>
-        {
-            w.WriteStartObject();
-            WriteOptionalReqId(w, reqId);
-            w.WriteBoolean("ok", true);
-            w.WriteString("solver_id", solverId);
-            w.WriteString("solver_name", solverName);
-            w.WriteString("mode", modeStr);
-            w.WriteString("device", "cpu");
-            w.WritePropertyName("supported_actions");
-            w.WriteStartArray();
-            foreach (var actionName in supportedActions)
-                w.WriteStringValue(actionName);
-            w.WriteEndArray();
-            w.WriteString("version", CraftimizerVersion);
-            w.WritePropertyName("capabilities");
-            w.WriteStartObject();
-            w.WriteBoolean("mission_context", false);
-            w.WriteBoolean("time_budget_aware", false);
-            w.WriteBoolean("supports_stellar_steady_hand", false);
-            w.WriteString("supports_material_miracle", "none");
-            w.WriteBoolean("macro_reads_good_bonus", false);
-            w.WriteEndObject();
-            w.WriteEndObject();
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteString("solver_id"u8, solverId);
+        w.WriteString("solver_name"u8, solverName);
+        w.WriteString("mode"u8, modeStr);
+        w.WriteString("device"u8, "cpu"u8);
+        w.WritePropertyName("supported_actions"u8);
+        w.WriteStartArray();
+        foreach (var actionName in supportedActions)
+            w.WriteStringValue(actionName);
+        w.WriteEndArray();
+        w.WriteString("version"u8, CraftimizerVersion);
+        w.WritePropertyName("capabilities"u8);
+        w.WriteStartObject();
+        w.WriteBoolean("mission_context"u8, false);
+        w.WriteBoolean("time_budget_aware"u8, false);
+        w.WriteBoolean("supports_stellar_steady_hand"u8, false);
+        w.WriteString("supports_material_miracle"u8, "none"u8);
+        w.WriteBoolean("macro_reads_good_bonus"u8, false);
+        w.WriteEndObject();
+        w.WriteEndObject();
+        FlushJson(stdout);
     }
 
     private static void HandleSolveMacro(Stream stdout, JsonElement root, JsonElement? reqId, AdapterOptions options)
@@ -305,37 +359,33 @@ internal static class Program
         if (solution is { Actions: { Count: > 0 } rawActions })
         {
             foreach (var rawAction in rawActions)
-            {
-                foreach (var expanded in SanitizeCombo(rawAction))
-                    actions.Add(ToProtocolActionName(expanded));
-            }
+                AppendSanitizedActions(rawAction, actions);
         }
 
-        WriteJson(stdout, w =>
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteBoolean("supported"u8, true);
+        w.WritePropertyName("actions"u8);
+        w.WriteStartArray();
+        foreach (var act in actions)
+            w.WriteStringValue(act);
+        w.WriteEndArray();
+        w.WriteNumber("solve_wall_ms"u8, Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+        w.WriteNumber("iterations"u8, totalIterations);
+        if (timedOut)
         {
-            w.WriteStartObject();
-            WriteOptionalReqId(w, reqId);
-            w.WriteBoolean("ok", true);
-            w.WriteBoolean("supported", true);
-            w.WritePropertyName("actions");
-            w.WriteStartArray();
-            foreach (var act in actions)
-                w.WriteStringValue(act);
-            w.WriteEndArray();
-            w.WriteNumber("solve_wall_ms", Math.Round(sw.Elapsed.TotalMilliseconds, 3));
-            w.WriteNumber("iterations", totalIterations);
-            if (timedOut)
-            {
-                w.WriteBoolean("timed_out", true);
-                w.WriteBoolean("truncated", true);
-                w.WriteString("reason", "timeout");
-            }
-            else if (actions.Count == 0)
-            {
-                w.WriteString("reason", "no_solution");
-            }
-            w.WriteEndObject();
-        });
+            w.WriteBoolean("timed_out"u8, true);
+            w.WriteBoolean("truncated"u8, true);
+            w.WriteString("reason"u8, "timeout"u8);
+        }
+        else if (actions.Count == 0)
+        {
+            w.WriteString("reason"u8, "no_solution"u8);
+        }
+        w.WriteEndObject();
+        FlushJson(stdout);
     }
 
     private static void HandleEpisodeStart(
@@ -371,7 +421,8 @@ internal static class Program
             : MixSeed(options.Seed, (ulong)recipeId);
 
         var actionPool = BuildActionPool(SolverConfig.RandomizedActionPool, stats.IsSpecialist);
-        var iterationsCfg = options.Iterations ?? 1_000_000;
+        var iterationsCfg = options.Iterations ?? DefaultStepIterations;
+        var baseBudgetMs = (!options.HasCliBudgetMs && options.HasCliIterations) ? 0 : options.BudgetMs;
         var effectiveThreads = Math.Max(1, options.Threads);
         var baseMaxSteps = options.HasCliMaxSteps
             ? Math.Max(1, options.MaxSteps)
@@ -381,7 +432,7 @@ internal static class Program
             Algorithm = SolverAlgorithm.NextActionForked,
             Iterations = iterationsCfg,
             MaxIterations = Math.Max(iterationsCfg, 1_500_000),
-            MaxTimeMs = options.BudgetMs,
+            MaxTimeMs = baseBudgetMs,
             MaxStepCount = baseMaxSteps,
             MaxRolloutStepCount = Math.Max(99, baseMaxSteps + 10),
             MaxThreadCount = effectiveThreads,
@@ -403,15 +454,14 @@ internal static class Program
         };
         sw.Stop();
 
-        WriteJson(stdout, w =>
-        {
-            w.WriteStartObject();
-            WriteOptionalReqId(w, reqId);
-            w.WriteBoolean("ok", true);
-            w.WriteBoolean("supported", true);
-            w.WriteNumber("prepare_wall_ms", Math.Round(sw.Elapsed.TotalMilliseconds, 3));
-            w.WriteEndObject();
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteBoolean("supported"u8, true);
+        w.WriteNumber("prepare_wall_ms"u8, Math.Round(sw.Elapsed.TotalMilliseconds, 3));
+        w.WriteEndObject();
+        FlushJson(stdout);
     }
 
     private static void HandleStep(
@@ -469,7 +519,7 @@ internal static class Program
         var simInput = new SimulationInput(ctx.Stats, ctx.Recipe, ctx.StartingQuality, stepSeed);
         var simState = BuildSimulationState(simInput, stateEl, stepCount0Based);
 
-        var effectiveIterations = options.Iterations ?? 100_000;
+        var effectiveIterations = options.Iterations ?? DefaultStepIterations;
         var tpl = ctx.BaseConfigTemplate;
         var config = (effectiveBudgetMs == tpl.MaxTimeMs
                       && effectiveMaxSteps == tpl.MaxStepCount
@@ -498,8 +548,15 @@ internal static class Program
         long totalIterations = 0;
         var timedOut = false;
 
+        if (!_stepCts.TryReset())
+        {
+            _stepCts.Dispose();
+            _stepCts = new CancellationTokenSource();
+        }
+        var cts = _stepCts;
+
         var sw = Stopwatch.StartNew();
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(safetyTimeoutMs));
+        cts.CancelAfter(safetyTimeoutMs);
         try
         {
             using var solver = new SolverClass(config, simState) { Token = cts.Token };
@@ -509,11 +566,7 @@ internal static class Program
 
             if (sol is { Actions: { Count: > 0 } rawActions })
             {
-                foreach (var expanded in SanitizeCombo(rawActions[0]))
-                {
-                    chosenAction = ToProtocolActionName(expanded);
-                    break;
-                }
+                chosenAction = ToProtocolActionName(FirstSanitizedAction(rawActions[0]));
             }
             else if (cts.IsCancellationRequested)
             {
@@ -529,33 +582,36 @@ internal static class Program
             Console.Error.WriteLine($"[craftimizer-adapter] NextActionForked exception at step {stepNumber}: {ex.Message}");
             chosenAction = null;
         }
+        finally
+        {
+            cts.CancelAfter(Timeout.Infinite);
+        }
         sw.Stop();
 
         var solveWallUs = (long)Math.Round(sw.Elapsed.TotalMicroseconds);
 
-        WriteJson(stdout, w =>
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        if (chosenAction is not null)
+            w.WriteString("action"u8, chosenAction);
+        else
+            w.WriteNull("action"u8);
+        w.WriteNumber("solve_wall_us"u8, solveWallUs);
+        w.WriteNumber("iterations"u8, totalIterations);
+        if (timedOut)
         {
-            w.WriteStartObject();
-            WriteOptionalReqId(w, reqId);
-            w.WriteBoolean("ok", true);
-            if (chosenAction is not null)
-                w.WriteString("action", chosenAction);
-            else
-                w.WriteNull("action");
-            w.WriteNumber("solve_wall_us", solveWallUs);
-            w.WriteNumber("iterations", totalIterations);
-            if (timedOut)
-            {
-                w.WriteBoolean("timed_out", true);
-                w.WriteBoolean("truncated", true);
-                w.WriteString("reason", "timeout");
-            }
-            else if (chosenAction is null)
-            {
-                w.WriteString("reason", "no_action");
-            }
-            w.WriteEndObject();
-        });
+            w.WriteBoolean("timed_out"u8, true);
+            w.WriteBoolean("truncated"u8, true);
+            w.WriteString("reason"u8, "timeout"u8);
+        }
+        else if (chosenAction is null)
+        {
+            w.WriteString("reason"u8, "no_action"u8);
+        }
+        w.WriteEndObject();
+        FlushJson(stdout);
     }
 
     private static void HandleEpisodeEnd(
@@ -564,16 +620,15 @@ internal static class Program
         JsonElement? reqId,
         Dictionary<string, EpisodeContext> episodes)
     {
-        if (root.TryGetProperty("episode_id", out var epIdEl) && epIdEl.ValueKind == JsonValueKind.String)
+        if (root.TryGetProperty("episode_id"u8, out var epIdEl) && epIdEl.ValueKind == JsonValueKind.String)
             episodes.Remove(epIdEl.GetString()!);
 
-        WriteJson(stdout, w =>
-        {
-            w.WriteStartObject();
-            WriteOptionalReqId(w, reqId);
-            w.WriteBoolean("ok", true);
-            w.WriteEndObject();
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, true);
+        w.WriteEndObject();
+        FlushJson(stdout);
     }
 
     private static (CharacterStats Stats, RecipeInfo Recipe, int StartingQuality, int CaseMaxSteps, int RecipeId) ParseCase(JsonElement caseEl)
@@ -638,40 +693,40 @@ internal static class Program
         {
             StepCount = stepCount0Based,
             ActionCount = stepCount0Based,
-            Durability = GetIntOrDefault(stateEl, "durability", input.Recipe.MaxDurability),
-            Progress = GetIntOrDefault(stateEl, "progress", 0),
-            Quality = GetIntOrDefault(stateEl, "quality", input.StartingQuality),
-            CP = GetIntOrDefault(stateEl, "cp", input.Stats.CP),
-            Condition = ParseCondition(GetStringOrDefault(stateEl, "condition", "Normal")),
+            Durability = GetIntOrDefault(stateEl, "durability"u8, input.Recipe.MaxDurability),
+            Progress = GetIntOrDefault(stateEl, "progress"u8, 0),
+            Quality = GetIntOrDefault(stateEl, "quality"u8, input.StartingQuality),
+            CP = GetIntOrDefault(stateEl, "cp"u8, input.Stats.CP),
+            Condition = ParseCondition(stateEl),
         };
 
-        if (stateEl.TryGetProperty("buffs", out var buffsEl) && buffsEl.ValueKind == JsonValueKind.Object)
+        if (stateEl.TryGetProperty("buffs"u8, out var buffsEl) && buffsEl.ValueKind == JsonValueKind.Object)
         {
-            var wasteNotTurns = Math.Clamp(GetIntOrDefault(buffsEl, "waste_not", 0), 0, 255);
+            var wasteNotTurns = Math.Clamp(GetIntOrDefault(buffsEl, "waste_not"u8, 0), 0, 255);
             var effects = new Effects
             {
-                InnerQuiet = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "inner_quiet", 0), 0, 10),
+                InnerQuiet = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "inner_quiet"u8, 0), 0, 10),
                 WasteNot = wasteNotTurns is > 0 and <= 4 ? (byte)wasteNotTurns : (byte)0,
                 WasteNot2 = wasteNotTurns > 4 ? (byte)wasteNotTurns : (byte)0,
-                Innovation = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "innovation", 0), 0, 255),
-                Veneration = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "veneration", 0), 0, 255),
-                GreatStrides = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "great_strides", 0), 0, 255),
-                MuscleMemory = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "muscle_memory", 0), 0, 255),
-                Manipulation = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "manipulation", 0), 0, 255),
-                FinalAppraisal = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "final_appraisal", 0), 0, 255),
-                Expedience = (byte)(GetBoolOrDefault(buffsEl, "expedience", false) ? 1 : 0),
-                TrainedPerfection = GetBoolOrDefault(buffsEl, "trained_perfection_active", false),
-                HeartAndSoul = GetBoolOrDefault(buffsEl, "heart_and_soul_active", false),
+                Innovation = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "innovation"u8, 0), 0, 255),
+                Veneration = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "veneration"u8, 0), 0, 255),
+                GreatStrides = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "great_strides"u8, 0), 0, 255),
+                MuscleMemory = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "muscle_memory"u8, 0), 0, 255),
+                Manipulation = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "manipulation"u8, 0), 0, 255),
+                FinalAppraisal = (byte)Math.Clamp(GetIntOrDefault(buffsEl, "final_appraisal"u8, 0), 0, 255),
+                Expedience = (byte)(GetBoolOrDefault(buffsEl, "expedience"u8, false) ? 1 : 0),
+                TrainedPerfection = GetBoolOrDefault(buffsEl, "trained_perfection_active"u8, false),
+                HeartAndSoul = GetBoolOrDefault(buffsEl, "heart_and_soul_active"u8, false),
             };
 
-            var carefulObsCharges = Math.Clamp(GetIntOrDefault(buffsEl, "careful_observation_charges", 3), 0, 3);
+            var carefulObsCharges = Math.Clamp(GetIntOrDefault(buffsEl, "careful_observation_charges"u8, 3), 0, 3);
             var actionStates = new ActionStates
             {
-                Combo = ParseCombo(GetStringOrDefault(buffsEl, "combo", "None")),
+                Combo = ParseCombo(buffsEl),
                 CarefulObservationCount = (byte)(3 - carefulObsCharges),
-                UsedHeartAndSoul = !GetBoolOrDefault(buffsEl, "heart_and_soul_available", true),
-                UsedQuickInnovation = !GetBoolOrDefault(buffsEl, "quick_innovation_available", true),
-                UsedTrainedPerfection = !GetBoolOrDefault(buffsEl, "trained_perfection_available", true),
+                UsedHeartAndSoul = !GetBoolOrDefault(buffsEl, "heart_and_soul_available"u8, true),
+                UsedQuickInnovation = !GetBoolOrDefault(buffsEl, "quick_innovation_available"u8, true),
+                UsedTrainedPerfection = !GetBoolOrDefault(buffsEl, "trained_perfection_available"u8, true),
             };
 
             simState.ActiveEffects = effects;
@@ -681,61 +736,119 @@ internal static class Program
         return simState;
     }
 
-    private static Condition ParseCondition(string? name) =>
-        name?.Trim().ToLowerInvariant() switch
-        {
-            "normal" or null or "" => Condition.Normal,
-            "good" => Condition.Good,
-            "excellent" => Condition.Excellent,
-            "poor" => Condition.Poor,
-            "centered" => Condition.Centered,
-            "sturdy" => Condition.Sturdy,
-            "pliant" => Condition.Pliant,
-            "malleable" => Condition.Malleable,
-            "primed" => Condition.Primed,
-            "goodomen" or "good_omen" => Condition.GoodOmen,
-            "robust" => Condition.Robust,
-            _ => Condition.Normal,
-        };
+    private static Condition ParseCondition(JsonElement stateEl)
+    {
+        if (!stateEl.TryGetProperty("condition"u8, out var el) || el.ValueKind != JsonValueKind.String)
+            return Condition.Normal;
 
-    private static ActionProc ParseCombo(string? name) =>
-        name?.Trim().ToLowerInvariant() switch
-        {
-            "none" or null or "" => ActionProc.None,
-            // Protocol ExpertCombo: "BasicTouch" means BasicTouch was just used (next: StandardTouch/RefinedTouch)
-            "basictouch" or "basic_touch" or "usedbasictouch" or "used_basic_touch" => ActionProc.UsedBasicTouch,
-            // Protocol ExpertCombo: "StandardTouch" (or Observe) means next AdvancedTouch is combo'd
-            "standardtouch" or "standard_touch" or "advancedtouch" or "advanced_touch" or "observe" or "observed" => ActionProc.AdvancedTouch,
-            _ => ActionProc.None,
-        };
+        if (el.ValueEquals("Normal"u8)) return Condition.Normal;
+        if (el.ValueEquals("Good"u8)) return Condition.Good;
+        if (el.ValueEquals("Excellent"u8)) return Condition.Excellent;
+        if (el.ValueEquals("Poor"u8)) return Condition.Poor;
+        if (el.ValueEquals("Centered"u8)) return Condition.Centered;
+        if (el.ValueEquals("Sturdy"u8)) return Condition.Sturdy;
+        if (el.ValueEquals("Pliant"u8)) return Condition.Pliant;
+        if (el.ValueEquals("Malleable"u8)) return Condition.Malleable;
+        if (el.ValueEquals("Primed"u8)) return Condition.Primed;
+        if (el.ValueEquals("GoodOmen"u8)) return Condition.GoodOmen;
+        if (el.ValueEquals("Robust"u8)) return Condition.Robust;
+        return ParseConditionSlow(el.GetString());
+    }
 
-    private static IEnumerable<ActionType> SanitizeCombo(ActionType action)
+    private static Condition ParseConditionSlow(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return Condition.Normal;
+        var span = name.AsSpan().Trim();
+        if (span.Equals("normal", StringComparison.OrdinalIgnoreCase)) return Condition.Normal;
+        if (span.Equals("good", StringComparison.OrdinalIgnoreCase)) return Condition.Good;
+        if (span.Equals("excellent", StringComparison.OrdinalIgnoreCase)) return Condition.Excellent;
+        if (span.Equals("poor", StringComparison.OrdinalIgnoreCase)) return Condition.Poor;
+        if (span.Equals("centered", StringComparison.OrdinalIgnoreCase)) return Condition.Centered;
+        if (span.Equals("sturdy", StringComparison.OrdinalIgnoreCase)) return Condition.Sturdy;
+        if (span.Equals("pliant", StringComparison.OrdinalIgnoreCase)) return Condition.Pliant;
+        if (span.Equals("malleable", StringComparison.OrdinalIgnoreCase)) return Condition.Malleable;
+        if (span.Equals("primed", StringComparison.OrdinalIgnoreCase)) return Condition.Primed;
+        if (span.Equals("goodomen", StringComparison.OrdinalIgnoreCase) || span.Equals("good_omen", StringComparison.OrdinalIgnoreCase)) return Condition.GoodOmen;
+        if (span.Equals("robust", StringComparison.OrdinalIgnoreCase)) return Condition.Robust;
+        return Condition.Normal;
+    }
+
+    private static ActionProc ParseCombo(JsonElement buffsEl)
+    {
+        if (!buffsEl.TryGetProperty("combo"u8, out var el) || el.ValueKind != JsonValueKind.String)
+            return ActionProc.None;
+
+        if (el.ValueEquals("None"u8) || el.ValueEquals(""u8)) return ActionProc.None;
+        if (el.ValueEquals("BasicTouch"u8)) return ActionProc.UsedBasicTouch;
+        if (el.ValueEquals("StandardTouch"u8) || el.ValueEquals("Observe"u8)) return ActionProc.AdvancedTouch;
+        return ParseComboSlow(el.GetString());
+    }
+
+    private static ActionProc ParseComboSlow(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return ActionProc.None;
+        var span = name.AsSpan().Trim();
+        if (span.Equals("none", StringComparison.OrdinalIgnoreCase))
+            return ActionProc.None;
+        // Protocol ExpertCombo: "BasicTouch" means BasicTouch was just used (next: StandardTouch/RefinedTouch)
+        if (span.Equals("basictouch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("basic_touch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("usedbasictouch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("used_basic_touch", StringComparison.OrdinalIgnoreCase))
+            return ActionProc.UsedBasicTouch;
+        // Protocol ExpertCombo: "StandardTouch" (or Observe) means next AdvancedTouch is combo'd
+        if (span.Equals("standardtouch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("standard_touch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("advancedtouch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("advanced_touch", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("observe", StringComparison.OrdinalIgnoreCase)
+            || span.Equals("observed", StringComparison.OrdinalIgnoreCase))
+            return ActionProc.AdvancedTouch;
+        return ActionProc.None;
+    }
+
+    private static ActionType FirstSanitizedAction(ActionType action)
+    {
+        while (action.Base() is BaseComboAction combo)
+            action = combo.ActionTypeA;
+        return action;
+    }
+
+    private static void AppendSanitizedActions(ActionType action, List<string> target)
     {
         if (action.Base() is BaseComboAction combo)
         {
-            foreach (var a in SanitizeCombo(combo.ActionTypeA))
-                yield return a;
-            foreach (var b in SanitizeCombo(combo.ActionTypeB))
-                yield return b;
+            AppendSanitizedActions(combo.ActionTypeA, target);
+            AppendSanitizedActions(combo.ActionTypeB, target);
         }
         else
         {
-            yield return action;
+            target.Add(ToProtocolActionName(action));
         }
     }
 
-    private static string ToProtocolActionName(ActionType action) =>
-        action switch
+    private static void AddSanitizedActions(ActionType action, HashSet<string> target)
+    {
+        if (action.Base() is BaseComboAction combo)
         {
-            ActionType.MastersMend => "MasterMend",
-            ActionType.WasteNot2 => "WasteNot2",
-            _ => action.ToString() switch
-            {
-                "MastersMend" => "MasterMend",
-                "WasteNotII" => "WasteNot2",
-                var s => s,
-            },
-        };
+            AddSanitizedActions(combo.ActionTypeA, target);
+            AddSanitizedActions(combo.ActionTypeB, target);
+        }
+        else
+        {
+            target.Add(ToProtocolActionName(action));
+        }
+    }
+
+    private static string ToProtocolActionName(ActionType action)
+    {
+        var idx = (int)action;
+        if ((uint)idx < (uint)ProtocolActionNames.Length)
+            return ProtocolActionNames[idx];
+        return action.ToString();
+    }
 
     private static string[] GetSupportedProtocolActions(AdapterMode mode)
     {
@@ -745,10 +858,7 @@ internal static class Program
 
         var set = new HashSet<string>(StringComparer.Ordinal);
         foreach (var act in pool)
-        {
-            foreach (var expanded in SanitizeCombo(act))
-                set.Add(ToProtocolActionName(expanded));
-        }
+            AddSanitizedActions(act, set);
         var list = set.ToList();
         list.Sort(StringComparer.Ordinal);
         return list.ToArray();
@@ -761,8 +871,8 @@ internal static class Program
 
     private static long ReadSolverRawProgress(SolverClass solver)
     {
-        if (SolverProgressField?.GetValue(solver) is int raw)
-            return Math.Max(0, raw);
+        if (SolverProgressGetter is not null)
+            return Math.Max(0, SolverProgressGetter(solver));
         return Math.Max(0, solver.ProgressValue);
     }
 
@@ -777,38 +887,40 @@ internal static class Program
     private static int FoldSeed(ulong seed) =>
         unchecked((int)(seed ^ (seed >> 32)));
 
+    private static Utf8JsonWriter BeginJson()
+    {
+        OutputBuffer.Clear();
+        OutputWriter.Reset(OutputBuffer);
+        return OutputWriter;
+    }
+
+    private static void FlushJson(Stream stdout)
+    {
+        OutputWriter.Flush();
+        OutputBuffer.GetSpan(1)[0] = (byte)'\n';
+        OutputBuffer.Advance(1);
+        stdout.Write(OutputBuffer.WrittenSpan);
+        stdout.Flush();
+    }
+
     private static void WriteError(Stream stdout, JsonElement? reqId, string error)
     {
-        WriteJson(stdout, w =>
-        {
-            w.WriteStartObject();
-            WriteOptionalReqId(w, reqId);
-            w.WriteBoolean("ok", false);
-            w.WriteString("error", error);
-            w.WriteEndObject();
-        });
+        var w = BeginJson();
+        w.WriteStartObject();
+        WriteOptionalReqId(w, reqId);
+        w.WriteBoolean("ok"u8, false);
+        w.WriteString("error"u8, error);
+        w.WriteEndObject();
+        FlushJson(stdout);
     }
 
     private static void WriteOptionalReqId(Utf8JsonWriter w, JsonElement? reqId)
     {
         if (reqId is { } id)
         {
-            w.WritePropertyName("req_id");
+            w.WritePropertyName("req_id"u8);
             id.WriteTo(w);
         }
-    }
-
-    private static void WriteJson(Stream stdout, Action<Utf8JsonWriter> writeAction)
-    {
-        using var ms = new MemoryStream(256);
-        using (var writer = new Utf8JsonWriter(ms, WriterOptions))
-        {
-            writeAction(writer);
-            writer.Flush();
-        }
-        ms.WriteByte((byte)'\n');
-        stdout.Write(ms.GetBuffer(), 0, (int)ms.Length);
-        stdout.Flush();
     }
 
     private static bool TryParseArgs(string[] args, out AdapterOptions options, out string error, out bool showHelp)
@@ -939,6 +1051,48 @@ internal static class Program
         Console.Error.WriteLine("Usage: CraftimizerAdapter [--mode macro|step] [--budget-ms N] [--threads N] [--iterations N] [--max-steps N] [--seed N] [--strict-actions true|false]");
     }
 
+    private static bool TryGetInt(JsonElement obj, ReadOnlySpan<byte> prop, out int value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(prop, out var el))
+            return false;
+        if (el.ValueKind == JsonValueKind.Number)
+        {
+            if (el.TryGetInt32(out value))
+                return true;
+            if (el.TryGetDouble(out var d))
+            {
+                value = (int)Math.Round(d);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int GetIntOrDefault(JsonElement obj, ReadOnlySpan<byte> prop, int fallback) =>
+        TryGetInt(obj, prop, out var v) ? v : fallback;
+
+    private static bool TryGetBool(JsonElement obj, ReadOnlySpan<byte> prop, out bool value)
+    {
+        value = false;
+        if (!obj.TryGetProperty(prop, out var el))
+            return false;
+        if (el.ValueKind == JsonValueKind.True)
+        {
+            value = true;
+            return true;
+        }
+        if (el.ValueKind == JsonValueKind.False)
+        {
+            value = false;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool GetBoolOrDefault(JsonElement obj, ReadOnlySpan<byte> prop, bool fallback) =>
+        TryGetBool(obj, prop, out var v) ? v : fallback;
+
     private static bool TryGetInt(JsonElement obj, string prop, out int value)
     {
         value = 0;
@@ -995,9 +1149,4 @@ internal static class Program
 
     private static bool GetBoolOrDefault(JsonElement obj, string prop, bool fallback) =>
         TryGetBool(obj, prop, out var v) ? v : fallback;
-
-    private static string? GetStringOrDefault(JsonElement obj, string prop, string? fallback) =>
-        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
-            ? el.GetString()
-            : fallback;
 }

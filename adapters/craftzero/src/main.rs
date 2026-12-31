@@ -35,6 +35,10 @@ struct Cli {
     #[arg(long, default_value_t = 200_000)]
     table_free_nodes: u64,
 
+    /// In-memory ScenarioOracle LRU cache slot count for table-free mode (default: 128; 0 = single-slot).
+    #[arg(long, default_value_t = crate::engine::DEFAULT_TABLE_FREE_CACHE_SLOTS)]
+    table_free_cache_slots: u64,
+
     /// Default thread count for legacy Raphael PersistentSolver precomputation (default: 1 in table-free mode, 4 in table mode).
     #[arg(long)]
     threads: Option<usize>,
@@ -51,7 +55,7 @@ struct Cli {
     #[arg(long)]
     weights: Option<PathBuf>,
 
-    /// Optional directory for persistent Raphael solver disk cache (.czcache; ignored in table-free mode).
+    /// Optional directory for persistent disk cache (.czcache in table mode; opening certificates in table-free mode).
     #[arg(long)]
     cache_dir: Option<PathBuf>,
 }
@@ -116,6 +120,7 @@ fn run() -> Result<()> {
         cli.sims,
         cli.table_free,
         cli.table_free_nodes,
+        cli.table_free_cache_slots,
         cli.threads,
         cli.force_threads,
         cli.oracle_cache_mib,
@@ -124,11 +129,19 @@ fn run() -> Result<()> {
     .with_context(|| format!("failed to initialize CraftZero with {}", weights_path.display()))?;
 
     let stdin = io::stdin();
+    let mut stdin_lock = stdin.lock();
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
+    let mut line = String::with_capacity(4096);
 
-    for line_res in stdin.lock().lines() {
-        let line = line_res.context("failed to read from stdin")?;
+    loop {
+        line.clear();
+        let bytes_read = stdin_lock
+            .read_line(&mut line)
+            .context("failed to read from stdin")?;
+        if bytes_read == 0 {
+            break;
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;

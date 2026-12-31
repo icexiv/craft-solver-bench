@@ -2,28 +2,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CACHE_BASE="${XDG_CACHE_HOME:-/tmp}/craft-solver-bench/craftimizer"
+ARTIFACTS_DIR="$ROOT/.artifacts"
+DLL="$ARTIFACTS_DIR/bin/CraftimizerAdapter/release/CraftimizerAdapter.dll"
 
-export DOTNET_CLI_HOME="$CACHE_BASE/dotnet"
-export NUGET_PACKAGES="$CACHE_BASE/nuget/packages"
-export NUGET_HTTP_CACHE_PATH="$CACHE_BASE/nuget/v3-cache"
-export NUGET_PLUGINS_CACHE_PATH="$CACHE_BASE/nuget/plugins-cache"
-export XDG_DATA_HOME="$CACHE_BASE/xdg/data"
-export XDG_CACHE_HOME="$CACHE_BASE/xdg/cache"
-export XDG_CONFIG_HOME="$CACHE_BASE/xdg/config"
+export DOTNET_CLI_HOME="$ROOT/.dotnet"
+export NUGET_PACKAGES="$ROOT/.nuget/packages"
 export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
 export DOTNET_gcServer=0
 export DOTNET_GCConserveMemory=5
-
-ARTIFACTS_DIR="$CACHE_BASE/artifacts"
-
-mkdir -p "$DOTNET_CLI_HOME" "$NUGET_PACKAGES" "$NUGET_HTTP_CACHE_PATH" \
-         "$NUGET_PLUGINS_CACHE_PATH" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" \
-         "$XDG_CONFIG_HOME" "$ARTIFACTS_DIR"
-
-DLL="$ARTIFACTS_DIR/bin/CraftimizerAdapter/release/CraftimizerAdapter.dll"
 
 run_dotnet() {
   if [ -n "${DOTNET_BIN:-}" ] && [ -x "${DOTNET_BIN}" ]; then
@@ -48,6 +36,15 @@ check_need_build() {
 }
 
 if check_need_build; then
+  CACHE_BASE="${XDG_CACHE_HOME:-/tmp}/craft-solver-bench/craftimizer"
+  export NUGET_HTTP_CACHE_PATH="$CACHE_BASE/nuget/v3-cache"
+  export NUGET_PLUGINS_CACHE_PATH="$CACHE_BASE/nuget/plugins-cache"
+  export XDG_DATA_HOME="$CACHE_BASE/xdg/data"
+  export XDG_CACHE_HOME="$CACHE_BASE/xdg/cache"
+  export XDG_CONFIG_HOME="$CACHE_BASE/xdg/config"
+  mkdir -p "$DOTNET_CLI_HOME" "$NUGET_PACKAGES" "$NUGET_HTTP_CACHE_PATH" \
+           "$NUGET_PLUGINS_CACHE_PATH" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" \
+           "$XDG_CONFIG_HOME" "$ARTIFACTS_DIR"
   if command -v flock >/dev/null 2>&1; then
     (
       flock -x 9

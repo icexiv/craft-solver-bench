@@ -20,13 +20,13 @@ use serde_json::Value;
 
 use crate::mapping::{MappedEpisode, check_and_map_case, map_step_state};
 use crate::mission_planner::{
-    ActiveMissionState, CraftExecutionPlan, DutyActionKind, MappedMissionRecipe,
-    MissionPlannerConfig, MissionStrategy, SlotSolverPool, SolverCapabilitiesOutput,
+    ActiveMissionState, CraftExecutionPlan, MappedMissionRecipe, MissionPlannerConfig,
+    MissionStrategy, SlotSolverPool, SolverCapabilitiesOutput, StepMissionTimingInput,
     infer_scoring_class_from_case, solve_native_step,
 };
 use crate::protocol::{
     EpisodeStartResponse, ErrorResponse, HelloResponse, IncomingMessage, MissionStartResponse,
-    SimpleOkResponse, StepResponse, parse_action_name,
+    ReqId, SimpleOkResponse, StepResponse, parse_action_name,
 };
 use crate::solver_bridge::{
     AdapterEngine, CachedSolver, SolveRequestParams, parse_collectible_goal, parse_speed_pref,
@@ -353,7 +353,7 @@ struct ActiveEpisode {
     last_action_duration_sec: f64,
 }
 
-fn action_duration_sec_from_name(action: &str, timing: &crate::mission_planner::MissionTimingInput) -> f64 {
+fn action_duration_sec_from_name(action: &str, timing: &StepMissionTimingInput) -> f64 {
     match action {
         "Veneration"
         | "Innovation"
@@ -382,10 +382,11 @@ fn write_json_line<W: Write, T: Serialize>(out: &mut W, msg: &T) -> io::Result<(
     out.flush()
 }
 
-fn extract_req_id_raw(line: &str) -> Option<Value> {
+fn extract_req_id_raw(line: &str) -> Option<ReqId> {
     serde_json::from_str::<Value>(line)
         .ok()
         .and_then(|v| v.get("req_id").cloned())
+        .map(ReqId::from_value)
 }
 
 fn log_loaded_weights(
@@ -468,17 +469,21 @@ fn main() {
     let mut warned_puct_max_sims = false;
 
     let stdin = io::stdin();
+    let mut stdin_lock = stdin.lock();
     let stdout = io::stdout();
     let mut out = BufWriter::new(stdout.lock());
+    let mut line = String::with_capacity(4096);
 
-    for line_res in stdin.lock().lines() {
-        let line = match line_res {
-            Ok(l) => l,
+    loop {
+        line.clear();
+        match stdin_lock.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
             Err(e) => {
                 eprintln!("[adapter-icexiv] stdin read error: {e}");
                 break;
             }
-        };
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -935,7 +940,7 @@ fn main() {
                     let duty_action = active_mission
                         .as_ref()
                         .map(|m| m.duty_action)
-                        .unwrap_or_else(|| DutyActionKind::parse(&ctx.duty_action));
+                        .unwrap_or(ctx.duty_action);
                     let zero_budget = (effective_budget_ms == 0 && effective_max_sims.is_none())
                         || effective_max_sims == Some(0);
                     let eff_engine = if zero_budget && engine.requires_weights() {

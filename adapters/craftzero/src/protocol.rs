@@ -300,7 +300,7 @@ pub struct StepResponse {
     pub req_id: u64,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<String>,
+    pub action: Option<&'static str>,
     pub solve_wall_us: u64,
     pub iterations: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -361,26 +361,40 @@ pub fn all_canonical_action_names() -> Vec<&'static str> {
 /// - Else (CraftZero genuinely picked an action absent from `legal_actions`), log to stderr
 ///   and return the upstream canonical name honestly without substituting another skill.
 #[must_use]
-pub fn format_output_action(action: Action, legal_actions: &[String]) -> (String, bool) {
+pub fn format_output_action(action: Action, legal_actions: &[String]) -> (&'static str, bool) {
     let canonical = canonical_action_name(action);
     let raw = action.name();
     if legal_actions.is_empty() {
-        return (canonical.to_string(), true);
+        return (canonical, true);
     }
     if legal_actions.iter().any(|s| s == canonical) {
-        return (canonical.to_string(), true);
+        return (canonical, true);
     }
     if raw != canonical && legal_actions.iter().any(|s| s == raw) {
-        return (raw.to_string(), true);
+        return (raw, true);
     }
     // Upstream picked an action not present in `legal_actions`: return honestly as-is.
-    (canonical.to_string(), false)
+    (canonical, false)
 }
 
 /// Parse an observable SPEC.md condition string (`step.state.condition`).
 /// Maps all 11 observable FFXIV conditions, including `"Robust"` (bit 10).
 #[must_use]
 pub fn parse_observable_condition(name: &str) -> Option<Condition> {
+    match name {
+        "Normal" => return Some(Condition::Normal),
+        "Good" => return Some(Condition::Good),
+        "Excellent" => return Some(Condition::Excellent),
+        "Poor" => return Some(Condition::Poor),
+        "Centered" => return Some(Condition::Centered),
+        "Sturdy" => return Some(Condition::Sturdy),
+        "Pliant" => return Some(Condition::Pliant),
+        "Malleable" => return Some(Condition::Malleable),
+        "Primed" => return Some(Condition::Primed),
+        "GoodOmen" => return Some(Condition::GoodOmen),
+        "Robust" => return Some(Condition::Robust),
+        _ => {}
+    }
     let norm: String = name
         .trim()
         .chars()
@@ -414,6 +428,13 @@ pub fn parse_combo_state(name: Option<&str>) -> u8 {
     let Some(raw) = name else {
         return ComboState::None as u8;
     };
+    match raw {
+        "" | "None" => return ComboState::None as u8,
+        "BasicTouch" => return ComboState::BasicTouch as u8,
+        "StandardTouch" => return ComboState::StandardTouch as u8,
+        "Observe" => return ComboState::Observe as u8,
+        _ => {}
+    }
     let norm: String = raw
         .trim()
         .chars()
