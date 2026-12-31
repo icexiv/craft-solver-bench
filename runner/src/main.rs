@@ -4,10 +4,11 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
-use bench_runner::evaluator::{RunConfig, run_benchmark};
+use bench_runner::evaluator::{RunConfig, run_benchmark_with_reused_macros};
+use bench_runner::mission::sweep::run_cosmic_sweep_with_meta;
 use bench_runner::mission::{
     CosmicSweepConfig, CosmicSweepReport, MissionDatasetFile, MissionPolicy, MissionRunConfig,
-    TimingModelKind, evaluate_cosmic_sweep_dp, run_cosmic_sweep, run_mission_benchmark,
+    TimingModelKind, evaluate_cosmic_sweep_dp, run_mission_benchmark,
 };
 use bench_runner::sim::OrbModelOverride;
 use bench_runner::worker_loop::{WorkerLoopConfig, run_worker_loop};
@@ -169,13 +170,21 @@ struct Cli {
     #[arg(long)]
     out: Option<PathBuf>,
 
+    /// Print the compile-time SHA-256 fingerprint of the simulation core source tree and exit
+    #[arg(long, default_value_t = false)]
+    sim_fingerprint: bool,
+
     /// Perform a single `hello` handshake with `--solver-cmd`, output normalized hello JSON (including capabilities), and exit
     #[arg(long, default_value_t = false)]
     probe_hello: bool,
 
-    /// Optional JSON map (`case_key -> ReusedMacroEntry`) for cosmic-sweep Macro mode: skips `solve_macro` RPC on hits and replays all episodes under the current profile
+    /// Optional JSON map (`case_key -> ReusedMacroEntry`, or `{"hello":..., "entries":{...}}`) for Macro mode: skips `solve_macro` RPC on hits and replays all episodes under the current profile
     #[arg(long)]
     reuse_macro_from: Option<PathBuf>,
+
+    /// Optional `HelloResp` metadata JSON paired with `--reuse-macro-from` so 100%-hit macro replay preserves solver metadata with zero adapter cold-start
+    #[arg(long)]
+    reused_macro_meta: Option<PathBuf>,
 
     /// Optional simulation count cap passed in hello
     #[arg(long)]
@@ -249,6 +258,10 @@ fn write_json_output<T: serde::Serialize>(out: &PathBuf, report: &T) -> Result<(
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.sim_fingerprint {
+        println!("{}", bench_runner::SIM_FINGERPRINT);
+        return Ok(());
+    }
     if let Some(ref spec) = cli.runner_pin_cores
         && !spec.trim().is_empty()
     {
@@ -367,7 +380,11 @@ fn main() -> Result<()> {
                 episode_range: cli.episode_range,
             };
 
-            let report = run_benchmark(&cfg)?;
+            let report = run_benchmark_with_reused_macros(
+                &cfg,
+                cli.reuse_macro_from.as_deref(),
+                cli.reused_macro_meta.as_deref(),
+            )?;
             write_json_output(&out_path, &report)?;
 
             let ov = &report.summary.overall;
@@ -515,7 +532,7 @@ fn main() -> Result<()> {
                 reuse_macro_from: cli.reuse_macro_from.clone(),
             };
 
-            let report = run_cosmic_sweep(&cfg)?;
+            let report = run_cosmic_sweep_with_meta(&cfg, cli.reused_macro_meta.as_deref())?;
             write_json_output(&out_path, &report)?;
 
             eprintln!(

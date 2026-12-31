@@ -42,12 +42,15 @@ from bench_scheduler import (  # noqa: E402
     CorePoolAllocator,
     HostCpuTopology,
     LptScheduler,
+    MacroSolveCache,
     PersistentWorkerPool,
     WorkUnit,
     default_safe_max_cores,
     estimate_craftzero_case_ram_gib,
     estimate_craftzero_case_threads,
     estimate_craftzero_oracle_prep_sec,
+    extract_macro_crafter_stats,
+    extract_macro_recipe_core_params,
     format_core_list,
     merge_sweep_cases_to_report,
     pin_self_to_cores,
@@ -303,6 +306,67 @@ def make_reused_macro_entry(src_case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def compute_sweep_macro_solve_hash(
+    *,
+    spec: SolverSpec,
+    norm_args: list[str],
+    adapter_sha: str,
+    weights_sha: str | None,
+    threads: int,
+    case_info: DerivedCaseInfo,
+    max_steps: int,
+    supports_ssh: bool,
+    mm_support: str,
+    macro_reads_good_bonus: bool,
+    seed: int = 42,
+) -> str:
+    """Content hash for persistent `macro_solve` cache (decoupled from episodes/salt/orb/1.75x)."""
+    payload = case_info.canonical_payload
+    recipe_core = extract_macro_recipe_core_params(payload)
+    crafter_stats = extract_macro_crafter_stats(
+        payload.get("crafter") or {},
+        include_good_bonus=macro_reads_good_bonus,
+        specialist_required=bool(payload.get("is_specialist_required", False)),
+    )
+    eff_ssh = case_info.ssh_charges if supports_ssh else 0
+    eff_mm = case_info.mm_charges if mm_support != "none" else 0
+    return MacroSolveCache.compute_hash(
+        solver_id=spec.solver_id,
+        norm_args=norm_args,
+        adapter_sha=adapter_sha,
+        weights_sha=weights_sha,
+        macro_budget_ms=spec.macro_budget_ms,
+        threads=threads,
+        recipe_core_params=recipe_core,
+        crafter_stats=crafter_stats,
+        effective_ssh=eff_ssh,
+        effective_mm=eff_mm,
+        max_steps=max_steps,
+        seed=seed,
+    )
+
+
+def _snake_pack_cases(
+    cases: list[DerivedCaseInfo],
+    est_fn,
+    max_per_shard: int,
+) -> list[list[DerivedCaseInfo]]:
+    """Snake-pack cases sorted descending by estimated runtime to avoid mega-shards."""
+    if not cases:
+        return []
+    cap = max(1, max_per_shard)
+    n_shards = (len(cases) + cap - 1) // cap
+    if n_shards <= 1:
+        return [list(cases)]
+    ordered = sorted(cases, key=lambda c: (-est_fn(c), c.case_key))
+    buckets: list[list[DerivedCaseInfo]] = [[] for _ in range(n_shards)]
+    for idx, c in enumerate(ordered):
+        cycle, pos = divmod(idx, n_shards)
+        b_idx = pos if (cycle % 2 == 0) else (n_shards - 1 - pos)
+        buckets[b_idx].append(c)
+    return [b for b in buckets if b]
+
+
 def estimate_case_wall_s(spec: SolverSpec, case_info: DerivedCaseInfo, episodes: int) -> float:
     sid = spec.solver_id
     pkey = case_info.profile_key
@@ -311,11 +375,12 @@ def estimate_case_wall_s(spec: SolverSpec, case_info: DerivedCaseInfo, episodes:
     prog_mult = max(0.65, min(1.80, max_prog / 8000.0))
 
     if sid == "craftzero-v2-0":
-        return max(0.05, episodes * 0.004)
+        # Measured ~4.05 ms/step x ~33 steps/ep (~125-220s per 30ep profile); previously 40.7x low.
+        return max(0.1, episodes * 33.0 * 0.0041 * prof_mult * prog_mult)
     if sid.startswith("craftzero-v2-"):
         return (
             estimate_craftzero_oracle_prep_sec(case_info.ssh_charges, sid)
-            + episodes * 35.0 * 0.035 * prof_mult * prog_mult
+            + episodes * 35.0 * 0.046 * prof_mult * prog_mult
         )
     if sid.startswith("craftzero"):
         return (
@@ -343,49 +408,50 @@ def build_shards_for_job(
     *,
     episodes: int,
     max_cores: int,
-    calibrate_rss_profile: str = "pen_fp_sp_175",
+    calibrate_rss_profile: str = "pen_fp_sp_150",
 ) -> list[WorkUnit]:
-    """Partition uncached cases into sticky LPT work units (same case episodes never split)."""
+    """Partition uncached cases into balanced LPT work units (same case episodes never split)."""
     if not missing_cases:
         return []
 
     sid = spec.solver_id
     units: list[WorkUnit] = []
     group_key = f"{profile}/{sid}"
+    est_fn = lambda c: estimate_case_wall_s(spec, c, episodes)
 
     if sid == "craftzero-v2-0":
-        # Ultra-fast pure-net (<2s per profile): run all missing cases in one 1T unit
-        units.append(
-            WorkUnit(
-                unit_id=f"{group_key}#all",
-                group_key=group_key,
-                solver_id=sid,
-                profile=profile,
-                case_keys=[c.case_key for c in missing_cases],
-                req_cores=1,
-                est_ram_gib=0.20,
-                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
-                payload={"threads": 1, "cases": missing_cases},
+        # ~125-220s per 30ep profile: snake-pack into ~8-case shards (~35-50s each) instead of a 220s monolith.
+        chunk_sz = 8 if (episodes >= 20 and len(missing_cases) > 8) else len(missing_cases)
+        for idx, grp in enumerate(_snake_pack_cases(missing_cases, est_fn, chunk_sz)):
+            units.append(
+                WorkUnit(
+                    unit_id=f"{group_key}#s{idx}" if chunk_sz < len(missing_cases) else f"{group_key}#all",
+                    group_key=group_key,
+                    solver_id=sid,
+                    profile=profile,
+                    case_keys=[c.case_key for c in grp],
+                    req_cores=1,
+                    est_ram_gib=0.20,
+                    est_wall_s=sum(est_fn(c) for c in grp),
+                    payload={"threads": 1, "cases": grp},
+                )
             )
-        )
         return units
 
     if sid.startswith("craftzero-v2-"):
-        # Table-free CraftZero v2: 1T, ~0.30 GiB RAM, no ssh table explosion -> balanced 4-case shards
-        ordered = sorted(missing_cases, key=lambda c: (c.recipe_id, c.charge_cap))
-        chunk_sz = 4
-        for idx in range(0, len(ordered), chunk_sz):
-            grp = ordered[idx : idx + chunk_sz]
+        # Table-free CraftZero v2: 1T, ~0.30 GiB RAM -> 2-case snake-packed shards eliminate 555s mega-blocks.
+        chunk_sz = 2 if episodes >= 20 else 4
+        for idx, grp in enumerate(_snake_pack_cases(missing_cases, est_fn, chunk_sz)):
             units.append(
                 WorkUnit(
-                    unit_id=f"{group_key}#s{idx // chunk_sz}",
+                    unit_id=f"{group_key}#s{idx}",
                     group_key=group_key,
                     solver_id=sid,
                     profile=profile,
                     case_keys=[c.case_key for c in grp],
                     req_cores=1,
                     est_ram_gib=estimate_craftzero_case_ram_gib(0, sid),
-                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                    est_wall_s=sum(est_fn(c) for c in grp),
                     payload={"threads": 1, "cases": grp},
                 )
             )
@@ -393,7 +459,7 @@ def build_shards_for_job(
 
     if sid.startswith("craftzero"):
         # Legacy table-mode CraftZero: heavy ssh>=3 cases become 1-case shards at the front (4T, dynamic RAM);
-        # lighter ssh<=2 cases group into 2-4 case shards ordered by (recipe_id, c) at 2T.
+        # lighter ssh<=2 cases group into 2-3 case shards ordered by (recipe_id, c) at 2T.
         heavy = [c for c in missing_cases if c.ssh_charges >= 3]
         light = sorted(
             [c for c in missing_cases if c.ssh_charges <= 2],
@@ -410,7 +476,7 @@ def build_shards_for_job(
                     case_keys=[c.case_key],
                     req_cores=t_req,
                     est_ram_gib=estimate_craftzero_case_ram_gib(c.ssh_charges, sid),
-                    est_wall_s=estimate_case_wall_s(spec, c, episodes),
+                    est_wall_s=est_fn(c),
                     payload={"threads": t_req, "cases": [c]},
                 )
             )
@@ -428,7 +494,7 @@ def build_shards_for_job(
                     case_keys=[c.case_key for c in grp],
                     req_cores=t_req,
                     est_ram_gib=estimate_craftzero_case_ram_gib(max_ssh, sid),
-                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                    est_wall_s=sum(est_fn(c) for c in grp),
                     payload={"threads": t_req, "cases": grp},
                 )
             )
@@ -445,15 +511,15 @@ def build_shards_for_job(
                 case_keys=[c.case_key for c in missing_cases],
                 req_cores=min(spec.threads, max_cores),
                 est_ram_gib=spec.est_ram_gib,
-                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
+                est_wall_s=sum(est_fn(c) for c in missing_cases),
                 payload={"threads": min(spec.threads, max_cores), "cases": missing_cases},
             )
         )
         return units
 
     if sid == "raphael-optimal":
-        # Keep exclusive RSS measurement only on the representative calibration profile;
-        # run the remaining 15 profiles concurrently under RAM budget (est_ram_gib=4.0).
+        # Keep exclusive RSS measurement only on the canonical calibration profile (default: pen_fp_sp_150);
+        # run the remaining profiles concurrently under RAM budget (est_ram_gib=4.0).
         if profile == calibrate_rss_profile:
             units.append(
                 WorkUnit(
@@ -464,52 +530,55 @@ def build_shards_for_job(
                     case_keys=[c.case_key for c in missing_cases],
                     req_cores=min(spec.threads, max_cores),
                     est_ram_gib=spec.est_ram_gib,
-                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in missing_cases),
+                    est_wall_s=sum(est_fn(c) for c in missing_cases),
                     exclusive_rss=True,
                     payload={"threads": min(spec.threads, max_cores), "cases": missing_cases},
                 )
             )
             return units
         target_chunk = 10
-        ordered = sorted(missing_cases, key=lambda c: (-estimate_case_wall_s(spec, c, episodes), c.case_key))
-        for idx in range(0, len(ordered), target_chunk):
-            grp = ordered[idx : idx + target_chunk]
+        for idx, grp in enumerate(_snake_pack_cases(missing_cases, est_fn, target_chunk)):
             t_req = min(spec.threads, max_cores)
             units.append(
                 WorkUnit(
-                    unit_id=f"{group_key}#s{idx // target_chunk}",
+                    unit_id=f"{group_key}#s{idx}",
                     group_key=group_key,
                     solver_id=sid,
                     profile=profile,
                     case_keys=[c.case_key for c in grp],
                     req_cores=t_req,
                     est_ram_gib=4.0,
-                    est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                    est_wall_s=sum(est_fn(c) for c in grp),
                     exclusive_rss=False,
                     payload={"threads": t_req, "cases": grp},
                 )
             )
         return units
 
-    # Search / macro solvers (icexiv-sh-det-*, icexiv-puct-*, icexiv-heuristic-*, craftimizer-*, raphael-backload):
-    # Split into balanced shards of ~4-5 cases so all 12 physical cores stay saturated with minimal tail.
-    target_chunk = 4 if episodes >= 20 else max(4, len(missing_cases))
+    # Search / macro solvers: snake-pack into 2-case shards for heavy step search (eliminating
+    # 632s descending 4-case mega-blocks), 4-case snake shards for lighter search, 10-case for macro.
+    max_case_est = max(est_fn(c) for c in missing_cases)
     if sid in ("raphael-backload", "craftimizer-macro"):
         target_chunk = 10
-    ordered = sorted(missing_cases, key=lambda c: (-estimate_case_wall_s(spec, c, episodes), c.case_key))
-    for idx in range(0, len(ordered), target_chunk):
-        grp = ordered[idx : idx + target_chunk]
+    elif episodes >= 20 and max_case_est >= 40.0:
+        target_chunk = 2
+    elif episodes >= 20:
+        target_chunk = 4
+    else:
+        target_chunk = max(4, len(missing_cases))
+
+    for idx, grp in enumerate(_snake_pack_cases(missing_cases, est_fn, target_chunk)):
         t_req = min(spec.threads, max_cores)
         units.append(
             WorkUnit(
-                unit_id=f"{group_key}#s{idx // target_chunk}",
+                unit_id=f"{group_key}#s{idx}",
                 group_key=group_key,
                 solver_id=sid,
                 profile=profile,
                 case_keys=[c.case_key for c in grp],
                 req_cores=t_req,
                 est_ram_gib=spec.est_ram_gib,
-                est_wall_s=sum(estimate_case_wall_s(spec, c, episodes) for c in grp),
+                est_wall_s=sum(est_fn(c) for c in grp),
                 payload={"threads": t_req, "cases": grp},
             )
         )
@@ -648,8 +717,8 @@ def parse_args() -> argparse.Namespace:
     )
     ap.add_argument(
         "--calibrate-rss-profile",
-        default="pen_fp_sp_175",
-        help="Single representative profile that retains exclusive_rss=True for raphael-optimal (default: pen_fp_sp_175).",
+        default="pen_fp_sp_150",
+        help="Single representative canonical profile that retains exclusive_rss=True for raphael-optimal (default: pen_fp_sp_150).",
     )
     ap.add_argument(
         "--no-worker-pool",
@@ -687,6 +756,7 @@ def main() -> int:
         return 0
 
     cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    macro_cache = MacroSolveCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
     if args.prune_cache_days is not None:
         removed = cache.prune_older_than_days(args.prune_cache_days)
         print(f"[cosmic-sweep-suite] pruned {removed} cache file(s) older than {args.prune_cache_days} days")
@@ -727,7 +797,7 @@ def main() -> int:
         return 2
 
     hasher = ContentHasher(BASE)
-    runner_sha = hasher.sha256_file(RUNNER) if RUNNER.is_file() else "dry-run-no-runner"
+    runner_sha = hasher.sim_fingerprint(RUNNER)
     solver_fps: dict[str, tuple[list[str], str, str | None]] = {
         sid: hasher.fingerprint_solver_cmd(catalog[sid].solver_cmd) for sid in solver_ids
     }
@@ -739,7 +809,7 @@ def main() -> int:
 
     # Probe live adapter hello.capabilities via bench-runner --probe-hello (never hardcode by solver_id)
     probed_hello: dict[str, dict[str, Any]] = {}
-    if not args.dp_only and not args.no_capability_dedup and RUNNER.is_file():
+    if not args.dp_only and RUNNER.is_file():
         probe_ctrl = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(solver_ids)))) as pex:
             fmap = {
@@ -747,16 +817,24 @@ def main() -> int:
                 for sid in solver_ids
             }
             for fut, sid in fmap.items():
-                probed_hello[sid] = fut.result()
+                try:
+                    probed_hello[sid] = fut.result()
+                except Exception:
+                    if not args.dry_run:
+                        raise
 
     # Plan all (profile, solver_id) groups and check L3 case cache
     group_info: dict[str, dict[str, Any]] = {}
     all_units: list[WorkUnit] = []
     total_cases_planned = 0
     total_cases_cached = 0
+    total_cases_macro_cached = 0
     total_cases_dedup_clones = 0
     total_cases_macro_replays = 0
     total_cases_bool_only_deferred = 0
+    cached_macro_replay_batches: dict[str, dict[str, dict[str, Any]]] = {}
+    macro_replay_hellos: dict[str, dict[str, Any]] = {}
+    macro_hashes_by_group: dict[str, dict[str, str]] = {}
 
     derived_by_profile: dict[str, list[DerivedCaseInfo]] = {
         profile: derive_cosmic_sweep_cases(
@@ -836,20 +914,70 @@ def main() -> int:
     macro_replay_dependents: dict[tuple[str, str], list[tuple[str, DerivedCaseInfo]]] = {}
     # 3) Ascending bool_only MM chains: (group_key, case_key) -> list[DerivedCaseInfo] (remaining c > current)
     bool_only_mm_chains: dict[tuple[str, str], list[DerivedCaseInfo]] = {}
+    # Deferred candidate multi-step bool_only chains (evaluated against total work scale before emitting)
+    candidate_mm_chains: list[tuple[str, SolverSpec, str, DerivedCaseInfo, list[DerivedCaseInfo]]] = []
+    deferred_bool_only_normal: dict[tuple[str, str], tuple[SolverSpec, list[DerivedCaseInfo]]] = {}
+
+    def _try_hit_macro_cache(
+        gkey: str,
+        spec: SolverSpec,
+        cinfo: DerivedCaseInfo,
+        supports_ssh: bool,
+        mm_support: str,
+        macro_reads_good_bonus: bool,
+    ) -> bool:
+        nonlocal total_cases_macro_cached
+        sid = spec.solver_id
+        norm_args, adapter_sha, weights_sha = solver_fps[sid]
+        t_eff = min(spec.threads, args.max_cores)
+        mhash = compute_sweep_macro_solve_hash(
+            spec=spec,
+            norm_args=norm_args,
+            adapter_sha=adapter_sha,
+            weights_sha=weights_sha,
+            threads=t_eff,
+            case_info=cinfo,
+            max_steps=args.max_steps,
+            supports_ssh=supports_ssh,
+            mm_support=mm_support,
+            macro_reads_good_bonus=macro_reads_good_bonus,
+        )
+        macro_hashes_by_group.setdefault(gkey, {})[cinfo.case_key] = mhash
+        if not (args.resume and not args.force and not args.no_cache):
+            return False
+        hit = macro_cache.get(sid, mhash)
+        if hit is None:
+            return False
+        entry, saved_hello = hit
+        cached_macro_replay_batches.setdefault(gkey, {})[cinfo.case_key] = entry
+        if saved_hello and sid not in macro_replay_hellos:
+            macro_replay_hellos[sid] = saved_hello
+        total_cases_macro_cached += 1
+        return True
 
     if not args.dp_only:
         for sid in solver_ids:
             spec = catalog[sid]
             hello = probed_hello.get(sid)
             if args.no_capability_dedup or hello is None:
+                is_macro_mode = bool(hello and str(hello.get("mode") or "") == "macro")
+                caps = (hello.get("capabilities") or {}) if hello else {}
+                supports_ssh = bool(caps.get("supports_stellar_steady_hand", True))
+                mm_support = str(caps.get("supports_material_miracle", "full"))
+                macro_reads_good_bonus = bool(caps.get("macro_reads_good_bonus", True))
                 for profile in profiles:
                     gkey = f"{profile}/{sid}"
                     g = group_info[gkey]
-                    missing = [
-                        g["cinfo_by_key"][k]
-                        for k in g["ordered_keys"]
-                        if k not in g["cases_by_key"]
-                    ]
+                    missing = []
+                    for k in g["ordered_keys"]:
+                        if k in g["cases_by_key"]:
+                            continue
+                        cinfo = g["cinfo_by_key"][k]
+                        if is_macro_mode and _try_hit_macro_cache(
+                            gkey, spec, cinfo, supports_ssh, mm_support, macro_reads_good_bonus
+                        ):
+                            continue
+                        missing.append(cinfo)
                     all_units.extend(
                         build_shards_for_job(
                             spec,
@@ -915,10 +1043,43 @@ def main() -> int:
                         for (dg, dc) in members_sorted[1:]
                         if dc.case_key not in group_info[dg]["cases_by_key"]
                     ]
-                    if deps_missing:
-                        macro_replay_dependents[(src_gkey, src_cinfo.case_key)] = deps_missing
-                        total_cases_macro_replays += len(deps_missing)
                     src_cached = src_g["cases_by_key"].get(src_cinfo.case_key)
+                    # Check standalone persistent macro_solve cache first!
+                    # If canonical hits macro_solve cache, replay ALL missing members (canonical + dependents)
+                    # directly via Rust SimEngine with zero solver cold-start.
+                    src_macro_hit = False
+                    if src_cached is None:
+                        src_macro_hit = _try_hit_macro_cache(
+                            src_gkey,
+                            spec,
+                            src_cinfo,
+                            supports_ssh,
+                            mm_support,
+                            macro_reads_good_bonus,
+                        )
+                        if src_macro_hit:
+                            entry = cached_macro_replay_batches[src_gkey][src_cinfo.case_key]
+                            for dg, dc in deps_missing:
+                                cached_macro_replay_batches.setdefault(dg, {})[dc.case_key] = entry
+                                total_cases_macro_cached += 1
+                            continue
+
+                    if deps_missing:
+                        # Even if canonical was in cosmic_sweep cache, check macro_solve cache for dependents
+                        unresolved_deps: list[tuple[str, DerivedCaseInfo]] = []
+                        for dg, dc in deps_missing:
+                            if _try_hit_macro_cache(
+                                dg, spec, dc, supports_ssh, mm_support, macro_reads_good_bonus
+                            ):
+                                continue
+                            unresolved_deps.append((dg, dc))
+                        if unresolved_deps:
+                            macro_replay_dependents[(src_gkey, src_cinfo.case_key)] = unresolved_deps
+                            total_cases_macro_replays += len(unresolved_deps)
+                            deps_missing = unresolved_deps
+                        else:
+                            deps_missing = []
+
                     # If canonical is cached from a legacy entry without macro_actions AND dependents
                     # with different splendorous_good_bonus need real replay, re-solve canonical once.
                     need_replay_actions = any(
@@ -982,10 +1143,16 @@ def main() -> int:
                                 clone_dependents[(gkey, c0.case_key)] = deps_missing
                                 total_cases_dedup_clones += len(deps_missing)
                             if c0.case_key not in g["cases_by_key"]:
-                                normal_missing.append(c0)
+                                if not (
+                                    mode == "macro"
+                                    and _try_hit_macro_cache(
+                                        gkey, spec, c0, supports_ssh, mm_support, macro_reads_good_bonus
+                                    )
+                                ):
+                                    normal_missing.append(c0)
                         elif duty == "material_miracle" and mm_support == "bool_only":
-                            # c=0 runs independently; c=1..c_max run in ascending chain, cloning c>k
-                            # whenever c=k observes mm_idle_exhausted_episodes == 0.
+                            # c=0 runs independently; c=1..c_max run in ascending chain only when tail_cs
+                            # is non-empty (fixing the c_max=1 160-unit cold-start fragmentation bug!).
                             chain_pos: list[DerivedCaseInfo] = []
                             for cinfo in clist_sorted:
                                 if cinfo.charge_cap == 0:
@@ -1022,53 +1189,113 @@ def main() -> int:
                                     for dc in chain_pos[start_idx + 1 :]
                                     if dc.case_key not in g["cases_by_key"]
                                 ]
-                                if tail_cs:
-                                    bool_only_mm_chains[(gkey, head_c.case_key)] = tail_cs
-                                    total_cases_bool_only_deferred += len(tail_cs)
-                                # Emit head_c as its own priority unit so c=k+1 unlocks without waiting on a large shard
-                                t_req = (
-                                    estimate_craftzero_case_threads(head_c.ssh_charges, args.max_cores, sid)
-                                    if sid.startswith("craftzero")
-                                    else min(spec.threads, args.max_cores)
-                                )
-                                est_ram = (
-                                    estimate_craftzero_case_ram_gib(head_c.ssh_charges, sid)
-                                    if sid.startswith("craftzero")
-                                    else spec.est_ram_gib
-                                )
-                                all_units.append(
-                                    WorkUnit(
-                                        unit_id=f"{gkey}#mm_chain({head_c.case_key})",
-                                        group_key=gkey,
-                                        solver_id=sid,
-                                        profile=profile,
-                                        case_keys=[head_c.case_key],
-                                        req_cores=t_req,
-                                        est_ram_gib=est_ram,
-                                        # Slight priority boost so ascending MM chains finish early
-                                        est_wall_s=estimate_case_wall_s(spec, head_c, args.episodes) + 50.0,
-                                        payload={"threads": t_req, "cases": [head_c], "mm_chain": True},
-                                    )
-                                )
+                                if not tail_cs:
+                                    # c_max=1 (e.g. U31/U586/U582) has no c>=2 follow-up -> pack normally!
+                                    normal_missing.append(head_c)
+                                else:
+                                    candidate_mm_chains.append((gkey, spec, profile, head_c, tail_cs))
                         else:
                             for cinfo in clist_sorted:
                                 if cinfo.case_key not in g["cases_by_key"]:
-                                    normal_missing.append(cinfo)
+                                    if not (
+                                        mode == "macro"
+                                        and _try_hit_macro_cache(
+                                            gkey, spec, cinfo, supports_ssh, mm_support, macro_reads_good_bonus
+                                        )
+                                    ):
+                                        normal_missing.append(cinfo)
 
-                    all_units.extend(
-                        build_shards_for_job(
-                            spec,
-                            profile,
-                            normal_missing,
-                            episodes=args.episodes,
-                            max_cores=args.max_cores,
-                            calibrate_rss_profile=args.calibrate_rss_profile,
+                    if mm_support == "bool_only":
+                        deferred_bool_only_normal[(profile, gkey)] = (spec, normal_missing)
+                    else:
+                        all_units.extend(
+                            build_shards_for_job(
+                                spec,
+                                profile,
+                                normal_missing,
+                                episodes=args.episodes,
+                                max_cores=args.max_cores,
+                                calibrate_rss_profile=args.calibrate_rss_profile,
+                            )
+                        )
+
+        # Decide whether bool_only MM serial chains are worthwhile vs full parallelism:
+        # On small-scale runs (`total_est_wall_s / cores < 3 * chain_critical_path_s`),
+        # disable serial chains to prevent a 300s serial tail; on full-scale runs, boost
+        # chain heads by +1000s so chains launch early and finish well before tail.
+        if candidate_mm_chains:
+            max_chain_crit_s = max(
+                sum(estimate_case_wall_s(sp, c, args.episodes) for c in [hc] + tcs)
+                for (_, sp, _, hc, tcs) in candidate_mm_chains
+            )
+            chain_total_work_s = sum(
+                sum(estimate_case_wall_s(sp, c, args.episodes) for c in [hc] + tcs)
+                for (_, sp, _, hc, tcs) in candidate_mm_chains
+            )
+            deferred_normal_work_s = sum(
+                estimate_case_wall_s(sp, c, args.episodes)
+                for (sp, clist) in deferred_bool_only_normal.values()
+                for c in clist
+            )
+            total_est_wall_s = (
+                sum(u.est_wall_s * max(1, u.req_cores) for u in all_units)
+                + deferred_normal_work_s
+                + chain_total_work_s
+            )
+            use_serial_chains = (
+                total_est_wall_s / max(1, core_pool.capacity) >= 3.0 * max_chain_crit_s
+            )
+            if use_serial_chains:
+                for gkey, spec, profile, head_c, tail_cs in candidate_mm_chains:
+                    sid = spec.solver_id
+                    bool_only_mm_chains[(gkey, head_c.case_key)] = tail_cs
+                    total_cases_bool_only_deferred += len(tail_cs)
+                    t_req = (
+                        estimate_craftzero_case_threads(head_c.ssh_charges, args.max_cores, sid)
+                        if sid.startswith("craftzero")
+                        else min(spec.threads, args.max_cores)
+                    )
+                    est_ram = (
+                        estimate_craftzero_case_ram_gib(head_c.ssh_charges, sid)
+                        if sid.startswith("craftzero")
+                        else spec.est_ram_gib
+                    )
+                    all_units.append(
+                        WorkUnit(
+                            unit_id=f"{gkey}#mm_chain({head_c.case_key})",
+                            group_key=gkey,
+                            solver_id=sid,
+                            profile=profile,
+                            case_keys=[head_c.case_key],
+                            req_cores=t_req,
+                            est_ram_gib=est_ram,
+                            est_wall_s=estimate_case_wall_s(spec, head_c, args.episodes) + 1000.0,
+                            payload={"threads": t_req, "cases": [head_c], "mm_chain": True},
                         )
                     )
+            else:
+                # Auto-degrade to full parallel sharding for small-scale runs
+                for gkey, spec, profile, head_c, tail_cs in candidate_mm_chains:
+                    entry = deferred_bool_only_normal.setdefault((profile, gkey), (spec, []))
+                    entry[1].append(head_c)
+                    entry[1].extend(tail_cs)
+
+        for (profile, _gkey), (spec, cases_flat) in deferred_bool_only_normal.items():
+            all_units.extend(
+                build_shards_for_job(
+                    spec,
+                    profile,
+                    cases_flat,
+                    episodes=args.episodes,
+                    max_cores=args.max_cores,
+                    calibrate_rss_profile=args.calibrate_rss_profile,
+                )
+            )
 
     print(
         f"[cosmic-sweep-suite] groups={len(group_info)} | cases={total_cases_planned} "
-        f"(L3 cached={total_cases_cached}, cap_clones={total_cases_dedup_clones}, "
+        f"(L3 cached={total_cases_cached}, macro_cached={total_cases_macro_cached}, "
+        f"cap_clones={total_cases_dedup_clones}, "
         f"macro_replays={total_cases_macro_replays}, mm_bool_deferred={total_cases_bool_only_deferred}, "
         f"to_run={sum(len(u.case_keys) for u in all_units)}) | "
         f"L1_units={len(all_units)} | L2_cores={core_pool.managed_cores} "
@@ -1077,7 +1304,7 @@ def main() -> int:
     )
 
     if args.dry_run:
-        ordered_units = sorted(all_units, key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+        ordered_units = sorted(all_units, key=LptScheduler.sort_key)
         for i, u in enumerate(ordered_units[:40], 1):
             ex = " [EXCL-RSS]" if u.exclusive_rss else ""
             print(
@@ -1104,8 +1331,20 @@ def main() -> int:
     worker_pool = (
         None
         if args.no_worker_pool
-        else PersistentWorkerPool(RUNNER, BASE, base_env, runner_pin_cores=ctrl_for_pool)
+        else PersistentWorkerPool(
+            RUNNER,
+            BASE,
+            base_env,
+            runner_pin_cores=ctrl_for_pool,
+            max_idle_workers=max(4, min(12, core_pool.capacity)),
+        )
     )
+    units_per_solver: dict[str, int] = {}
+    for u in all_units:
+        units_per_solver[u.solver_id] = units_per_solver.get(u.solver_id, 0) + 1
+    for (gkey_c, _ck_c), tail_c in bool_only_mm_chains.items():
+        sid_c = group_info[gkey_c]["spec"].solver_id
+        units_per_solver[sid_c] = units_per_solver.get(sid_c, 0) + len(tail_c)
 
     def execute_unit(unit: WorkUnit, cores: list[int]) -> tuple[bool, str, Any]:
         g = group_info[unit.group_key]
@@ -1119,7 +1358,11 @@ def main() -> int:
 
         use_pool = (
             worker_pool is not None
-            and should_use_persistent_worker(spec.solver_id)
+            and should_use_persistent_worker(
+                isolate_per_unit=spec.isolate_per_mission,
+                est_ram_gib=unit.est_ram_gib,
+                unit_count=units_per_solver.get(spec.solver_id, 1),
+            )
         )
         try:
             if use_pool:
@@ -1241,6 +1484,35 @@ def main() -> int:
                                 "case_key": ck,
                             },
                         )
+                    # Persist solved static macros to standalone macro_solve cache (decoupled from episodes/salt/orb/1.75x)
+                    if not args.no_cache and shard_meta.get("solver_mode") == "macro":
+                        mhash = (macro_hashes_by_group.get(unit.group_key) or {}).get(ck)
+                        if mhash is None:
+                            cinfo_m = g["cinfo_by_key"].get(ck)
+                            if cinfo_m is not None:
+                                h_info = probed_hello.get(spec.solver_id) or {}
+                                caps_m = h_info.get("capabilities") or shard_meta.get("solver_capabilities") or {}
+                                norm_a, ad_sha, w_sha = solver_fps[spec.solver_id]
+                                mhash = compute_sweep_macro_solve_hash(
+                                    spec=spec,
+                                    norm_args=norm_a,
+                                    adapter_sha=ad_sha,
+                                    weights_sha=w_sha,
+                                    threads=threads_req,
+                                    case_info=cinfo_m,
+                                    max_steps=args.max_steps,
+                                    supports_ssh=bool(caps_m.get("supports_stellar_steady_hand", True)),
+                                    mm_support=str(caps_m.get("supports_material_miracle", "full")),
+                                    macro_reads_good_bonus=bool(caps_m.get("macro_reads_good_bonus", True)),
+                                )
+                        if mhash is not None:
+                            macro_cache.put(
+                                spec.solver_id,
+                                mhash,
+                                make_reused_macro_entry(c_res),
+                                solver_hello=probed_hello.get(spec.solver_id),
+                                cache_meta={"profile": unit.profile, "case_key": ck},
+                            )
             pool_tag = " [pool]" if use_pool else ""
             return (True, f"cases={len(shard_cases)} cores={format_core_list(cores)}{pool_tag}", None)
         finally:
@@ -1276,7 +1548,11 @@ def main() -> int:
             )
 
     if all_units:
-        scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
+        scheduler = LptScheduler(
+            core_pool=core_pool,
+            max_ram_gib=args.max_ram_gib,
+            worker_pool=worker_pool,
+        )
 
         def on_done(res, done_n: int, tot_n: int) -> list[WorkUnit] | None:
             nonlocal mm_bool_skipped_total
@@ -1339,7 +1615,7 @@ def main() -> int:
                             case_keys=[next_c.case_key],
                             req_cores=t_req,
                             est_ram_gib=est_ram,
-                            est_wall_s=estimate_case_wall_s(spec_u, next_c, args.episodes) + 50.0,
+                            est_wall_s=estimate_case_wall_s(spec_u, next_c, args.episodes) + 1000.0,
                             payload={"threads": t_req, "cases": [next_c], "mm_chain": True},
                         )
                     ]
@@ -1365,9 +1641,12 @@ def main() -> int:
             for dst_gkey, dst_cinfo in dep_list:
                 _store_cloned_case(dst_gkey, dst_cinfo, src_case)
 
-    # Materialize macro reuse via real Rust SimEngine replay (`--reuse-macro-from`) across all episodes
-    if not args.dp_only and macro_replay_dependents:
-        replay_batches: dict[str, dict[str, dict[str, Any]]] = {}
+    # Materialize macro reuse (both persistent macro_solve cache hits and canonical->175x dependents)
+    # via real Rust SimEngine replay (`--reuse-macro-from` + `--reused-macro-meta`, zero cold-start!)
+    if not args.dp_only and (macro_replay_dependents or cached_macro_replay_batches):
+        replay_batches: dict[str, dict[str, dict[str, Any]]] = {
+            gk: dict(rmap) for gk, rmap in cached_macro_replay_batches.items()
+        }
         for (src_gkey, src_ck), dep_list in macro_replay_dependents.items():
             src_g = group_info[src_gkey]
             if src_g["failed"]:
@@ -1398,8 +1677,16 @@ def main() -> int:
                 prefix=f"macro_replay_out_{dspec.solver_id}_", suffix=".json", delete=False
             ) as of:
                 out_path = Path(of.name)
+            meta_path: Path | None = None
+            hello_meta = probed_hello.get(dspec.solver_id) or macro_replay_hellos.get(dspec.solver_id)
             try:
                 map_path.write_text(json.dumps(reuse_map, ensure_ascii=False), encoding="utf-8")
+                if hello_meta is not None:
+                    with tempfile.NamedTemporaryFile(
+                        prefix=f"macro_reuse_meta_{dspec.solver_id}_", suffix=".json", delete=False
+                    ) as hmf:
+                        meta_path = Path(hmf.name)
+                    meta_path.write_text(json.dumps(hello_meta, ensure_ascii=False), encoding="utf-8")
                 cmd = [
                     str(RUNNER),
                     "--mode",
@@ -1435,6 +1722,8 @@ def main() -> int:
                     "--out",
                     str(out_path),
                 ]
+                if meta_path is not None:
+                    cmd.extend(["--reused-macro-meta", str(meta_path)])
                 if not args.no_pin and core_pool.control_logical_cpus:
                     cmd.extend(["--runner-pin-cores", format_core_list(core_pool.control_logical_cpus)])
                 proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
@@ -1476,6 +1765,8 @@ def main() -> int:
             finally:
                 map_path.unlink(missing_ok=True)
                 out_path.unlink(missing_ok=True)
+                if meta_path is not None:
+                    meta_path.unlink(missing_ok=True)
 
         if replay_batches:
             max_rw = min(8, max(1, core_pool.capacity), len(replay_batches))
@@ -1586,7 +1877,7 @@ def main() -> int:
             )
             merged["meta"]["assembled_from_l3_cache_only"] = g["base_meta"] is None
             tmp_sw = sweep_path.with_suffix(f".json.tmp.{os.getpid()}.{threading.get_ident()}")
-            tmp_sw.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp_sw.write_text(json.dumps(merged, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
             os.replace(tmp_sw, sweep_path)
 
         if not sweep_path.is_file():

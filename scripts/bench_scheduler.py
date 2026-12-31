@@ -15,12 +15,14 @@ Layers implemented:
 
 from __future__ import annotations
 
+import collections
 import concurrent.futures
 import hashlib
 import json
 import os
 import shlex
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -29,8 +31,11 @@ from typing import Any, Callable
 
 BASE = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
 CACHE_FORMAT_VERSION = "bench-case-cache-2026-12-v2"
+MACRO_CACHE_FORMAT_VERSION = "bench-macro-solve-cache-2026-12-v1"
 DEFAULT_CACHE_ROOT = BASE / "results/.case_cache"
 DEFAULT_INTERACTIVE_RAM_GIB = 14.0
+DEFAULT_RAPHAEL_OPTIMAL_MEMORY_LIMIT_MIB = 6144
+DEFAULT_RAPHAEL_BACKLOAD_MEMORY_LIMIT_MIB = 5120
 
 # -----------------------------------------------------------------------------
 # L2: Host CPU Topology Detection & CCD-Aware CorePoolAllocator
@@ -45,12 +50,14 @@ class HostCpuTopology:
     all_physical_cores: list[int]
     total_logical_cpus: int
     siblings_by_phys: dict[int, list[int]] = field(default_factory=dict)
+    prefcore_ranking: dict[int, int] = field(default_factory=dict)
 
     @classmethod
     def detect(cls) -> "HostCpuTopology":
         sys_cpu = Path("/sys/devices/system/cpu")
         physical_by_l3: dict[str, list[int]] = {}
         siblings_by_phys: dict[int, list[int]] = {}
+        prefcore_ranking: dict[int, int] = {}
         seen_physical: set[int] = set()
         logical_count = os.cpu_count() or 1
 
@@ -77,6 +84,10 @@ class HostCpuTopology:
                 seen_physical.add(cid)
                 siblings_by_phys[cid] = sibs
 
+                rank = _read_cpu_prefcore_rank(p)
+                if rank is not None:
+                    prefcore_ranking[cid] = rank
+
                 l3_file = p / "cache/index3/shared_cpu_list"
                 if l3_file.is_file():
                     l3_key = l3_file.read_text(encoding="utf-8", errors="ignore").strip()
@@ -91,6 +102,7 @@ class HostCpuTopology:
                 all_physical_cores=phys,
                 total_logical_cpus=logical_count,
                 siblings_by_phys={c: [c] for c in phys},
+                prefcore_ranking={},
             )
 
         ccds = sorted((sorted(cores) for cores in physical_by_l3.values()), key=lambda xs: xs[0])
@@ -100,7 +112,29 @@ class HostCpuTopology:
             all_physical_cores=all_phys,
             total_logical_cpus=logical_count,
             siblings_by_phys=siblings_by_phys,
+            prefcore_ranking=prefcore_ranking,
         )
+
+
+def _read_cpu_prefcore_rank(cpu_dir: Path) -> int | None:
+    """Read AMD pstate prefcore ranking or ACPI CPPC highest_perf for a CPU sysfs directory."""
+    for rel in (
+        "cpufreq/amd_pstate_prefcore_ranking",
+        "amd_pstate_prefcore_ranking",
+        "acpi_cppc/highest_perf",
+    ):
+        cand = cpu_dir / rel
+        if not cand.is_file():
+            continue
+        try:
+            raw = cand.read_text(encoding="utf-8", errors="ignore").strip()
+            if raw:
+                val = int(raw)
+                if val > 0:
+                    return val
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def _parse_cpu_list(spec: str) -> list[int]:
@@ -143,18 +177,32 @@ def default_safe_max_cores(topo: HostCpuTopology | None = None) -> int:
     return max(1, n_phys - 1)
 
 
+def _keep_highest_prefcore(cores: list[int], keep_count: int, ranking: dict[int, int]) -> list[int]:
+    """Return `keep_count` highest-prefcore cores (lowest-ranked dropped to control plane)."""
+    if keep_count <= 0:
+        return []
+    if keep_count >= len(cores):
+        return sorted(cores)
+    # Drop lowest ranking first (tie-break: lower core id dropped first to spare high-end alignment).
+    by_rank_asc = sorted(cores, key=lambda c: (ranking[c], c))
+    dropped = set(by_rank_asc[: len(cores) - keep_count])
+    return sorted(c for c in cores if c not in dropped)
+
+
 class CorePoolAllocator:
     """CCD-aware exclusive physical-core allocator (strictly zero SMT siblings).
 
-    On 16C dual-CCD (e.g. 9950X3D2: CCD0=[0..7], CCD1=[8..15]):
-      - max_cores=12 (interactive default): CCD0=[2..7], CCD1=[8..13],
-        reserving [0,1,14,15] for desktop / OS / bench-runner control plane.
-      - max_cores=14 (interactive asymmetric 6+8): CCD0=[2..7], CCD1=[8..15],
-        reserving [0,1] on CCD0 (zero cross-CCD control traffic; 7x2T or 3x4T+2x1T).
-      - max_cores=15 (overnight asymmetric 7+8): CCD0=[1..7], CCD1=[8..15],
-        reserving [0] for IRQ0 / OS / bench-runner (never allocates core 0 to solvers).
-      - max_cores=16 (deterministic throughput 8+8): CCD0=[0..7], CCD1=[8..15], control=[].
-      - Opposite-ends packing: 4T/2T prefer CCD1 aligned left-to-right; 1T fills CCD0 orphan/right end first.
+    When `amd_pstate_prefcore_ranking` / `acpi_cppc/highest_perf` is available in sysfs,
+    control cores are selected from the lowest-ranked physical cores while preserving
+    full 8-core 4T/2T CCD alignment on asymmetric 14P/15P budgets and returning top-ranked
+    cores (e.g. cpu1=236 on 9950X3D2) to the solver pool. When prefcore telemetry is absent,
+    falls back to the legacy core ordering:
+      - 12P: CCD0=[2..7], CCD1=[8..13], control=[0,1,14,15]
+      - 14P: CCD0=[2..7], CCD1=[8..15], control=[0,1]
+      - 15P: CCD0=[1..7], CCD1=[8..15], control=[0]
+      - 16P: CCD0=[0..7], CCD1=[8..15], control=[]
+    Opposite-ends packing: 4T/2T prefer the largest CCD pool left-to-right aligned; 1T fills
+    the smaller/odd CCD pool first from the opposite end.
     """
 
     def __init__(
@@ -168,32 +216,86 @@ class CorePoolAllocator:
         budget = max_cores if max_cores is not None else default_safe_max_cores(self.topo)
         budget = max(1, min(budget, len(self.topo.all_physical_cores)))
 
+        ranking = self.topo.prefcore_ranking
+        has_prefcore = bool(ranking) and all(c in ranking for c in self.topo.all_physical_cores)
+
         ccd_pools: list[list[int]] = []
         if len(self.topo.ccds) == 2 and len(self.topo.ccds[0]) == 8 and len(self.topo.ccds[1]) == 8:
             c0, c1 = self.topo.ccds[0], self.topo.ccds[1]
-            if budget == 12:
-                ccd_pools = [c0[2:8], c1[0:6]]  # [2..7] + [8..13], reserving 0,1,14,15
-            elif budget == 14:
-                ccd_pools = [c0[2:8], c1[0:8]]  # 6+8 asymmetric: [2..7] + [8..15], reserving 0,1
-            elif budget == 15:
-                ccd_pools = [c0[1:8], c1[0:8]]  # 7+8 asymmetric: [1..7] + [8..15], reserving 0
-            elif budget == 16:
-                ccd_pools = [c0[0:8], c1[0:8]]  # 8+8 deterministic pool, control=[]
+            if budget == 16:
+                ccd_pools = [list(c0), list(c1)]
+            elif has_prefcore:
+                if budget == 12:
+                    # Symmetric 6+6 preserves balanced 96 MiB L3 pressure per CCD while dropping
+                    # the 2 lowest-ranked cores per CCD to control_cores.
+                    ccd_pools = [
+                        _keep_highest_prefcore(c0, 6, ranking),
+                        _keep_highest_prefcore(c1, 6, ranking),
+                    ]
+                elif budget == 14:
+                    # Asymmetric 8+6: keep all 2 control cores on the same weaker CCD so the
+                    # stronger CCD retains a complete 8-core (2x4T / 4x2T) aligned block.
+                    c0_low2 = sum(sorted(ranking[c] for c in c0)[:2])
+                    c1_low2 = sum(sorted(ranking[c] for c in c1)[:2])
+                    if c1_low2 <= c0_low2:
+                        ccd_pools = [list(c0), _keep_highest_prefcore(c1, 6, ranking)]
+                    else:
+                        ccd_pools = [_keep_highest_prefcore(c0, 6, ranking), list(c1)]
+                elif budget == 15:
+                    # Asymmetric 8+7: drop the single lowest-ranked core globally so the other
+                    # CCD retains a complete 8-core (2x4T / 4x2T) aligned block.
+                    c0_min = min(ranking[c] for c in c0)
+                    c1_min = min(ranking[c] for c in c1)
+                    if c1_min <= c0_min:
+                        ccd_pools = [list(c0), _keep_highest_prefcore(c1, 7, ranking)]
+                    else:
+                        ccd_pools = [_keep_highest_prefcore(c0, 7, ranking), list(c1)]
+                else:
+                    half_hi = min(8, (budget + 1) // 2)
+                    half_lo = budget - half_hi
+                    c0_avg = sum(ranking[c] for c in c0) / len(c0)
+                    c1_avg = sum(ranking[c] for c in c1) / len(c1)
+                    if c0_avg >= c1_avg:
+                        ccd_pools = [
+                            _keep_highest_prefcore(c0, half_hi, ranking),
+                            _keep_highest_prefcore(c1, half_lo, ranking),
+                        ]
+                    else:
+                        ccd_pools = [
+                            _keep_highest_prefcore(c0, half_lo, ranking),
+                            _keep_highest_prefcore(c1, half_hi, ranking),
+                        ]
             else:
-                # For any other budget < 16, prefer CCD1 and high-end of CCD0, never assigning core 0.
-                half1 = min(8, (budget + 1) // 2)
-                half0 = min(7, budget - half1)
-                start0 = max(1, 8 - half0)
-                ccd_pools = [c0[start0:8], c1[0:half1]]
+                if budget == 12:
+                    ccd_pools = [c0[2:8], c1[0:6]]  # [2..7] + [8..13], reserving 0,1,14,15
+                elif budget == 14:
+                    ccd_pools = [c0[2:8], c1[0:8]]  # 6+8 asymmetric: [2..7] + [8..15], reserving 0,1
+                elif budget == 15:
+                    ccd_pools = [c0[1:8], c1[0:8]]  # 7+8 asymmetric: [1..7] + [8..15], reserving 0
+                else:
+                    # For any other budget < 16, prefer CCD1 and high-end of CCD0, never assigning core 0.
+                    half1 = min(8, (budget + 1) // 2)
+                    half0 = min(7, budget - half1)
+                    start0 = max(1, 8 - half0)
+                    ccd_pools = [c0[start0:8], c1[0:half1]]
         else:
-            rem = budget
-            for ccd in self.topo.ccds:
-                if rem <= 0:
-                    ccd_pools.append([])
-                    continue
-                take = min(len(ccd), rem)
-                ccd_pools.append(ccd[:take])
-                rem -= take
+            if has_prefcore and len(self.topo.ccds) > 0:
+                # Select top `budget` cores globally by prefcore while grouping by CCD.
+                all_ranked = sorted(
+                    self.topo.all_physical_cores,
+                    key=lambda c: (-ranking[c], c),
+                )
+                chosen_set = set(all_ranked[:budget])
+                ccd_pools = [sorted(c for c in ccd if c in chosen_set) for ccd in self.topo.ccds]
+            else:
+                rem = budget
+                for ccd in self.topo.ccds:
+                    if rem <= 0:
+                        ccd_pools.append([])
+                        continue
+                    take = min(len(ccd), rem)
+                    ccd_pools.append(ccd[:take])
+                    rem -= take
 
         if homogeneous_ccd is not None and 0 <= homogeneous_ccd < len(ccd_pools):
             ccd_pools = [
@@ -227,12 +329,18 @@ class CorePoolAllocator:
             if prefer_ccd is not None and 0 <= prefer_ccd < n_ccds:
                 ccd_order = [prefer_ccd] + [i for i in range(n_ccds) if i != prefer_ccd]
             elif req == 1:
-                # 1T opposite-ends packing: fill CCD0 first (orphan odd core, then right-to-left)
-                # so CCD1's 8-core pure block stays intact for 4T/2T slots.
-                ccd_order = list(range(n_ccds))
+                # 1T opposite-ends packing: fill odd-sized or smaller CCD first so any complete
+                # 8-core CCD stays intact for 4T/2T slots.
+                ccd_order = sorted(
+                    range(n_ccds),
+                    key=lambda i: (len(self.ccd_pools[i]) % 2 == 0, len(self.ccd_pools[i]), i),
+                )
             else:
-                # 2T/4T prefer CCD1 (8C pure compute domain) first, left-to-right aligned.
-                ccd_order = list(reversed(range(n_ccds)))
+                # 2T/4T prefer the largest CCD pool (e.g. intact 8-core CCD) first, opposite from 1T.
+                ccd_order = sorted(
+                    range(n_ccds),
+                    key=lambda i: (-len(self.ccd_pools[i]), -i),
+                )
 
             if req == 1:
                 for idx in ccd_order:
@@ -353,7 +461,42 @@ class ContentHasher:
         self.base_dir = base_dir
         self._file_cache: dict[str, str] = {}
         self._tree_cache: dict[str, str] = {}
+        self._sim_fp_cache: dict[str, str] = {}
         self._lock = threading.Lock()
+
+    def sim_fingerprint(self, runner_bin: Path) -> str:
+        """Query compile-time simulation-core fingerprint via `bench-runner --sim-fingerprint`.
+
+        Replaces coarse full-binary SHA-256 so non-simulation changes (proc_monitor, dp,
+        worker_loop, CLI logging) do not invalidate L3 caches. Falls back to `sha256_file`
+        only if the binary lacks `--sim-fingerprint`.
+        """
+        if not runner_bin.is_file():
+            return "dry-run-no-runner"
+        resolved = str(runner_bin.resolve())
+        with self._lock:
+            cached = self._sim_fp_cache.get(resolved)
+            if cached is not None:
+                return cached
+        digest: str | None = None
+        try:
+            proc = subprocess.run(
+                [str(runner_bin), "--sim-fingerprint"],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+            )
+            if proc.returncode == 0:
+                cand = proc.stdout.strip().splitlines()[-1].strip() if proc.stdout.strip() else ""
+                if len(cand) == 64 and all(ch in "0123456789abcdefABCDEF" for ch in cand):
+                    digest = f"sim-fp:{cand.lower()}"
+        except (OSError, subprocess.SubprocessError):
+            digest = None
+        if digest is None:
+            digest = self.sha256_file(runner_bin)
+        with self._lock:
+            self._sim_fp_cache[resolved] = digest
+        return digest
 
     def sha256_file(self, path: Path) -> str:
         resolved = str(path.resolve())
@@ -604,6 +747,160 @@ class CaseCache:
 
 
 # -----------------------------------------------------------------------------
+# Standalone Persistent `macro_solve` Cache
+# -----------------------------------------------------------------------------
+
+
+def extract_macro_recipe_core_params(recipe_dict: dict[str, Any]) -> dict[str, Any]:
+    """Extract deterministic recipe parameters that affect static macro solving."""
+    return {
+        "recipe_id": recipe_dict.get("recipe_id"),
+        "recipe_level": recipe_dict.get("rlvl") or recipe_dict.get("recipe_level"),
+        "class_job_level": recipe_dict.get("class_job_level"),
+        "stars": recipe_dict.get("stars", 0),
+        "max_progress": recipe_dict.get("max_progress"),
+        "max_quality": recipe_dict.get("max_quality"),
+        "target_quality": recipe_dict.get("target_quality", recipe_dict.get("max_quality")),
+        "min_quality": recipe_dict.get("min_quality", recipe_dict.get("required_quality", 0)),
+        "grade_thresholds": recipe_dict.get("grade_thresholds"),
+        "initial_quality": int(recipe_dict.get("initial_quality") or 0),
+        "durability": recipe_dict.get("durability"),
+        "progress_divider": recipe_dict.get("progress_divider"),
+        "quality_divider": recipe_dict.get("quality_divider"),
+        "progress_modifier": recipe_dict.get("progress_modifier"),
+        "quality_modifier": recipe_dict.get("quality_modifier"),
+        "is_expert": bool(recipe_dict.get("is_expert", False)),
+        "is_cosmic": bool(recipe_dict.get("is_cosmic", False)),
+        "can_hq": bool(recipe_dict.get("can_hq", False)),
+        "always_collectable": bool(recipe_dict.get("always_collectable", False)),
+    }
+
+
+def extract_macro_crafter_stats(
+    crafter_dict: dict[str, Any],
+    *,
+    include_good_bonus: bool,
+    specialist_required: bool = False,
+) -> dict[str, Any]:
+    """Extract crafter stats for macro_solve key, omitting splendorous_good_bonus when unused."""
+    stats: dict[str, Any] = {
+        "level": crafter_dict.get("level"),
+        "craftsmanship": crafter_dict.get("craftsmanship"),
+        "control": crafter_dict.get("control"),
+        "cp": crafter_dict.get("cp"),
+        "manipulation": bool(crafter_dict.get("manipulation", False)),
+        "specialist": bool(crafter_dict.get("specialist", False)) or bool(specialist_required),
+    }
+    if include_good_bonus:
+        stats["splendorous_good_bonus"] = bool(crafter_dict.get("splendorous_good_bonus", False))
+    return stats
+
+
+class MacroSolveCache:
+    """Persistent content-addressable cache for static macro solve outputs.
+
+    Stored under `results/.case_cache/macro_solve/<solver_id>/<hash>.json`.
+    Keys depend solely on `(solver_fp, macro_budget_ms, threads, recipe_core_params,
+    crafter_stats_excluding_good_bonus_if_unused, effective_ssh, effective_mm)` and are
+    completely decoupled from `episodes`, `env_salt`, `orb_model_override`, `timing_models`,
+    `runner_bin_sha256`, and `1.75x` good-bonus toggles (when `macro_reads_good_bonus=False`).
+    """
+
+    def __init__(self, cache_root: Path = DEFAULT_CACHE_ROOT, enabled: bool = True) -> None:
+        self.cache_root = cache_root
+        self.enabled = enabled
+
+    @staticmethod
+    def compute_hash(
+        *,
+        solver_id: str,
+        norm_args: list[str],
+        adapter_sha: str,
+        weights_sha: str | None,
+        macro_budget_ms: int,
+        threads: int,
+        recipe_core_params: dict[str, Any],
+        crafter_stats: dict[str, Any],
+        effective_ssh: int,
+        effective_mm: int,
+        max_steps: int = 250,
+        seed: int = 42,
+    ) -> str:
+        key_dict = {
+            "cache_format": MACRO_CACHE_FORMAT_VERSION,
+            "solver_id": solver_id,
+            "solver_cmd_args": norm_args,
+            "adapter_tree_sha256": adapter_sha,
+            "model_weights_sha256": weights_sha,
+            "macro_budget_ms": int(macro_budget_ms),
+            "threads": int(threads),
+            "max_steps": int(max_steps),
+            "seed": int(seed),
+            "recipe_core_params": recipe_core_params,
+            "crafter_stats": crafter_stats,
+            "effective_ssh": int(effective_ssh),
+            "effective_mm": int(effective_mm),
+        }
+        return CaseCache.compute_hash(key_dict)
+
+    def entry_path(self, solver_id: str, digest: str) -> Path:
+        return self.cache_root / "macro_solve" / solver_id / f"{digest}.json"
+
+    def get(
+        self, solver_id: str, digest: str
+    ) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
+        if not self.enabled:
+            return None
+        path = self.entry_path(solver_id, digest)
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        if st.st_size == 0:
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("cache_hash") == digest and isinstance(data.get("entry"), dict):
+                if (time.time() - st.st_mtime) > 86400.0:
+                    try:
+                        os.utime(path, None)
+                    except OSError:
+                        pass
+                hello = data.get("solver_hello")
+                return (data["entry"], hello if isinstance(hello, dict) else None)
+        except (OSError, json.JSONDecodeError):
+            return None
+        return None
+
+    def put(
+        self,
+        solver_id: str,
+        digest: str,
+        entry: dict[str, Any],
+        *,
+        solver_hello: dict[str, Any] | None = None,
+        cache_meta: dict[str, Any] | None = None,
+    ) -> Path | None:
+        if not self.enabled:
+            return None
+        path = self.entry_path(solver_id, digest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".json.tmp.{os.getpid()}.{threading.get_ident()}")
+        record: dict[str, Any] = {
+            "cache_format": MACRO_CACHE_FORMAT_VERSION,
+            "cache_hash": digest,
+            "saved_at_unix": round(time.time(), 3),
+            "cache_meta": cache_meta or {},
+            "entry": entry,
+        }
+        if solver_hello is not None:
+            record["solver_hello"] = solver_hello
+        tmp.write_text(json.dumps(record, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        return path
+
+
+# -----------------------------------------------------------------------------
 # L1: Unified Global (CorePool, RamBudget) LPT Scheduler
 # -----------------------------------------------------------------------------
 
@@ -633,15 +930,34 @@ class WorkResult:
 
 
 class LptScheduler:
-    """Global LPT scheduler over (CorePoolAllocator, max_ram_gib) with zero Wave barriers."""
+    """Global width-first LPT scheduler over (CorePoolAllocator, max_ram_gib).
+
+    Scheduling order:
+      1) `exclusive_rss` units first (launches immediately at t=0 without double pool drain);
+      2) Width-first (`-req_cores`: 4T -> 2T -> 1T) so wide tasks never strand at the tail on
+         6+6 (12P) or 7+8 (15P) topologies without 1T/2T backfill;
+      3) Longest Processing Time (`-est_wall_s`, `-est_ram_gib`, `unit_id`) within each width tier.
+    """
 
     def __init__(
         self,
         core_pool: CorePoolAllocator,
         max_ram_gib: float = DEFAULT_INTERACTIVE_RAM_GIB,
+        worker_pool: "PersistentWorkerPool | None" = None,
     ) -> None:
         self.core_pool = core_pool
         self.max_ram_gib = max(1.0, max_ram_gib)
+        self.worker_pool = worker_pool
+
+    @staticmethod
+    def sort_key(u: WorkUnit) -> tuple[int, int, float, float, str]:
+        return (
+            0 if u.exclusive_rss else 1,
+            -max(1, u.req_cores),
+            -u.est_wall_s,
+            -u.est_ram_gib,
+            u.unit_id,
+        )
 
     def run_all(
         self,
@@ -652,13 +968,16 @@ class LptScheduler:
         if not units:
             return []
 
-        # LPT: longest estimated wall time first (tie-break: higher RAM first for better bin packing)
-        pending = sorted(units, key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+        pending = sorted(units, key=self.sort_key)
         total = len(pending)
         results: list[WorkResult] = []
         used_ram = 0.0
         active_count = 0
         exclusive_active = False
+
+        remaining_by_solver: dict[str, int] = {}
+        for u in pending:
+            remaining_by_solver[u.solver_id] = remaining_by_solver.get(u.solver_id, 0) + 1
 
         cond = threading.Condition()
         max_workers = max(1, self.core_pool.capacity)
@@ -685,20 +1004,32 @@ class LptScheduler:
                 results.append(res)
                 done_so_far = len(results)
                 tot_now = total
-            # Run on_complete before decrementing active_count so dynamically enqueued
-            # follow-up units (e.g. bool_only MM ascending chains) cannot race with exit.
+            # Run on_complete before decrementing active_count / solver remaining count so
+            # dynamically enqueued follow-up units (e.g. bool_only MM chains) cannot race with
+            # exit or premature solver pool eviction.
             followups: list[WorkUnit] | None = None
             if on_complete is not None:
                 followups = on_complete(res, done_so_far, tot_now)
+            solver_to_close: str | None = None
             with cond:
                 if followups:
                     pending.extend(followups)
-                    pending.sort(key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+                    pending.sort(key=self.sort_key)
                     total += len(followups)
+                    for fu in followups:
+                        remaining_by_solver[fu.solver_id] = (
+                            remaining_by_solver.get(fu.solver_id, 0) + 1
+                        )
+                rem_after = remaining_by_solver.get(unit.solver_id, 1) - 1
+                remaining_by_solver[unit.solver_id] = max(0, rem_after)
+                if rem_after <= 0 and self.worker_pool is not None:
+                    solver_to_close = unit.solver_id
                 active_count -= 1
                 if unit.exclusive_rss:
                     exclusive_active = False
                 cond.notify_all()
+            if solver_to_close is not None and self.worker_pool is not None:
+                self.worker_pool.close_solver(solver_to_close)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
             futs: list[concurrent.futures.Future[None]] = []
@@ -787,30 +1118,37 @@ def merge_sweep_cases_to_report(
 # Persistent Worker Pool (`bench-runner --mode worker-loop` + clear_refs=5)
 # -----------------------------------------------------------------------------
 
-# Enabled for .NET and Python+.NET adapters whose cold-start / Tiered JIT overhead is significant.
-# High-RSS Rust macro solvers (raphael-*, bestcraft-dp) keep process-level isolation.
-PERSISTENT_WORKER_SOLVERS: frozenset[str] = frozenset(
-    {
-        "craftimizer-step-50ms",
-        "craftimizer-macro",
-        "sirencraft-2ply",
-        "artisan-expert",
-        "artisan-standard",
-        "ruri-cs-search",
-    }
-)
 
+def should_use_persistent_worker(
+    *,
+    isolate_per_unit: bool = False,
+    est_ram_gib: float = 0.25,
+    unit_count: int = 2,
+    max_ram_gib: float = 1.0,
+) -> bool:
+    """Generic attribute-driven persistent worker-loop policy (zero solver-ID whitelisting).
 
-def should_use_persistent_worker(solver_id: str) -> bool:
-    return solver_id in PERSISTENT_WORKER_SOLVERS
+    Enables warm worker-loop reuse whenever a solver does not require per-recipe/per-case
+    process isolation, fits within the low/medium RAM threshold (`est_ram_gib <= 1.0 GiB`),
+    and has more than 1 scheduled `WorkUnit` so warm reuse actually pays off.
+    """
+    return (not isolate_per_unit) and (est_ram_gib <= max_ram_gib) and (unit_count > 1)
 
 
 class PersistentWorkerPool:
     """Thread-safe pool of long-lived `bench-runner --mode worker-loop` processes.
 
     Workers are keyed by `(solver_id, tuple(sorted(pinned_cores)), threads)` so warm
-    .NET / Python+.NET adapter processes stay pinned to identical physical cores across
-    tasks while `/proc/<pid>/clear_refs = 5` resets `VmHWM` between tasks.
+    adapter processes stay pinned to identical physical cores across tasks while
+    `/proc/<pid>/clear_refs = 5` resets `VmHWM` between tasks.
+
+    Safety & memory governance:
+      - Worker stderr is redirected to a per-worker temporary file (never `subprocess.PIPE`),
+        eliminating any risk of 64 KiB Linux pipe-buffer deadlock during long runs while
+        retaining tail diagnostics on unexpected EOF.
+      - `close_solver(solver_id)` immediately tears down all idle workers once a solver's
+        remaining task count reaches zero.
+      - Global idle worker count is bounded by `max_idle_workers` with LRU eviction.
     """
 
     def __init__(
@@ -819,20 +1157,34 @@ class PersistentWorkerPool:
         base_dir: Path,
         base_env: dict[str, str],
         runner_pin_cores: list[int] | None = None,
+        max_idle_workers: int = 8,
     ) -> None:
         self.runner_bin = runner_bin
         self.base_dir = base_dir
         self.base_env = dict(base_env)
         self.runner_pin_cores = list(runner_pin_cores) if runner_pin_cores else None
+        self.max_idle_workers = max(0, int(max_idle_workers))
         self._lock = threading.Lock()
-        self._idle: dict[tuple[str, tuple[int, ...], int], list[subprocess.Popen[str]]] = {}
+        # OrderedDict preserves LRU order across all idle workers: proc -> pool_key
+        self._idle_lru: collections.OrderedDict[
+            subprocess.Popen[str], tuple[str, tuple[int, ...], int]
+        ] = collections.OrderedDict()
+        self._idle_by_key: dict[tuple[str, tuple[int, ...], int], list[subprocess.Popen[str]]] = {}
         self._all: set[subprocess.Popen[str]] = set()
+        self._stderr_paths: dict[subprocess.Popen[str], Path] = {}
         self.tasks_served: int = 0
         self.workers_spawned: int = 0
+        self.workers_evicted: int = 0
+        self.workers_closed_by_solver: int = 0
+
+    def idle_count(self) -> int:
+        with self._lock:
+            return len(self._idle_lru)
 
     def _spawn_worker(
         self,
         *,
+        solver_id: str,
         solver_cmd: str,
         threads: int,
         budget_ms: int,
@@ -862,20 +1214,95 @@ class PersistentWorkerPool:
             cmd.extend(["--pin-cores", format_core_list(pinned_cores)])
         if self.runner_pin_cores:
             cmd.extend(["--runner-pin-cores", format_core_list(self.runner_pin_cores)])
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(self.base_dir),
-            env=self.base_env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
+
+        # File-backed stderr avoids 64 KiB PIPE deadlock even if adapters/runner log >100 KiB.
+        safe_sid = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in solver_id)
+        stderr_tf = tempfile.NamedTemporaryFile(
+            mode="w+",
+            prefix=f"csb_worker_{safe_sid}_",
+            suffix=".stderr.log",
+            encoding="utf-8",
+            delete=False,
         )
+        stderr_path = Path(stderr_tf.name)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(self.base_dir),
+                env=self.base_env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr_tf,
+                text=True,
+                bufsize=1,
+            )
+        except Exception:
+            stderr_tf.close()
+            stderr_path.unlink(missing_ok=True)
+            raise
+        finally:
+            stderr_tf.close()
+
         with self._lock:
             self._all.add(proc)
+            self._stderr_paths[proc] = stderr_path
             self.workers_spawned += 1
         return proc
+
+    def _read_stderr_tail(self, proc: subprocess.Popen[str], max_lines: int = 4) -> list[str]:
+        with self._lock:
+            path = self._stderr_paths.get(proc)
+        if path is None or not path.is_file():
+            return []
+        try:
+            # Read at most last 16 KiB so huge stderr logs stay cheap to inspect
+            with path.open("rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - 16384), os.SEEK_SET)
+                tail_text = f.read().decode("utf-8", errors="replace")
+            return [ln for ln in tail_text.strip().splitlines() if ln][-max_lines:]
+        except OSError:
+            return []
+
+    def _unlink_stderr(self, proc: subprocess.Popen[str]) -> None:
+        with self._lock:
+            path = self._stderr_paths.pop(proc, None)
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _graceful_close_worker(self, proc: subprocess.Popen[str]) -> None:
+        with self._lock:
+            self._all.discard(proc)
+        try:
+            if proc.poll() is None and proc.stdin is not None:
+                proc.stdin.write('{"kind":"shutdown"}\n')
+                proc.stdin.flush()
+                proc.stdin.close()
+                if proc.stdout is not None:
+                    proc.stdout.readline()
+                proc.wait(timeout=3.0)
+        except Exception:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except OSError:
+            pass
+        self._unlink_stderr(proc)
 
     def _kill_worker(self, proc: subprocess.Popen[str]) -> None:
         with self._lock:
@@ -894,6 +1321,61 @@ class PersistentWorkerPool:
                 proc.wait(timeout=2.0)
             except Exception:
                 pass
+        try:
+            if proc.stdout:
+                proc.stdout.close()
+        except OSError:
+            pass
+        self._unlink_stderr(proc)
+
+    def _return_to_idle(
+        self,
+        pool_key: tuple[str, tuple[int, ...], int],
+        proc: subprocess.Popen[str],
+    ) -> None:
+        evicted: list[subprocess.Popen[str]] = []
+        with self._lock:
+            if self.max_idle_workers <= 0:
+                evicted.append(proc)
+            else:
+                self._idle_by_key.setdefault(pool_key, []).append(proc)
+                self._idle_lru[proc] = pool_key
+                self._idle_lru.move_to_end(proc)
+                while len(self._idle_lru) > self.max_idle_workers:
+                    old_proc, old_key = self._idle_lru.popitem(last=False)
+                    bucket = self._idle_by_key.get(old_key)
+                    if bucket:
+                        try:
+                            bucket.remove(old_proc)
+                        except ValueError:
+                            pass
+                        if not bucket:
+                            self._idle_by_key.pop(old_key, None)
+                    evicted.append(old_proc)
+                    self.workers_evicted += 1
+        for p in evicted:
+            self._graceful_close_worker(p)
+
+    def close_solver(self, solver_id: str) -> int:
+        """Immediately shut down all idle workers belonging to `solver_id`."""
+        to_close: list[subprocess.Popen[str]] = []
+        with self._lock:
+            for p, pkey in list(self._idle_lru.items()):
+                if pkey[0] == solver_id:
+                    self._idle_lru.pop(p, None)
+                    bucket = self._idle_by_key.get(pkey)
+                    if bucket:
+                        try:
+                            bucket.remove(p)
+                        except ValueError:
+                            pass
+                        if not bucket:
+                            self._idle_by_key.pop(pkey, None)
+                    to_close.append(p)
+            self.workers_closed_by_solver += len(to_close)
+        for p in to_close:
+            self._graceful_close_worker(p)
+        return len(to_close)
 
     def run_task(
         self,
@@ -911,18 +1393,27 @@ class PersistentWorkerPool:
         core_key = tuple(sorted(pinned_cores)) if pinned_cores else ()
         pool_key = (solver_id, core_key, max(1, threads))
         proc: subprocess.Popen[str] | None = None
+        dead_procs: list[subprocess.Popen[str]] = []
 
         with self._lock:
-            bucket = self._idle.get(pool_key)
+            bucket = self._idle_by_key.get(pool_key)
             while bucket:
                 cand = bucket.pop()
+                self._idle_lru.pop(cand, None)
                 if cand.poll() is None:
                     proc = cand
                     break
                 self._all.discard(cand)
+                dead_procs.append(cand)
+            if bucket is not None and not bucket:
+                self._idle_by_key.pop(pool_key, None)
+
+        for dp in dead_procs:
+            self._unlink_stderr(dp)
 
         if proc is None:
             proc = self._spawn_worker(
+                solver_id=solver_id,
                 solver_cmd=solver_cmd,
                 threads=threads,
                 budget_ms=budget_ms,
@@ -938,7 +1429,7 @@ class PersistentWorkerPool:
             proc.stdin.flush()
             reply_line = proc.stdout.readline()
             if not reply_line:
-                err_tail = (proc.stderr.read() if proc.stderr else "").strip().splitlines()[-4:]
+                err_tail = self._read_stderr_tail(proc, max_lines=4)
                 self._kill_worker(proc)
                 return (False, f"worker-loop EOF: {' | '.join(err_tail)}")
             reply = json.loads(reply_line)
@@ -947,14 +1438,13 @@ class PersistentWorkerPool:
                 # Keep worker process alive only if runner itself is still alive; runner already
                 # killed & cleared its child adapter on error.
                 if proc.poll() is None:
-                    with self._lock:
-                        self._idle.setdefault(pool_key, []).append(proc)
+                    self._return_to_idle(pool_key, proc)
                 else:
                     self._kill_worker(proc)
                 return (False, err_msg)
             with self._lock:
                 self.tasks_served += 1
-                self._idle.setdefault(pool_key, []).append(proc)
+            self._return_to_idle(pool_key, proc)
             return (True, "worker-loop")
         except Exception as exc:
             self._kill_worker(proc)
@@ -963,21 +1453,8 @@ class PersistentWorkerPool:
     def close_all(self) -> None:
         with self._lock:
             procs = list(self._all)
-            self._idle.clear()
+            self._idle_lru.clear()
+            self._idle_by_key.clear()
             self._all.clear()
         for proc in procs:
-            try:
-                if proc.poll() is None and proc.stdin is not None:
-                    proc.stdin.write('{"kind":"shutdown"}\n')
-                    proc.stdin.flush()
-                    if proc.stdout is not None:
-                        proc.stdout.readline()
-                    proc.wait(timeout=3.0)
-            except Exception:
-                pass
-            if proc.poll() is None:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=2.0)
-                except Exception:
-                    pass
+            self._graceful_close_worker(proc)

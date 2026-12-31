@@ -28,6 +28,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bench_scheduler import (  # noqa: E402
+    DEFAULT_INTERACTIVE_RAM_GIB,
+    DEFAULT_RAPHAEL_BACKLOAD_MEMORY_LIMIT_MIB,
+    DEFAULT_RAPHAEL_OPTIMAL_MEMORY_LIMIT_MIB,
+    CorePoolAllocator,
+    HostCpuTopology,
+    default_safe_max_cores,
+    format_core_list,
+    pin_self_to_cores,
+)
+
 BASE = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
 RUNNER = BASE / "runner/target/release/bench-runner"
 MISSION_DATASET = BASE / "dataset/cosmic_missions_7x.json"
@@ -78,24 +90,11 @@ def load_mission_metadata() -> tuple[list[str], list[str]]:
 
 
 def default_max_cores() -> int:
-    return max(1, min(os.cpu_count() or 4, 24))
+    return default_safe_max_cores()
 
 
 def detect_host_ram_gib() -> float:
-    meminfo = Path("/proc/meminfo")
-    if meminfo.is_file():
-        vals_kb: dict[str, int] = {}
-        try:
-            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
-                parts = line.split()
-                if len(parts) >= 2 and parts[0].rstrip(":") in ("MemAvailable", "MemTotal"):
-                    vals_kb[parts[0].rstrip(":")] = int(parts[1])
-        except OSError:
-            pass
-        kb = vals_kb.get("MemAvailable") or vals_kb.get("MemTotal")
-        if kb and kb > 0:
-            return round(kb / (1024.0 * 1024.0), 2)
-    return 16.0
+    return DEFAULT_INTERACTIVE_RAM_GIB
 
 
 def qpath(rel: str) -> str:
@@ -134,8 +133,10 @@ def build_cosmic_solver_catalog(
         raphael_backload_mib = max(256, raphael_memory_limit_mib)
         raphael_optimal_mib = max(256, raphael_memory_limit_mib)
     else:
-        raphael_backload_mib = min(6144, max(1024, int(max_ram_gib * 1024 * 0.35)))
-        raphael_optimal_mib = min(8192, max(1024, int(max_ram_gib * 1024 * 0.50)))
+        # Fixed canonical memory limits decoupled from --max-ram-gib so interactive (14 GiB)
+        # and overnight (20 GiB) runs share identical L3 & macro_solve cache keys.
+        raphael_backload_mib = DEFAULT_RAPHAEL_BACKLOAD_MEMORY_LIMIT_MIB
+        raphael_optimal_mib = DEFAULT_RAPHAEL_OPTIMAL_MEMORY_LIMIT_MIB
 
     specs = [
         # Wave A: Fast & low-RAM solvers
@@ -199,7 +200,7 @@ def build_cosmic_solver_catalog(
             macro_budget_ms=20000,
             threads=raphael_threads,
             isolate_per_mission=True,
-            est_ram_gib=max(1.5, raphael_backload_mib / 1024.0),
+            est_ram_gib=min(3.8, max(1.5, raphael_backload_mib / 1024.0)),
         ),
         SolverSpec(
             solver_id="craftimizer-macro",
@@ -211,7 +212,7 @@ def build_cosmic_solver_catalog(
             wave="B1",
             macro_budget_ms=15000,
             threads=craftimizer_macro_threads,
-            isolate_per_mission=True,
+            isolate_per_mission=False,
             est_ram_gib=0.50,
         ),
         # Wave B2: Raphael Exact Optimal solo (zero RAM contention)
@@ -226,7 +227,7 @@ def build_cosmic_solver_catalog(
             macro_budget_ms=20000,
             threads=raphael_threads,
             isolate_per_mission=True,
-            est_ram_gib=max(2.0, raphael_optimal_mib / 1024.0),
+            est_ram_gib=min(4.0, max(2.0, raphael_optimal_mib / 1024.0)),
         ),
         # Wave C1: Low-RAM search solvers (pair 1)
         SolverSpec(
@@ -365,6 +366,8 @@ def build_runner_cmd(
     max_steps: int,
     env_salt: int,
     orb_model: str,
+    pin_cores: list[int] | None = None,
+    runner_pin_cores: list[int] | None = None,
 ) -> list[str]:
     s = job.spec
     cmd = [
@@ -412,6 +415,10 @@ def build_runner_cmd(
         cmd.append("--isolate-per-recipe")
     if job.only_missions:
         cmd.extend(["--only-missions", ",".join(job.only_missions)])
+    if pin_cores:
+        cmd.extend(["--pin-cores", format_core_list(pin_cores)])
+    if runner_pin_cores:
+        cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
     return cmd
 
 
@@ -468,46 +475,75 @@ def execute_job(
     orb_model: str,
     force: bool,
     dry_run: bool,
+    core_pool: CorePoolAllocator | None = None,
+    no_pin: bool = False,
 ) -> tuple[str, str]:
     if job.out_path.exists() and not force:
         return job.job_key, f"[SKIP] {job.job_key} -> {job.out_path}"
 
-    cmd = build_runner_cmd(
-        job,
-        episodes=episodes,
-        max_steps=max_steps,
-        env_salt=env_salt,
-        orb_model=orb_model,
+    ctrl_cores = (
+        core_pool.control_logical_cpus
+        if (core_pool is not None and not no_pin and core_pool.control_logical_cpus)
+        else None
     )
     if dry_run:
+        cmd = build_runner_cmd(
+            job,
+            episodes=episodes,
+            max_steps=max_steps,
+            env_salt=env_salt,
+            orb_model=orb_model,
+            runner_pin_cores=ctrl_cores,
+        )
         return job.job_key, f"[DRY-RUN] {job.job_key} -> {job.out_path}\n  cmd: {' '.join(shlex.quote(c) for c in cmd)}"
 
-    log_dir.mkdir(parents=True, exist_ok=True)
-    safe_key = job.job_key.replace("/", "__")
-    log_path = log_dir / f"{safe_key}.log"
-    t0 = time.monotonic()
-    with log_path.open("w", encoding="utf-8") as logf:
-        proc = subprocess.run(cmd, stdout=logf, stderr=subprocess.STDOUT)
-    dt = time.monotonic() - t0
-    if proc.returncode != 0:
-        tail = ""
-        try:
-            tail_lines = log_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-10:]
-            tail = "\n".join(tail_lines)
-        except OSError:
-            pass
-        raise RuntimeError(
-            f"{job.job_key} failed (rc={proc.returncode}) after {dt:.1f}s; log={log_path}\n{tail}"
+    allocated: list[int] | None = None
+    if core_pool is not None:
+        while allocated is None:
+            allocated = core_pool.try_allocate(job.spec.threads)
+            if allocated is None:
+                time.sleep(0.05)
+
+    try:
+        cmd = build_runner_cmd(
+            job,
+            episodes=episodes,
+            max_steps=max_steps,
+            env_salt=env_salt,
+            orb_model=orb_model,
+            pin_cores=None if no_pin else allocated,
+            runner_pin_cores=ctrl_cores,
         )
+        log_dir.mkdir(parents=True, exist_ok=True)
+        safe_key = job.job_key.replace("/", "__")
+        log_path = log_dir / f"{safe_key}.log"
+        t0 = time.monotonic()
+        with log_path.open("w", encoding="utf-8") as logf:
+            proc = subprocess.run(cmd, stdout=logf, stderr=subprocess.STDOUT)
+        dt = time.monotonic() - t0
+        if proc.returncode != 0:
+            tail = ""
+            try:
+                tail_lines = log_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-10:]
+                tail = "\n".join(tail_lines)
+            except OSError:
+                pass
+            raise RuntimeError(
+                f"{job.job_key} failed (rc={proc.returncode}) after {dt:.1f}s; log={log_path}\n{tail}"
+            )
+    finally:
+        if core_pool is not None and allocated is not None:
+            core_pool.release(allocated)
 
     rep = json.loads(job.out_path.read_text(encoding="utf-8"))
     ov = rep["summary"]["overall"]
+    pin_tag = f" | cores={format_core_list(allocated)}" if (allocated and not no_pin) else ""
     msg = (
         f"[DONE] {job.job_key} in {dt:.1f}s | sup={ov['supported_count']}/{ov['mission_count']} "
         f"| comp={ov['mean_mission_completion_rate'] * 100:.1f}% "
         f"| maxq={ov['mean_max_quality_crafts']:.2f} "
         f"| rt_maxq={ov['mean_realtime_adjusted_max_quality_crafts']:.2f} "
-        f"| rss={ov['max_peak_rss_mib']:.1f}MiB"
+        f"| rss={ov['max_peak_rss_mib']:.1f}MiB{pin_tag}"
     )
     return job.job_key, msg
 
@@ -544,8 +580,16 @@ def main() -> int:
     ap.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS, help="Max steps per craft safety guard (default: 250)")
     ap.add_argument("--env-salt", default=f"0x{DEFAULT_ENV_SALT:016x}", help="Environment RNG salt (decimal or 0x hex)")
     ap.add_argument("--orb-model", default="dataset", choices=("dataset", "community"), help="Orb condition model override (default: dataset)")
-    ap.add_argument("--max-cores", type=int, default=default_max_cores(), help="Max logical CPU cores to use")
+    ap.add_argument("--max-cores", type=int, default=default_max_cores(), help="Max exclusive physical CPU cores (no SMT)")
     ap.add_argument("--max-ram-gib", type=float, default=detect_host_ram_gib(), help="Max RAM budget in GiB")
+    ap.add_argument(
+        "--homogeneous-ccd",
+        type=int,
+        default=None,
+        choices=(0, 1),
+        help="Restrict all pinned workers to a single CCD (0 or 1) for strict timing parity.",
+    )
+    ap.add_argument("--no-pin", action="store_true", help="Disable L2 child --pin-cores / --runner-pin-cores pinning")
     ap.add_argument("--raphael-memory-limit-mib", type=int, default=None, help="Explicit memory limit MiB for Raphael-RS")
     ap.add_argument("--out-dir", type=Path, default=BASE / "results/cosmic_mission", help="Output root directory")
     ap.add_argument("--force", action="store_true", help="Re-run jobs even if output JSON already exists")
@@ -629,11 +673,21 @@ def main() -> int:
 
     check_executables(all_jobs, dry_run=args.dry_run)
 
+    topo = HostCpuTopology.detect()
+    core_pool = CorePoolAllocator(
+        max_cores=max(1, args.max_cores),
+        topo=topo,
+        homogeneous_ccd=args.homogeneous_ccd,
+    )
+    if not args.no_pin and not args.dry_run and core_pool.control_logical_cpus:
+        pin_self_to_cores(core_pool.control_logical_cpus)
+
     print(
         f"Cosmic Mission Suite Plan: {len(all_jobs)} job(s) | "
         f"solvers={len(selected_ids)} | profiles={profiles} | timings={timings} | policies={policies}"
         f"{' + chain_ablation(cap_first,cap_second)' if args.chain_ablation else ''} | "
-        f"episodes={args.episodes} | orb={args.orb_model} | max_cores={args.max_cores} | max_ram={args.max_ram_gib:.1f}GiB",
+        f"episodes={args.episodes} | orb={args.orb_model} | "
+        f"L2_cores={core_pool.managed_cores} (control={core_pool.control_cores}) | max_ram={args.max_ram_gib:.1f}GiB",
         flush=True,
     )
 
@@ -645,7 +699,7 @@ def main() -> int:
         wjobs = jobs_by_wave[wave]
         if not wjobs:
             continue
-        workers = wave_concurrency(wave, wjobs, max(1, args.max_cores), max(1.0, args.max_ram_gib))
+        workers = wave_concurrency(wave, wjobs, max(1, core_pool.capacity), max(1.0, args.max_ram_gib))
         print(f"\n=== Wave {wave}: {len(wjobs)} job(s), concurrency={workers} ===", flush=True)
         if args.dry_run or workers == 1:
             for job in wjobs:
@@ -659,6 +713,8 @@ def main() -> int:
                         orb_model=args.orb_model,
                         force=args.force,
                         dry_run=args.dry_run,
+                        core_pool=core_pool,
+                        no_pin=args.no_pin,
                     )
                     print(line, flush=True)
                 except Exception as exc:
@@ -677,6 +733,8 @@ def main() -> int:
                         orb_model=args.orb_model,
                         force=args.force,
                         dry_run=args.dry_run,
+                        core_pool=core_pool,
+                        no_pin=args.no_pin,
                     ): job
                     for job in wjobs
                 }

@@ -9,9 +9,11 @@ use std::time::Instant;
 
 use crate::client::SolverClient;
 use crate::dataset::DatasetFile;
-use crate::evaluator::{RunConfig, run_benchmark_with_persistent_client};
+use crate::evaluator::{RunConfig, run_benchmark_with_persistent_client_and_reuse};
 use crate::mission::dataset::MissionDatasetFile;
-use crate::mission::sweep::{CosmicSweepConfig, run_cosmic_sweep_with_persistent_client};
+use crate::mission::sweep::{
+    CosmicSweepConfig, run_cosmic_sweep_with_persistent_client_and_meta,
+};
 use crate::sim::OrbModelOverride;
 
 /// Startup configuration for `bench-runner --mode worker-loop`.
@@ -67,6 +69,10 @@ enum WorkerTask {
         macro_timeout_grace_ms: Option<u64>,
         #[serde(default)]
         duty_charge_cap: Option<u8>,
+        #[serde(default)]
+        reuse_macro_from: Option<PathBuf>,
+        #[serde(default)]
+        reused_macro_meta: Option<PathBuf>,
         out: PathBuf,
     },
     SweepCase {
@@ -101,6 +107,8 @@ enum WorkerTask {
         macro_timeout_grace_ms: Option<u64>,
         #[serde(default)]
         reuse_macro_from: Option<PathBuf>,
+        #[serde(default)]
+        reused_macro_meta: Option<PathBuf>,
         out: PathBuf,
     },
     Shutdown,
@@ -135,8 +143,12 @@ fn write_atomic_json<T: Serialize>(out: &PathBuf, value: &T) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     let tmp = out.with_extension(format!("json.tmp.{}", std::process::id()));
-    let json = serde_json::to_string_pretty(value)?;
-    fs::write(&tmp, json)?;
+    {
+        let file = fs::File::create(&tmp)?;
+        let mut writer = io::BufWriter::new(file);
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+    }
     fs::rename(&tmp, out)?;
     Ok(())
 }
@@ -209,6 +221,8 @@ pub fn run_worker_loop(cfg: &WorkerLoopConfig) -> Result<()> {
                 step_timeout_grace_ms,
                 macro_timeout_grace_ms,
                 duty_charge_cap,
+                reuse_macro_from,
+                reused_macro_meta,
                 out,
             } => {
                 let res = (|| -> Result<()> {
@@ -257,11 +271,13 @@ pub fn run_worker_loop(cfg: &WorkerLoopConfig) -> Result<()> {
                         pin_cores: cfg.pin_cores.clone(),
                         episode_range: ep_rng,
                     };
-                    let report = run_benchmark_with_persistent_client(
+                    let report = run_benchmark_with_persistent_client_and_reuse(
                         &run_cfg,
                         ds,
                         &mut persistent_client,
                         true,
+                        reuse_macro_from.as_deref(),
+                        reused_macro_meta.as_deref(),
                     )?;
                     write_atomic_json(&out, &report)?;
                     Ok(())
@@ -309,6 +325,7 @@ pub fn run_worker_loop(cfg: &WorkerLoopConfig) -> Result<()> {
                 step_timeout_grace_ms,
                 macro_timeout_grace_ms,
                 reuse_macro_from,
+                reused_macro_meta,
                 out,
             } => {
                 let res = (|| -> Result<()> {
@@ -350,11 +367,12 @@ pub fn run_worker_loop(cfg: &WorkerLoopConfig) -> Result<()> {
                         pin_cores: cfg.pin_cores.clone(),
                         reuse_macro_from,
                     };
-                    let report = run_cosmic_sweep_with_persistent_client(
+                    let report = run_cosmic_sweep_with_persistent_client_and_meta(
                         &sw_cfg,
                         ds,
                         &mut persistent_client,
                         true,
+                        reused_macro_meta.as_deref(),
                     )?;
                     write_atomic_json(&out, &report)?;
                     Ok(())

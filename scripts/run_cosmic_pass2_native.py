@@ -524,6 +524,12 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--no-cache", action="store_true", help="Disable L3 cosmic_pass2_chunk cache.")
     p.add_argument(
+        "--prune-cache-days",
+        type=float,
+        default=None,
+        help="Delete cached files older than N days before running.",
+    )
+    p.add_argument(
         "--max-cores",
         type=int,
         default=default_safe_max_cores(topo),
@@ -544,6 +550,30 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--force", action="store_true", help="Re-run even if target JSON or L3 cache already exists")
     p.add_argument("--dry-run", action="store_true", help="Print planned Pass 2 units without executing")
     return p.parse_args()
+
+
+def estimate_pass2_mission_weight(mission: dict[str, Any]) -> float:
+    """Calibrated per-episode runtime weight by mission structure (zero mission-ID hardcoding).
+
+    Dual-craft chains (`fixed_chain`: intermediate + final, e.g. U1065/U31 with 2 supply boxes
+    or U586/U1067 with 1 box) execute 2-4 crafts per episode and were previously underestimated
+    by 12.8x under the flat 0.055 weight.
+    """
+    mtype = str(mission.get("mission_type") or "")
+    n_recipes = max(1, len(mission.get("recipes") or []))
+    min_supply = min(
+        (int(s.get("initial_qty") or 1) for s in (mission.get("supply_items") or [])),
+        default=1,
+    )
+    if mtype == "score_timed_3stage":
+        return 1.25
+    if mtype == "fixed_chain":
+        return 0.65 if min_supply >= 2 else 0.35
+    if mtype == "limited_multi_score":
+        return 0.32 if min_supply >= 2 else 0.18
+    if mtype == "fixed_multi":
+        return 0.16
+    return 0.25 * n_recipes
 
 
 def _select_missions(ds: dict[str, Any], only_missions: list[str] | None) -> list[dict[str, Any]]:
@@ -650,8 +680,11 @@ def main() -> int:
         homogeneous_ccd=0 if args.homogeneous_ccd else None,
     )
     cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    if args.prune_cache_days is not None:
+        removed = cache.prune_older_than_days(args.prune_cache_days)
+        print(f"[Pass2 Native] pruned {removed} cache file(s) older than {args.prune_cache_days} days", flush=True)
     hasher = ContentHasher(BASE)
-    runner_sha = hasher.sha256_file(RUNNER) if RUNNER.is_file() else "dry-run-no-runner"
+    runner_sha = hasher.sim_fingerprint(RUNNER)
     solver_fps = {sid: hasher.fingerprint_solver_cmd(catalog[sid].solver_cmd) for sid in selected_ids}
 
     print(
@@ -728,7 +761,7 @@ def main() -> int:
 
                         ep_cnt = rng[1] - rng[0]
                         is_ranged = len(ranges) > 1
-                        weight = 0.20 if is_timed3 else 0.055
+                        weight = estimate_pass2_mission_weight(m)
                         units.append(
                             WorkUnit(
                                 unit_id=f"{gkey}#U{m['mission_id']}[{rng[0]}..{rng[1]}]",
@@ -773,7 +806,7 @@ def main() -> int:
     )
 
     if args.dry_run:
-        for u in sorted(units, key=lambda x: -x.est_wall_s)[:40]:
+        for u in sorted(units, key=LptScheduler.sort_key)[:40]:
             print(
                 f"  - {u.unit_id:64s} (cores={u.req_cores}, ram={u.est_ram_gib:.2f}GiB, est={u.est_wall_s:.1f}s)"
             )

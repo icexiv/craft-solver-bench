@@ -150,25 +150,26 @@
 
 ### 3.1 L2 物理核独占绑定与 30 秒校准门禁
 
-- **禁用 SMT 超线程**：`HostCpuTopology` 读取 `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list` 与 L3 `shared_cpu_list`，仅纳入物理核并按 CCD 分组。
-- **控制面隔离与非对称物理核池**：在 16 核双 CCD 宿主机（`CCD0 = [0..7]`、`CCD1 = [8..15]`）上，`CorePoolAllocator` 支持：
-  - `12P`（默认保守）：`CCD0 = [2..7]`、`CCD1 = [8..13]`，控制核 `[0, 1, 14, 15]`；
-  - `14P`（交互非对称 `6+8`）：`CCD0 = [2..7]`、`CCD1 = [8..15]`，控制核 `[0, 1]`（同 CCD0，满载 `7×2T` 或 `3×4T + 2×1T`）；
-  - `15P`（过夜非对称 `7+8`）：`CCD0 = [1..7]`、`CCD1 = [8..15]`，控制核 `[0]`（核心 `0` 永不分配给限时求解器）；
-  - `16P`（确定性吞吐池 `8+8`）：`CCD0 = [0..7]`、`CCD1 = [8..15]`，仅用于无壁钟依赖的确定性求解器。
-  Python 编排脚本通过 `pin_self_to_cores()` 与 `bench-runner --runner-pin-cores` 将自身及监控/管道线程固定在控制核及其 SMT 兄弟上，与求解器物理核及 SMT 兄弟 100% 物理互斥。
-- **同 CCD 原子与双端防碎片分配**：`4T`/`2T` 优先在 `CCD1` 左端对齐分配，`1T` 优先消耗 `CCD0` 奇数孤核并从右端逆序填充，避免切碎 `CCD1` 的 8 核连续块；通过 `bench-runner --pin-cores` 在 `pre_exec` 阶段仅对求解器子进程树调用 `sched_setaffinity`。
+- **禁用 SMT 超线程与 `prefcore` 控制核选址**：`HostCpuTopology` 读取 `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list`、L3 `shared_cpu_list` 以及 `cpufreq/amd_pstate_prefcore_ranking`（或 `acpi_cppc/highest_perf`），仅纳入物理核并按 CCD 分组。当内核提供 `prefcore` 体质排名时，`CorePoolAllocator` 优先挑选排名最低的物理核作为 `control_cores`，把高体质核（如 Ryzen 9 9950X3D2 的 `cpu1=236`）保留给求解器池；在 `14P`/`15P` 非对称预算下将控制核集中在同 CCD 最低排名核，保证另一 CCD 保持完整 8 核 `4T/2T` 对齐；缺少 `prefcore` 节点时回退默认核心顺序：
+  - `12P`（默认保守）：双 CCD 对称 `6+6`（含 `prefcore` 时每 CCD 剔除排名最低的 2 核作控制核，无 `prefcore` 时保留 `[0, 1, 14, 15]`）；
+  - `14P`（交互非对称 `8+6` / `6+8`）：完整 8 核 CCD + 6 核 CCD，同 CCD 预留 2 颗最低排名控制核；
+  - `15P`（过夜非对称 `8+7` / `7+8`）：完整 8 核 CCD + 7 核 CCD，预留 1 颗全局最低排名控制核；
+  - `16P`（确定性吞吐池 `8+8`）：全 16 物理核分配给求解器，仅用于无壁钟依赖的确定性求解器。
+  Python 编排脚本（含单炉、宇宙扫测、宇宙全任务与 Pass 2 原生套件）通过 `pin_self_to_cores()` 与 `bench-runner --runner-pin-cores` 将自身及监控/管道线程固定在控制核及其 SMT 兄弟上，与求解器物理核及 SMT 兄弟 100% 物理互斥。
+- **同 CCD 原子与双端防碎片分配**：`4T`/`2T` 优先在可用核数最多的 CCD（如完整 8 核 CCD）左端对齐分配，`1T` 优先消耗奇数或核数较少 CCD 的孤核并从右端逆序填充，避免切碎完整 8 核连续块；通过 `bench-runner --pin-cores` 在 `pre_exec` 阶段仅对求解器子进程树调用 `sched_setaffinity`。
 - **单向退化校准门禁**：`scripts/calibrate_core_pinning.py`（默认 `episodes = 8`）在 `dt_7_55_aqueduct_5star` 上对代表性求解器（`icexiv-sh-det-50ms`、`craftimizer-step-50ms`、`craftzero-v2-512`）执行 CCD0 单槽、CCD1 单槽与满载并发三阶段探测，以单向退化口径校验 `drift(step_ms_p50) < +2.0%`、`drift(step_ms_p95) < +5.0%` 与 `drift(iterations) > -2.0%`（读取 `RecipeResult.iterations`）。
 
-### 3.2 L1 LPT 调度与 L3 Case 级内容哈希增量缓存
+### 3.2 L1 宽度优先 LPT 调度、模拟核心指纹与持久化 `macro_solve` 缓存
 
-- **L1 全局 LPT 调度**：`LptScheduler` 按预估耗时降序（优先消化长尾重负载任务，如在线重搜索 case 与 `Raphael-RS` 独占内存测量任务）在 `(CorePoolAllocator, max_ram_gib)` 双约束下动态派发，无僵硬的 Wave 全局栅栏；对 `raphael-optimal` 等大内存求解器使用 `exclusive_rss = True` 单独运行，避免峰值内存采样互相干扰。
-- **L3 内容哈希增量缓存**：宇宙扫测按单个 `(profile, solver_id, case_key)` 计算 SHA-256 指纹，缓存于 `results/.case_cache/<suite_kind>/<solver_id>/<hash[0..2]>/<hash>.json`（临时文件 + `os.replace` 原子写入，支持 `--prune-cache-days` 清理）。指纹完整纳入：
-  - `cache_format`、`suite_kind`、`runner_bin_sha256`
-  - `solver_id`、`solver_cmd_args`（规范化参数）、`adapter_tree_sha256`（编译二进制直接哈希，脚本/.NET/Python 哈希适配器目录 + 对应上游源码树 + `solvers/manifest.json`）、`model_weights_sha256`
-  - `solver_args`、`threads`、`budget_ms`、`macro_budget_ms`、`max_sims`、`isolate_per_case`、`force_specialist`、`condition_model_override`
-  - `dataset_seed_protocol`、`dataset_timing_models`、完整 `case_payload`（配方与工匠属性 + `max_steps`）、`episodes`、`seed`、`env_salt`、`orb_model_override`、`duty_charge_cap`
-  - 上述任一维度变化均自动失效，确保复现结果与全新重跑完全一致。
+- **L1 宽度优先 LPT 调度与 `t = 0` 独占优先**：`LptScheduler` 在 `(CorePoolAllocator, max_ram_gib)` 双约束下按 `(exclusive_rss 置首, -req_cores 宽度优先, -est_wall_s, -est_ram_gib)` 全局动态派发，无僵硬 Wave 栅栏：
+  - `exclusive_rss = True` 任务（如单炉 `raphael-optimal` 或宇宙扫测规范校准档 `--calibrate-rss-profile pen_fp_sp_150`）在 `t = 0` 空池时立即独占启动，避免尾部饿死与双次排空；
+  - `4T`/`2T` 宽任务优先于 `1T` 派发，使 `12P (6+6)` 与 `15P (7+8)` 下宽任务始终有充足的 `1T`/`2T` 任务填充残余核心，消除尾部核碎片；
+  - 重步进任务采用蛇形 2-case / 细粒度分片，防止高耗时用例集中打包形成单块长尾。
+- **L3 内容哈希增量缓存与模拟核心指纹**：各套件按单用例/分片计算 SHA-256 指纹，缓存于 `results/.case_cache/<suite_kind>/<solver_id>/<hash[0..2]>/<hash>.json`（临时文件 + `os.replace` 原子写入，全部主套件均支持 `--prune-cache-days` 清理）。
+  - **模拟核心指纹（`bench-runner --sim-fingerprint`）**：由 `runner/build.rs` 在编译期对模拟核心源码树（`runner/src/sim/**`、`runner/src/rng.rs`、`runner/src/mission/{dataset,scoring,rng}.rs`）计算 SHA-256 并嵌入二进制；`ContentHasher` 将该指纹写入 `runner_bin_sha256` 键，确保修改监控、DP、协议日志或 `worker-loop` 等非模拟逻辑时不会击穿既有 L3 缓存。
+  - **固定宏求解器默认内存上限**：`raphael-optimal` 默认 `6144 MiB`、`raphael-backload` 默认 `5120 MiB`（支持 `--raphael-memory-limit-mib` 显式覆盖），与 `--max-ram-gib` 解耦，交互档（`14 GiB`）与过夜档（`20 GiB`）完全共享缓存键。
+  - 其余哈希维度完整纳入 `cache_format`、`suite_kind`、`solver_id`、`solver_cmd_args`、`adapter_tree_sha256`、`model_weights_sha256`、`solver_args`、`threads`、`budget_ms`、`macro_budget_ms`、`max_sims`、`isolate_per_case`、`force_specialist`、`condition_model_override`、`dataset_seed_protocol`、`dataset_timing_models`、完整 `case_payload`（含 `max_steps`）、`episodes`、`seed`、`env_salt`、`orb_model_override` 与 `duty_charge_cap`。
+- **独立持久化 `macro_solve` 缓存**：静态宏求解输出独立落盘于 `results/.case_cache/macro_solve/<solver_id>/<hash>.json`，键仅含 `(solver_fp, macro_budget_ms, threads, max_steps, seed, recipe_core_params, crafter_stats[按 macro_reads_good_bonus 决定是否含 splendorous_good_bonus], effective_ssh, effective_mm)`，与 `episodes`、`env_salt`、`orb_model_override` 及 `1.75×` 开关解耦。单炉套件（`--suite community`）与宇宙扫测命中后，通过 `bench-runner --reuse-macro-from` + `--reused-macro-meta` 在纯 Rust `SimEngine` 中跳过适配器冷启直接完成全量随机局回放。
 
 ### 3.3 等价去重与零偏差调度加速
 
@@ -181,15 +182,15 @@
    - `run_cosmic_sweep_suite.py` 在调度前通过 `bench-runner --probe-hello` 向各适配器实时握手读取规范化 `hello.capabilities`（绝不按求解器名称硬编码特判；缺省字段按最保守全支持处理）：
      - `supports_stellar_steady_hand == false` 或 `supports_material_miracle == "none"`：对应限定技能仅执行 `c = 0`，完成后克隆到 `c > 0`（更新 `case_key`/`charge_cap` 且不重复计入 CPU 核时）。
      - `mode == "macro"` 且 `macro_reads_good_bonus == false`（如 `raphael-optimal`、`raphael-backload`、`craftimizer-macro`）：配对的 `150` / `175` 档位（除 `splendorous_good_bonus` 外其余工匠属性完全一致）仅求解最小独立宏集合，随后通过 `bench-runner --reuse-macro-from` 在 Rust `SimEngine` 中按各自真实档位（含 1.75× 高品质倍率）完整回放全部局。
-     - `supports_material_miracle == "bool_only"`（如 `craftzero` 仅在 `material_miracle_left == 0` 时读取 `material_miracle_charges > 0`）：按 `c` 升序动态链式执行，仅当 `c = k`（`k >= 1`）全部局均未出现 `(mm_left == 0 && mm_charges == 0)`（即 runner 统计的 `mm_idle_exhausted_episodes == 0`）时，才克隆跳过 `c > k`。
+     - `supports_material_miracle == "bool_only"`（如 `craftzero` 仅在 `material_miracle_left == 0` 时读取 `material_miracle_charges > 0`）：仅对 `c_max >= 2` 且全量预估并行墙钟 `>= 3 ×` 链关键路径时启用升序动态链（链头高优先级 `+1000s`），当 `c = k`（`k >= 1`）观察到 `mm_idle_exhausted_episodes == 0` 时克隆跳过 `c > k`；对 `c_max = 1` 配方及小规模测试自动退化为全并行打包。
      - **不对 `raphael-*` 做降序 `c` 跳过**：实证发现高充能 `c` 下分支搜索可能触及内存上限而低充能 `c` 反而可求得更优解，因此对声明 `supports_stellar_steady_hand: true` 的宏求解器始终逐档独立求解全部 `c = 0..=C_max`。
    - **一键无跳过复现命令**：传入 `--no-capability-dedup` 即可关闭全部声明式能力去重、全量运行每一个 `(profile, recipe, c)` 用例：
      ```bash
      python3 scripts/run_cosmic_sweep_suite.py --profile-set full16 --no-capability-dedup --no-cache
      ```
-3. **细粒度局级/任务级分片与 `.NET`/Python 常驻 Worker 池**：
+3. **细粒度局级/任务级分片与通用常驻 Worker 池**：
    - `bench-runner --episode-range <start..end>` 按全局局号派生完全一致的随机种子；单炉套件将 11 道 200 局高难按 `4 × 50` 局切块并合并原始步延迟数组以精确重建跨块 `p50`/`p95`；宇宙第 2 回按任务拆块并将 3 个三阶段限时重任务（`U1395`/`U1396`/`U1397`）按 `2 × 15` 局切分合并，全部统一接入 `LptScheduler` 与 L3 `CaseCache`。
-   - 对冷启动与 Tiered JIT 抖动显著的 `.NET` 与 `Python+.NET` 适配器（`craftimizer-*`、`sirencraft-2ply`、`artisan-*`、`ruri-cs-search`），调度器通过 `bench-runner --mode worker-loop` 复用同槽位常驻进程，任务间对子进程树写入 `/proc/<pid>/clear_refs = 5` 重置内核 `VmHWM`（出错自动 `kill_tree` 重启隔离）；高内存宏求解器（`raphael-*`、`bestcraft-dp`）保持每案进程级隔离。传入 `--no-worker-pool` 可回退单次拉起模式。
+   - **通用属性驱动常驻池（零求解器名白名单）**：对未声明每案隔离（`isolate_per_unit == False`）、低/中内存（`est_ram_gib <= 1.0 GiB`）且存在多于 1 个 `WorkUnit` 的求解器，调度器自动通过 `bench-runner --mode worker-loop` 复用同槽位常驻进程（涵盖 `.NET`、`Python+.NET`、`craftzero-v2` 与 `icexiv` 等多块求解器）。任务间对子进程树写入 `/proc/<pid>/clear_refs = 5` 重置内核 `VmHWM`，出错自动 `kill_tree` 隔离重启；worker stderr 重定向至独立临时日志文件消除 64 KiB 管道阻塞风险；任一求解器剩余任务归零即触发 `close_solver()` 释放其全部空闲进程，同时对全局空闲进程数实施 LRU 上限驱逐以控制物理内存驻留。高内存隔离求解器（`raphael-*`、`bestcraft-dp`）保持每案进程级隔离。传入 `--no-worker-pool` 可回退单次拉起模式。
 
 ### 3.4 异常熔断与客观中立原则
 

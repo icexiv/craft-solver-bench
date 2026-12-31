@@ -29,7 +29,7 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -108,14 +108,19 @@ from bench_scheduler import (  # noqa: E402
     CACHE_FORMAT_VERSION,
     DEFAULT_CACHE_ROOT,
     DEFAULT_INTERACTIVE_RAM_GIB,
+    DEFAULT_RAPHAEL_BACKLOAD_MEMORY_LIMIT_MIB,
+    DEFAULT_RAPHAEL_OPTIMAL_MEMORY_LIMIT_MIB,
     CaseCache,
     ContentHasher,
     CorePoolAllocator,
     HostCpuTopology,
     LptScheduler,
+    MacroSolveCache,
     PersistentWorkerPool,
     WorkUnit,
     default_safe_max_cores,
+    extract_macro_crafter_stats,
+    extract_macro_recipe_core_params,
     format_core_list,
     pin_self_to_cores,
     should_use_persistent_worker,
@@ -167,8 +172,10 @@ def build_solver_catalog(
         raphael_backload_mib = max(256, raphael_memory_limit_mib)
         raphael_optimal_mib = max(256, raphael_memory_limit_mib)
     else:
-        raphael_backload_mib = min(6144, max(1024, int(max_ram_gib * 1024 * 0.35)))
-        raphael_optimal_mib = min(8192, max(1024, int(max_ram_gib * 1024 * 0.50)))
+        # Fixed canonical memory limits decoupled from --max-ram-gib so interactive (14 GiB)
+        # and overnight (20 GiB) runs share identical L3 & macro_solve cache keys.
+        raphael_backload_mib = DEFAULT_RAPHAEL_BACKLOAD_MEMORY_LIMIT_MIB
+        raphael_optimal_mib = DEFAULT_RAPHAEL_OPTIMAL_MEMORY_LIMIT_MIB
 
     specs = [
         # Wave A: Fast & Low-RAM solvers (9)
@@ -277,6 +284,8 @@ def build_solver_catalog(
             macro_budget_ms=15000,
             threads=1,
             isolate_per_recipe=True,
+            n_shards=6,
+            shard_workers=6,
         ),
         SolverSpec(
             solver_id="craftimizer-macro",
@@ -288,7 +297,7 @@ def build_solver_catalog(
             wave="B1",
             macro_budget_ms=15000,
             threads=craftimizer_macro_threads,
-            isolate_per_recipe=True,
+            isolate_per_recipe=False,
         ),
         # Wave B2: Raphael Exact Optimal solo (zero RAM contention)
         SolverSpec(
@@ -378,7 +387,7 @@ def build_solver_catalog(
             n_shards=8,
             shard_workers=8,
         ),
-        # Wave A: CraftZero v2 Pure Net (sims=0, Mode::Pure, 1T, ~20 MiB RSS)
+        # Wave A: CraftZero v2 Pure Net (sims=0, Mode::Pure, 1T, ~20 MiB RSS, ~475s total -> 6 shards)
         SolverSpec(
             solver_id="craftzero-v2-0",
             solver_label="CraftZero v2 (Pure Net)",
@@ -391,6 +400,8 @@ def build_solver_catalog(
             threads=1,
             prepare_timeout_ms=30000,
             step_timeout_grace_ms=5000,
+            n_shards=6,
+            shard_workers=6,
         ),
         # Wave D: CraftZero v2 512 (v8-tablefree-default, 1T, ~30-150 MiB RSS)
         SolverSpec(
@@ -455,6 +466,8 @@ def build_runner_cmd(
     episode_range: tuple[int, int] | None = None,
     pin_cores: list[int] | None = None,
     runner_pin_cores: list[int] | None = None,
+    reuse_macro_from: Path | None = None,
+    reused_macro_meta: Path | None = None,
 ) -> list[str]:
     cmd = [
         str(RUNNER),
@@ -488,6 +501,10 @@ def build_runner_cmd(
         cmd.extend(["--pin-cores", format_core_list(pin_cores)])
     if runner_pin_cores:
         cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
+    if reuse_macro_from is not None:
+        cmd.extend(["--reuse-macro-from", str(reuse_macro_from)])
+    if reused_macro_meta is not None:
+        cmd.extend(["--reused-macro-meta", str(reused_macro_meta)])
     return cmd
 
 
@@ -882,6 +899,102 @@ def compute_single_chunk_cache_hash(
     return CaseCache.compute_hash(key_dict)
 
 
+def compute_single_macro_solve_hash(
+    *,
+    spec: SolverSpec,
+    norm_args: list[str],
+    adapter_sha: str,
+    weights_sha: str | None,
+    recipe: dict[str, Any],
+    profile: str,
+    max_steps: int,
+    macro_reads_good_bonus: bool,
+    seed: int = 42,
+) -> str:
+    """Content hash for persistent `macro_solve` cache in single-craft suites.
+
+    Decoupled from `episodes`, `env_salt`, `orb_model_override`, `runner_bin_sha256`,
+    and `splendorous_good_bonus` (when `macro_reads_good_bonus=False`) so `community`
+    static macro solvers replay in milliseconds with zero re-solve.
+    """
+    profiles_table = DS.get("player_stat_profiles") or {}
+    sp_map = recipe.get("stat_profiles") or {}
+    pkey = sp_map.get(profile, profile)
+    prof_obj = profiles_table.get(pkey) or {}
+    recipe_core = extract_macro_recipe_core_params(recipe)
+    crafter_stats = extract_macro_crafter_stats(
+        prof_obj,
+        include_good_bonus=macro_reads_good_bonus,
+        specialist_required=bool(recipe.get("is_specialist_required", False)),
+    )
+    eff_ssh = int(recipe.get("stellar_steady_hand_charges") or 0)
+    eff_mm = int(recipe.get("material_miracle_charges") or 0)
+    return MacroSolveCache.compute_hash(
+        solver_id=spec.solver_id,
+        norm_args=norm_args,
+        adapter_sha=adapter_sha,
+        weights_sha=weights_sha,
+        macro_budget_ms=spec.macro_budget_ms,
+        threads=spec.threads,
+        recipe_core_params=recipe_core,
+        crafter_stats=crafter_stats,
+        effective_ssh=eff_ssh,
+        effective_mm=eff_mm,
+        max_steps=max_steps,
+        seed=seed,
+    )
+
+
+def make_single_reused_macro_entry(row: dict[str, Any]) -> dict[str, Any]:
+    """Build a `ReusedMacroEntry` payload from a completed single-craft macro `RecipeResult`."""
+    is_timeout = bool(
+        row.get("supported")
+        and not (row.get("macro_actions") or [])
+        and int(row.get("timeout_count") or 0) > 0
+    )
+    return {
+        "supported": bool(row.get("supported")),
+        "unsupported_reason": row.get("unsupported_reason"),
+        "actions": list(row.get("macro_actions") or []),
+        "solve_wall_ms": row.get("solve_wall_ms"),
+        "runner_solve_wall_ms": row.get("runner_solve_wall_ms"),
+        "iterations": row.get("iterations"),
+        "timed_out": True if is_timeout else None,
+        "truncated": True if is_timeout else None,
+        "reason": "timeout" if is_timeout else None,
+        "peak_rss_mib": row.get("peak_rss_mib"),
+    }
+
+
+def probe_single_solver_hello(
+    spec: SolverSpec,
+    *,
+    base_env: dict[str, str],
+    runner_pin_cores: list[int] | None = None,
+) -> dict[str, Any] | None:
+    """Probe live adapter `hello` via `bench-runner --probe-hello` (zero solver_id hardcoding)."""
+    cmd = [
+        str(RUNNER),
+        "--probe-hello",
+        "--solver-cmd",
+        spec.solver_cmd,
+        "--threads",
+        str(max(1, spec.threads)),
+        "--budget-ms",
+        str(spec.budget_ms),
+    ]
+    if runner_pin_cores:
+        cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
+    try:
+        proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True, timeout=60.0)
+        if proc.returncode != 0:
+            return None
+        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        return json.loads(lines[-1]) if lines else None
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None
+
+
 def estimate_single_unit_ram_gib(spec: SolverSpec) -> float:
     sid = spec.solver_id
     if sid == "raphael-optimal":
@@ -895,23 +1008,51 @@ def estimate_single_unit_ram_gib(spec: SolverSpec) -> float:
     return 0.25
 
 
-def estimate_single_chunk_wall_s(spec: SolverSpec, recipe_ids: list[str], ep_count: int) -> float:
+def estimate_single_chunk_wall_s(
+    spec: SolverSpec,
+    recipe_ids: list[str],
+    ep_count: int,
+    *,
+    episodes_normal: int | None = None,
+    episodes_expert: int | None = None,
+) -> float:
     sid = spec.solver_id
     n_r = len(recipe_ids)
-    if sid in ("icexiv-pure-rl", "ruri-g1-onnx", "craftzero-v2-0"):
-        return max(0.5, n_r * ep_count * 0.005)
+    if episodes_normal is not None and episodes_expert is not None:
+        total_eps = sum(
+            episodes_expert if RECIPE_BY_ID[r].get("is_expert") else episodes_normal
+            for r in recipe_ids
+        )
+    else:
+        total_eps = n_r * ep_count
+
+    if sid == "craftzero-v2-0":
+        # Measured 475.2s across 3,220 eps (~0.148 s/ep); previously underestimated 10.6x.
+        return max(1.0, total_eps * 0.148)
+    if sid in ("icexiv-pure-rl", "ruri-g1-onnx"):
+        return max(0.5, total_eps * 0.005)
     if sid == "craftzero-v2-512":
-        return max(2.0, n_r * ep_count * 1.1)
-    if sid in ("raphael-optimal", "raphael-backload", "bestcraft-dp", "craftimizer-macro"):
-        return max(5.0, n_r * 2.5)
+        # Measured ~208s per 50ep expert chunk (~4.1s/ep expert, ~1.2s/ep normal); previously 3.8x low.
+        if episodes_normal is not None and episodes_expert is not None:
+            est = sum(
+                (episodes_expert * 3.8) if RECIPE_BY_ID[r].get("is_expert") else (episodes_normal * 1.1)
+                for r in recipe_ids
+            )
+            return max(2.0, est)
+        return max(2.0, total_eps * 3.6)
+    if sid == "bestcraft-dp":
+        # Measured 486.4s across 45 recipes (~10.8s/recipe); previously underestimated 4.32x.
+        return max(5.0, n_r * 10.8)
+    if sid in ("raphael-optimal", "raphael-backload", "craftimizer-macro"):
+        return max(5.0, n_r * 3.5)
     if sid == "ruri-cs-search":
-        return max(2.0, n_r * ep_count * 3.5)
+        return max(2.0, total_eps * 3.5)
     if sid == "craftimizer-step-50ms":
-        return max(2.0, n_r * ep_count * 1.8)
+        return max(2.0, total_eps * 1.8)
     if sid.startswith("icexiv-"):
         eff = spec.budget_ms * (0.55 if "puct" in sid else 0.90)
-        return max(1.0, n_r * ep_count * 35.0 * eff / 1000.0)
-    return max(1.0, n_r * ep_count * 0.15)
+        return max(1.0, total_eps * 35.0 * eff / 1000.0)
+    return max(1.0, total_eps * 0.15)
 
 
 def assemble_single_report(
@@ -1372,70 +1513,6 @@ def run_wave_jobs(
             raise RuntimeError(f"Wave '{wave_name}' failed:\n  " + "\n  ".join(errors))
 
 
-def _scale_wave_jobs(
-    wave_code: str,
-    jobs: list[PlannedJob],
-    *,
-    max_cores: int,
-    max_ram_gib: float,
-) -> tuple[int, list[PlannedJob]]:
-    """Compute safe (wave_concurrency, scaled_jobs) respecting --max-cores and --max-ram-gib."""
-    if not jobs:
-        return 1, []
-
-    if wave_code == "A":
-        by_cpu = max(1, max_cores // 4) if max_cores >= 8 else max(1, max_cores // 2)
-        by_ram = max(1, int(max_ram_gib // 1.0))
-        conc = max(1, min(6, len(jobs), by_cpu, by_ram))
-        return conc, jobs
-
-    if wave_code == "B1":
-        conc = 2 if (len(jobs) >= 2 and max_cores >= 8 and max_ram_gib >= 12.0) else 1
-        return conc, jobs
-
-    if wave_code == "B2":
-        return 1, jobs
-
-    if wave_code in ("C1", "C2"):
-        conc = 2 if (len(jobs) >= 2 and max_cores >= 8) else 1
-        cores_per_job = max(1, max_cores // conc)
-        scaled = [
-            replace(
-                j,
-                n_shards=max(1, min(j.n_shards, cores_per_job)),
-                shard_workers=max(1, min(j.shard_workers, cores_per_job)),
-            )
-            for j in jobs
-        ]
-        return conc, scaled
-
-    if wave_code == "C3":
-        if max_cores >= 24 and max_ram_gib >= 6.0 and len(jobs) >= 2:
-            return 2, jobs
-        conc = 2 if (len(jobs) >= 2 and max_cores >= 6 and max_ram_gib >= 4.0) else 1
-        cores_per_job = max(1, max_cores // conc)
-        ram_per_job = max(0.5, (max_ram_gib * 0.75) / conc)
-        scaled = []
-        for j in jobs:
-            by_cpu = max(1, cores_per_job // max(1, j.spec.threads))
-            by_ram = max(1, int(ram_per_job / 0.35))
-            n = max(1, min(j.n_shards, by_cpu, by_ram))
-            scaled.append(replace(j, n_shards=n, shard_workers=n))
-        return conc, scaled
-
-    if wave_code == "D":
-        # Table-free CraftZero v2 peak RSS is <0.30 GiB per 1T shard
-        by_ram = max(1, int(max_ram_gib // 0.40))
-        scaled = []
-        for j in jobs:
-            by_cpu = max(1, max_cores // max(1, j.spec.threads))
-            n = max(1, min(j.n_shards, by_cpu, by_ram))
-            scaled.append(replace(j, n_shards=n, shard_workers=n))
-        return 1, scaled
-
-    return 1, jobs
-
-
 def build_suite_waves(
     suite: str,
     only_filter: set[str] | None,
@@ -1524,6 +1601,8 @@ def build_suite_waves(
         selected = allowed
 
     def make_jobs_for_wave(wave_code: str) -> tuple[int, list[PlannedJob]]:
+        # Preserve each SolverSpec's native n_shards / shard_workers directly without legacy
+        # Wave-era truncation; LptScheduler + CorePoolAllocator govern global concurrency.
         jobs: list[PlannedJob] = []
         for spec in catalog.values():
             if spec.wave == wave_code and spec.solver_id in selected:
@@ -1538,7 +1617,7 @@ def build_suite_waves(
                         shard_workers=spec.shard_workers,
                     )
                 )
-        return _scale_wave_jobs(wave_code, jobs, max_cores=max_cores, max_ram_gib=max_ram_gib)
+        return max(1, len(jobs)), jobs
 
     wave_defs = [
         ("A", "Wave A: Fast & Legacy Solvers"),
@@ -1655,7 +1734,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-cache",
         action="store_true",
-        help="Disable L3 single_chunk cache reads and writes.",
+        help="Disable L3 single_chunk and macro_solve cache reads and writes.",
+    )
+    parser.add_argument(
+        "--prune-cache-days",
+        type=float,
+        default=None,
+        help="Delete cached files older than N days before running.",
     )
     parser.add_argument(
         "--episode-chunk-size",
@@ -1764,18 +1849,55 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    macro_cache = MacroSolveCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    if args.prune_cache_days is not None:
+        removed = cache.prune_older_than_days(args.prune_cache_days)
+        print(f"[cache] pruned {removed} cache file(s) older than {args.prune_cache_days} days", flush=True)
+
     hasher = ContentHasher(BASE)
-    runner_sha = hasher.sha256_file(RUNNER) if RUNNER.is_file() else "dry-run-no-runner"
+    runner_sha = hasher.sim_fingerprint(RUNNER)
     solver_fps: dict[str, tuple[list[str], str, str | None]] = {}
     for job in all_jobs:
         if job.spec.solver_id not in solver_fps:
             solver_fps[job.spec.solver_id] = hasher.fingerprint_solver_cmd(job.spec.solver_cmd)
 
+    base_env = os.environ.copy()
+    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+        base_env.pop(k, None)
+    base_env["BENCH_ROOT"] = str(BASE)
+
+    # Probe live adapter hello (mode & capabilities) for active jobs so static macro solvers
+    # can hit the standalone persistent macro_solve cache without hardcoding solver names.
+    probed_hello: dict[str, dict[str, Any]] = {}
+    ctrl_cores = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
+    if not args.dry_run and RUNNER.is_file():
+        unique_specs: dict[str, SolverSpec] = {}
+        for job in all_jobs:
+            if not (job.out_path.exists() and not args.force):
+                unique_specs.setdefault(job.spec.solver_id, job.spec)
+        if unique_specs:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(unique_specs))) as pex:
+                fmap = {
+                    pex.submit(
+                        probe_single_solver_hello,
+                        sp,
+                        base_env=base_env,
+                        runner_pin_cores=ctrl_cores,
+                    ): sid
+                    for sid, sp in unique_specs.items()
+                }
+                for fut, sid in fmap.items():
+                    h_res = fut.result()
+                    if h_res is not None:
+                        probed_hello[sid] = h_res
+
     # Unified global LptScheduler planning (zero rigid Wave barriers!)
     t0 = time.monotonic()
     job_states: dict[str, dict[str, Any]] = {}
     lpt_units: list[WorkUnit] = []
+    macro_replay_jobs: list[tuple[str, dict[str, dict[str, Any]], dict[str, Any] | None]] = []
     cached_chunks_total = 0
+    macro_cached_recipes_total = 0
     planned_chunks_total = 0
 
     for job in all_jobs:
@@ -1843,17 +1965,61 @@ def main(argv: list[str] | None = None) -> int:
         }
         missing_full_recipes: list[str] = []
         chunk_hashes: dict[tuple[str, tuple[int, int]], str] = {}
+        macro_hashes: dict[str, str] = {}
+        macro_replay_entries: dict[str, dict[str, Any]] = {}
+        macro_replay_hello: dict[str, Any] | None = probed_hello.get(job.spec.solver_id)
+
+        hello_j = probed_hello.get(job.spec.solver_id)
+        is_macro_solver = bool(hello_j and str(hello_j.get("mode") or "") == "macro")
+        caps_j = (hello_j.get("capabilities") or {}) if hello_j else {}
+        macro_reads_good_bonus = bool(caps_j.get("macro_reads_good_bonus", True))
 
         use_ep_chunking = (
             args.episode_chunk_size > 0
             and job.spec.n_shards > 1
             and episodes_expert > args.episode_chunk_size
+            and not is_macro_solver
+            and not job.spec.isolate_per_recipe
         )
+
+        # In community suite, if results/final/<sid>.json already has macro_actions for a macro solver,
+        # we can also seed macro_replay_entries directly when macro_solve cache is cold.
+        final_macro_rows: dict[str, dict[str, Any]] = {}
+        if (
+            is_macro_solver
+            and args.suite == "community"
+            and not args.force
+            and not args.no_cache
+        ):
+            final_src_m = _load_matching_single_report(
+                BASE / "results/final" / f"{job.spec.solver_id}.json",
+                episodes_normal=args.episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=args.max_steps,
+                profile=args.profile,
+                required_ids=[],
+            )
+            if final_src_m is not None:
+                for row_f in final_src_m.get("per_recipe") or []:
+                    if row_f.get("macro_actions") is not None or not row_f.get("supported"):
+                        final_macro_rows[row_f["id"]] = row_f
 
         for rid in active_recipe_ids:
             rec = RECIPE_BY_ID[rid]
             is_exp = bool(rec.get("is_expert"))
             tot_ep = episodes_expert if is_exp else args.episodes_normal
+            if is_macro_solver:
+                mhash = compute_single_macro_solve_hash(
+                    spec=job.spec,
+                    norm_args=norm_args,
+                    adapter_sha=adapter_sha,
+                    weights_sha=weights_sha,
+                    recipe=rec,
+                    profile=args.profile,
+                    max_steps=args.max_steps,
+                    macro_reads_good_bonus=macro_reads_good_bonus,
+                )
+                macro_hashes[rid] = mhash
             if use_ep_chunking and is_exp:
                 ranges = [
                     (s, min(s + args.episode_chunk_size, tot_ep))
@@ -1929,8 +2095,33 @@ def main(argv: list[str] | None = None) -> int:
                 if cached is not None:
                     chunks_by_recipe.setdefault(rid, []).append(cached)
                     cached_chunks_total += 1
+                elif is_macro_solver and not args.force and not args.no_cache:
+                    mhash = macro_hashes[rid]
+                    mhit = macro_cache.get(job.spec.solver_id, mhash)
+                    if mhit is not None:
+                        entry, saved_h = mhit
+                        macro_replay_entries[rid] = entry
+                        if saved_h and macro_replay_hello is None:
+                            macro_replay_hello = saved_h
+                        macro_cached_recipes_total += 1
+                    elif rid in final_macro_rows:
+                        entry = make_single_reused_macro_entry(final_macro_rows[rid])
+                        macro_replay_entries[rid] = entry
+                        macro_cache.put(
+                            job.spec.solver_id,
+                            mhash,
+                            entry,
+                            solver_hello=hello_j,
+                            cache_meta={"recipe_id": rid, "seeded_from": "results/final"},
+                        )
+                        macro_cached_recipes_total += 1
+                    else:
+                        missing_full_recipes.append(rid)
                 else:
                     missing_full_recipes.append(rid)
+
+        if macro_replay_entries:
+            macro_replay_jobs.append((job.job_key, macro_replay_entries, macro_replay_hello))
 
         if missing_full_recipes:
             if job.spec.n_shards > 1 and len(missing_full_recipes) > 1:
@@ -1952,7 +2143,13 @@ def main(argv: list[str] | None = None) -> int:
                         case_keys=list(r_list),
                         req_cores=min(job.spec.threads, args.max_cores),
                         est_ram_gib=estimate_single_unit_ram_gib(job.spec),
-                        est_wall_s=estimate_single_chunk_wall_s(job.spec, r_list, ep_est),
+                        est_wall_s=estimate_single_chunk_wall_s(
+                            job.spec,
+                            r_list,
+                            ep_est,
+                            episodes_normal=args.episodes_normal,
+                            episodes_expert=episodes_expert,
+                        ),
                         exclusive_rss=(job.spec.solver_id == "raphael-optimal"),
                         payload={
                             "job": job,
@@ -1967,6 +2164,7 @@ def main(argv: list[str] | None = None) -> int:
             "chunks_by_recipe": chunks_by_recipe,
             "expected_chunks": expected_chunks_by_recipe,
             "chunk_hashes": chunk_hashes,
+            "macro_hashes": macro_hashes,
             "base_meta": None,
             "total_wall_ms": 0.0,
             "units_run": 0,
@@ -1976,13 +2174,13 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"[LPT] unified_units={len(lpt_units)} | chunks={planned_chunks_total} "
-        f"(L3 cached={cached_chunks_total}) | pool={core_pool.managed_cores} "
-        f"(control={core_pool.control_cores})",
+        f"(L3 cached={cached_chunks_total}, macro_cached={macro_cached_recipes_total}) | "
+        f"pool={core_pool.managed_cores} (control={core_pool.control_cores})",
         flush=True,
     )
 
     if args.dry_run:
-        ordered = sorted(lpt_units, key=lambda u: (-u.est_wall_s, -u.est_ram_gib, u.unit_id))
+        ordered = sorted(lpt_units, key=LptScheduler.sort_key)
         for i, u in enumerate(ordered[:40], 1):
             ex = " [EXCL-RSS]" if u.exclusive_rss else ""
             print(
@@ -1995,17 +2193,116 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n=== DRY-RUN COMPLETE ({len(lpt_units)} LPT units planned for suite '{args.suite}') ===", flush=True)
         return 0
 
-    ctrl_cores = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
     failures: list[tuple[str, str]] = []
-    base_env = os.environ.copy()
-    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
-        base_env.pop(k, None)
-    base_env["BENCH_ROOT"] = str(BASE)
+    # Execute zero-cold-start static macro replays first (milliseconds in pure Rust SimEngine)
+    if macro_replay_jobs:
+        def _run_single_macro_replay(
+            jkey: str,
+            reuse_map: dict[str, dict[str, Any]],
+            hello_meta: dict[str, Any] | None,
+        ) -> tuple[str, bool, str]:
+            st = job_states[jkey]
+            job: PlannedJob = st["job"]
+            with tempfile.NamedTemporaryFile(
+                prefix=f"single_macro_map_{job.spec.solver_id}_", suffix=".json", delete=False
+            ) as mf:
+                map_path = Path(mf.name)
+            with tempfile.NamedTemporaryFile(
+                prefix=f"single_macro_out_{job.spec.solver_id}_", suffix=".json", delete=False
+            ) as of:
+                out_path = Path(of.name)
+            meta_path: Path | None = None
+            try:
+                map_path.write_text(json.dumps(reuse_map, ensure_ascii=False), encoding="utf-8")
+                if hello_meta is not None:
+                    with tempfile.NamedTemporaryFile(
+                        prefix=f"single_macro_meta_{job.spec.solver_id}_", suffix=".json", delete=False
+                    ) as hmf:
+                        meta_path = Path(hmf.name)
+                    meta_path.write_text(json.dumps(hello_meta, ensure_ascii=False), encoding="utf-8")
+                cmd = build_runner_cmd(
+                    job.spec,
+                    out_path,
+                    episodes_normal=args.episodes_normal,
+                    episodes_expert=episodes_expert,
+                    max_steps=args.max_steps,
+                    orb_model_override=job.orb_model_override,
+                    env_salt=args.env_salt,
+                    profile=args.profile,
+                    only_recipes=list(reuse_map.keys()),
+                    runner_pin_cores=ctrl_cores,
+                    reuse_macro_from=map_path,
+                    reused_macro_meta=meta_path,
+                )
+                proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+                if proc.returncode != 0 or not out_path.is_file():
+                    err = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+                    with st["lock"]:
+                        st["failed"] = True
+                    return (jkey, False, f"macro replay rc={proc.returncode}: {' | '.join(err)}")
+                data = json.loads(out_path.read_text(encoding="utf-8"))
+                with st["lock"]:
+                    if st["base_meta"] is None:
+                        st["base_meta"] = data.get("meta")
+                    st["total_wall_ms"] += float((data.get("meta") or {}).get("total_wall_ms") or 0.0)
+                    for row in data.get("per_recipe") or []:
+                        rid = row["id"]
+                        st["chunks_by_recipe"].setdefault(rid, []).append(row)
+                        rng_key = (
+                            0,
+                            episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else args.episodes_normal,
+                        )
+                        h = st["chunk_hashes"].get((rid, rng_key))
+                        if h is not None and not args.no_cache:
+                            cache.put(
+                                "single_chunk",
+                                job.spec.solver_id,
+                                h,
+                                row,
+                                cache_meta={
+                                    "solver_id": job.spec.solver_id,
+                                    "recipe_id": rid,
+                                    "ep_range": list(rng_key),
+                                    "meta": data.get("meta"),
+                                    "reused_macro": True,
+                                },
+                            )
+                return (jkey, True, f"replayed {len(reuse_map)} static macro recipe(s) [0-cold-start]")
+            finally:
+                map_path.unlink(missing_ok=True)
+                out_path.unlink(missing_ok=True)
+                if meta_path is not None:
+                    meta_path.unlink(missing_ok=True)
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(8, max(1, len(macro_replay_jobs)))
+        ) as rex:
+            futs = [
+                rex.submit(_run_single_macro_replay, jk, rmap, hmeta)
+                for jk, rmap, hmeta in macro_replay_jobs
+            ]
+            for fut in concurrent.futures.as_completed(futs):
+                jk, ok_r, msg_r = fut.result()
+                if not ok_r:
+                    failures.append((jk, msg_r))
+                    print(f"  [MACRO-REPLAY FAIL] {jk}: {msg_r}", file=sys.stderr, flush=True)
+                else:
+                    print(f"  [MACRO-REPLAY OK]   {jk:42s} {msg_r}", flush=True)
+
     worker_pool = (
         None
         if args.no_worker_pool
-        else PersistentWorkerPool(RUNNER, BASE, base_env, runner_pin_cores=ctrl_cores)
+        else PersistentWorkerPool(
+            RUNNER,
+            BASE,
+            base_env,
+            runner_pin_cores=ctrl_cores,
+            max_idle_workers=max(4, min(12, core_pool.capacity)),
+        )
     )
+    units_per_solver: dict[str, int] = {}
+    for u in lpt_units:
+        units_per_solver[u.solver_id] = units_per_solver.get(u.solver_id, 0) + 1
 
     def execute_lpt_unit(unit: WorkUnit, pinned_cores: list[int]) -> tuple[bool, str, Any]:
         job: PlannedJob = unit.payload["job"]
@@ -2023,7 +2320,11 @@ def main(argv: list[str] | None = None) -> int:
 
         use_pool = (
             worker_pool is not None
-            and should_use_persistent_worker(job.spec.solver_id)
+            and should_use_persistent_worker(
+                isolate_per_unit=job.spec.isolate_per_recipe,
+                est_ram_gib=unit.est_ram_gib,
+                unit_count=units_per_solver.get(job.spec.solver_id, 1),
+            )
         )
         try:
             if use_pool:
@@ -2109,6 +2410,17 @@ def main(argv: list[str] | None = None) -> int:
                                 "meta": data.get("meta"),
                             },
                         )
+                    # Persist solved static macros to standalone macro_solve cache
+                    if not args.no_cache and (data.get("meta") or {}).get("solver_mode") == "macro":
+                        mhash = st["macro_hashes"].get(rid)
+                        if mhash is not None:
+                            macro_cache.put(
+                                job.spec.solver_id,
+                                mhash,
+                                make_single_reused_macro_entry(row),
+                                solver_hello=probed_hello.get(job.spec.solver_id),
+                                cache_meta={"recipe_id": rid, "profile": args.profile},
+                            )
             pool_tag = " [pool]" if use_pool else ""
             return (True, f"recipes={len(r_list)} range={ep_range} cores={format_core_list(pinned_cores)}{pool_tag}", None)
         finally:
@@ -2116,7 +2428,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if lpt_units:
-            scheduler = LptScheduler(core_pool=core_pool, max_ram_gib=args.max_ram_gib)
+            scheduler = LptScheduler(
+                core_pool=core_pool,
+                max_ram_gib=args.max_ram_gib,
+                worker_pool=worker_pool,
+            )
 
             def on_done(res, done_n: int, tot_n: int) -> None:
                 mark = "OK" if res.ok else "FAIL"

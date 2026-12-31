@@ -2,13 +2,16 @@ use anyhow::{Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Instant;
 
 use crate::client::{RpcError, SolverClient, SolverConfig};
 use crate::dataset::{CaseResolutionOptions, DatasetFile, ResolvedCase};
+use crate::mission::sweep::{
+    ReusedMacroEntry, load_reused_macro_file, synthetic_reused_macro_hello,
+};
 use crate::proc_monitor::{HardwareInfo, ProcWindowMonitor, WindowResourceStats};
 use crate::protocol::{SolverMode, StepReq};
 use crate::rng::{
@@ -229,9 +232,26 @@ struct EpisodeRunRecord {
 }
 
 pub fn run_benchmark(cfg: &RunConfig) -> Result<BenchmarkReport> {
+    run_benchmark_with_reused_macros(cfg, None, None)
+}
+
+/// Run single-craft benchmark with optional `--reuse-macro-from` and `--reused-macro-meta`
+/// for zero-cold-start static macro replay across orb models, episodes, and env salts.
+pub fn run_benchmark_with_reused_macros(
+    cfg: &RunConfig,
+    reuse_macro_from: Option<&Path>,
+    reused_macro_meta: Option<&Path>,
+) -> Result<BenchmarkReport> {
     let dataset = DatasetFile::load(&cfg.dataset_path)?;
     let mut persistent_client: Option<SolverClient> = None;
-    let res = run_benchmark_with_persistent_client(cfg, &dataset, &mut persistent_client, false);
+    let res = run_benchmark_with_persistent_client_and_reuse(
+        cfg,
+        &dataset,
+        &mut persistent_client,
+        false,
+        reuse_macro_from,
+        reused_macro_meta,
+    );
     if let Some(c) = persistent_client.take() {
         c.shutdown();
     }
@@ -245,6 +265,25 @@ pub fn run_benchmark_with_persistent_client(
     dataset: &DatasetFile,
     persistent_client: &mut Option<SolverClient>,
     use_hwm_reset: bool,
+) -> Result<BenchmarkReport> {
+    run_benchmark_with_persistent_client_and_reuse(
+        cfg,
+        dataset,
+        persistent_client,
+        use_hwm_reset,
+        None,
+        None,
+    )
+}
+
+/// Core single-craft evaluator supporting both persistent client reuse and `--reuse-macro-from`.
+pub fn run_benchmark_with_persistent_client_and_reuse(
+    cfg: &RunConfig,
+    dataset: &DatasetFile,
+    persistent_client: &mut Option<SolverClient>,
+    use_hwm_reset: bool,
+    reuse_macro_from: Option<&Path>,
+    reused_macro_meta: Option<&Path>,
 ) -> Result<BenchmarkReport> {
     let run_start = Instant::now();
 
@@ -299,27 +338,46 @@ pub fn run_benchmark_with_persistent_client(
         pin_cores: cfg.pin_cores.clone(),
     };
 
-    if !cfg.isolate_per_recipe && persistent_client.is_none() {
+    let (reused_macros, reused_meta_hello) = match reuse_macro_from {
+        Some(path) => load_reused_macro_file(path, reused_macro_meta)?,
+        None => (HashMap::new(), None),
+    };
+    let all_cases_reused = !reused_macros.is_empty()
+        && cases
+            .iter()
+            .all(|c| reused_macros.contains_key(&c.recipe_spec.id));
+
+    if !all_cases_reused && !cfg.isolate_per_recipe && persistent_client.is_none() {
         *persistent_client = Some(SolverClient::spawn_and_hello(&solver_cfg)?);
     }
 
-    // Capture adapter metadata from first hello (or spawn a quick probe if isolated and 0 recipes, already non-empty)
-    let mut solver_name = persistent_client
-        .as_ref()
-        .map(|c| c.hello.solver_name.clone())
-        .unwrap_or_default();
-    let mut solver_mode = persistent_client
-        .as_ref()
-        .map(|c| c.hello.mode)
-        .unwrap_or(SolverMode::Step);
-    let mut solver_device = persistent_client
-        .as_ref()
-        .map(|c| c.hello.device.clone())
-        .unwrap_or_else(|| "cpu".to_string());
-    let mut solver_version = persistent_client
-        .as_ref()
-        .map(|c| c.hello.version.clone())
-        .unwrap_or_default();
+    // Capture adapter metadata from first hello (or reused meta / synthetic macro hello on 100% hit)
+    let (mut solver_name, mut solver_mode, mut solver_device, mut solver_version) =
+        if all_cases_reused {
+            let h = reused_meta_hello.unwrap_or_else(|| {
+                synthetic_reused_macro_hello(&cfg.solver_id, &cfg.solver_label)
+            });
+            (h.solver_name, SolverMode::Macro, h.device, h.version)
+        } else {
+            (
+                persistent_client
+                    .as_ref()
+                    .map(|c| c.hello.solver_name.clone())
+                    .unwrap_or_default(),
+                persistent_client
+                    .as_ref()
+                    .map(|c| c.hello.mode)
+                    .unwrap_or(SolverMode::Step),
+                persistent_client
+                    .as_ref()
+                    .map(|c| c.hello.device.clone())
+                    .unwrap_or_else(|| "cpu".to_string()),
+                persistent_client
+                    .as_ref()
+                    .map(|c| c.hello.version.clone())
+                    .unwrap_or_default(),
+            )
+        };
 
     let mut next_req_id: u64 = 1;
     let mut per_recipe: Vec<RecipeResult> = Vec::with_capacity(cases.len());
@@ -332,6 +390,19 @@ pub fn run_benchmark_with_persistent_client(
         } else {
             cfg.episodes_normal
         };
+
+        if let Some(reused_entry) = reused_macros.get(&case.recipe_spec.id) {
+            if all_cases_reused || solver_mode == SolverMode::Macro {
+                let mut res =
+                    replay_reused_macro_recipe(dataset, case, episodes, cfg, env_salt, reused_entry);
+                if let Some(rss) = reused_entry.peak_rss_mib {
+                    res.peak_rss_mib = rss;
+                    global_peak_rss_mib = global_peak_rss_mib.max(rss);
+                }
+                per_recipe.push(res);
+                continue;
+            }
+        }
 
         let mut isolated_client: Option<SolverClient> = None;
         let cold_start_instant = Instant::now();
@@ -678,166 +749,21 @@ fn eval_recipe_macro(
             }
 
             let reported_solve_ms = resp.solve_wall_ms.unwrap_or(wall_solve_ms);
-
-            // Distinguish graceful macro budget/memory timeout (empty macro with truncated/timed_out/reason=timeout)
-            // from broken zero_progress_macro so summary accurately records timeout_count without mislabeling as broken.
-            let is_macro_timeout = resp.actions.is_empty()
-                && (resp.truncated == Some(true)
-                    || resp.timed_out == Some(true)
-                    || resp.reason.as_deref() == Some("timeout"));
-            if is_macro_timeout {
-                let mut res = empty_recipe_result(case, episodes, true, None);
-                res.prepare_ms = reported_solve_ms;
-                res.solve_wall_ms = Some(reported_solve_ms);
-                res.runner_solve_wall_ms = Some(wall_solve_ms);
-                res.iterations = resp.iterations;
-                res.timeout_count = 1;
-                res.macro_actions = Some(resp.actions);
-                return (res, false);
-            }
-
-            // Parse action names strictly against the 38 protocol actions.
-            let mut parsed_actions: Vec<Action> = Vec::with_capacity(resp.actions.len());
-            let mut has_unknown_action = false;
-            for name in &resp.actions {
-                match Action::from_str(name) {
-                    Ok(a) => parsed_actions.push(a),
-                    Err(_) => {
-                        has_unknown_action = true;
-                        break;
-                    }
-                }
-            }
-
-            let (ep_start, ep_end) = match cfg.episode_range {
-                Some((s, e)) => (s.min(episodes), e.min(episodes)),
-                None => (0, episodes),
-            };
-            let chunk_episodes = ep_end.saturating_sub(ep_start);
-            let mut records: Vec<EpisodeRunRecord> = Vec::with_capacity(chunk_episodes);
-            for ep in ep_start..ep_end {
-                let ep_start = Instant::now();
-                if has_unknown_action {
-                    records.push(EpisodeRunRecord {
-                        score: evaluate_episode_score(
-                            false,
-                            0,
-                            case.recipe_spec.max_quality,
-                            case.recipe_spec.min_quality,
-                            case.recipe_spec.target_quality,
-                            case.recipe_spec.grade_thresholds,
-                            case.recipe_spec.can_hq,
-                            case.recipe_spec.objective_type,
-                        ),
-                        final_progress: 0,
-                        steps_executed: 0,
-                        max_steps_hit: false,
-                        wall_ms: ep_start.elapsed().as_secs_f64() * 1000.0,
-                        illegal: true,
-                        timeout: false,
-                        macro_skipped: 0,
-                    });
-                    continue;
-                }
-
-                let dataset_ep_seed = EpisodeRng::derive_seed(
-                    dataset.seed_protocol.master_seed,
-                    &dataset.seed_protocol.episode_seeds,
-                    case.recipe_spec.recipe_id,
-                    &case.recipe_spec.id,
-                    ep,
-                );
-                let (env_ep_seed, _solver_ep_seed) = EpisodeRng::derive_isolated_seeds(
-                    env_salt,
-                    dataset_ep_seed,
-                    &case.recipe_spec.id,
-                    ep,
-                );
-                let mut rng = EpisodeRng::from_seed(env_ep_seed);
-                let mut state = SimState::initial(&case.recipe_spec, &case.crafter_spec);
-                let mut skipped = 0usize;
-                let mut executed_actions: u16 = 0;
-                let mut max_steps_hit = false;
-
-                for &act in &parsed_actions {
-                    if state.is_terminal(&case.recipe_spec) {
-                        break;
-                    }
-                    if state.step > cfg.max_steps
-                        || executed_actions >= cfg.max_steps.saturating_mul(2)
-                    {
-                        max_steps_hit = true;
-                        break;
-                    }
-                    if !SimEngine::is_legal(&state, &case.recipe_spec, &case.crafter_spec, act) {
-                        // In FF14 macro execution, an unusable /ac line is skipped without consuming resources.
-                        skipped += 1;
-                        continue;
-                    }
-                    if let Some(outcome) = SimEngine::step_stochastic(
-                        &state,
-                        &case.recipe_spec,
-                        &case.crafter_spec,
-                        act,
-                        &mut rng,
-                    ) {
-                        state = outcome.next_state;
-                        executed_actions = executed_actions.saturating_add(1);
-                    } else {
-                        skipped += 1;
-                    }
-                }
-
-                let progress_completed = state.is_completed(&case.recipe_spec);
-                let score = evaluate_episode_score(
-                    progress_completed,
-                    state.quality,
-                    case.recipe_spec.max_quality,
-                    case.recipe_spec.min_quality,
-                    case.recipe_spec.target_quality,
-                    case.recipe_spec.grade_thresholds,
-                    case.recipe_spec.can_hq,
-                    case.recipe_spec.objective_type,
-                );
-                records.push(EpisodeRunRecord {
-                    score,
-                    final_progress: state.progress,
-                    steps_executed: executed_actions,
-                    max_steps_hit,
-                    wall_ms: ep_start.elapsed().as_secs_f64() * 1000.0,
-                    illegal: false,
-                    timeout: false,
-                    macro_skipped: skipped,
-                });
-            }
-
-            let (mut res, mean_progress) = aggregate_recipe_records(
+            let res = replay_macro_response_for_recipe(
+                dataset,
                 case,
-                &records,
+                episodes,
+                cfg,
+                env_salt,
+                resp.actions,
                 reported_solve_ms,
-                Some(reported_solve_ms),
-                Some(wall_solve_ms),
+                wall_solve_ms,
                 resp.iterations,
-                &[],
-                &[],
-            );
-            let (eff, brk) = classify_effective_status(
-                res.supported,
-                SolverMode::Macro,
-                Some(&resp.actions),
+                resp.timed_out,
+                resp.truncated,
+                resp.reason.as_deref(),
                 resp.notes.as_deref(),
-                res.episodes_run,
-                res.completion_rate,
-                res.illegal_count,
-                mean_progress,
             );
-            res.effective_status = eff;
-            res.broken_reason = brk;
-            res.macro_actions = Some(resp.actions);
-            if cfg.episode_range.is_some() {
-                res.chunk_episode_range = Some([ep_start, ep_end]);
-                res.raw_progress_sum = Some(mean_progress * records.len() as f64);
-            }
             (res, false)
         }
         Err(RpcError::Timeout(_)) => {
@@ -1579,4 +1505,303 @@ fn summarize_refs(results: &[&RecipeResult]) -> GroupSummary {
     s.mean_cpu_pct /= n;
 
     s
+}
+
+#[allow(clippy::too_many_arguments)]
+fn replay_macro_response_for_recipe(
+    dataset: &DatasetFile,
+    case: &ResolvedCase,
+    episodes: usize,
+    cfg: &RunConfig,
+    env_salt: u64,
+    actions: Vec<String>,
+    reported_solve_ms: f64,
+    wall_solve_ms: f64,
+    iterations: Option<u64>,
+    timed_out: Option<bool>,
+    truncated: Option<bool>,
+    reason: Option<&str>,
+    notes: Option<&str>,
+) -> RecipeResult {
+    // Distinguish graceful macro budget/memory timeout (empty macro with truncated/timed_out/reason=timeout)
+    // from broken zero_progress_macro so summary accurately records timeout_count without mislabeling as broken.
+    let is_macro_timeout = actions.is_empty()
+        && (truncated == Some(true) || timed_out == Some(true) || reason == Some("timeout"));
+    if is_macro_timeout {
+        let mut res = empty_recipe_result(case, episodes, true, None);
+        res.prepare_ms = reported_solve_ms;
+        res.solve_wall_ms = Some(reported_solve_ms);
+        res.runner_solve_wall_ms = Some(wall_solve_ms);
+        res.iterations = iterations;
+        res.timeout_count = 1;
+        res.macro_actions = Some(actions);
+        return res;
+    }
+
+    // Parse action names strictly against the 38 protocol actions.
+    let mut parsed_actions: Vec<Action> = Vec::with_capacity(actions.len());
+    let mut has_unknown_action = false;
+    for name in &actions {
+        match Action::from_str(name) {
+            Ok(a) => parsed_actions.push(a),
+            Err(_) => {
+                has_unknown_action = true;
+                break;
+            }
+        }
+    }
+
+    let (ep_start, ep_end) = match cfg.episode_range {
+        Some((s, e)) => (s.min(episodes), e.min(episodes)),
+        None => (0, episodes),
+    };
+    let chunk_episodes = ep_end.saturating_sub(ep_start);
+    let mut records: Vec<EpisodeRunRecord> = Vec::with_capacity(chunk_episodes);
+    for ep in ep_start..ep_end {
+        let ep_t0 = Instant::now();
+        if has_unknown_action {
+            records.push(EpisodeRunRecord {
+                score: evaluate_episode_score(
+                    false,
+                    0,
+                    case.recipe_spec.max_quality,
+                    case.recipe_spec.min_quality,
+                    case.recipe_spec.target_quality,
+                    case.recipe_spec.grade_thresholds,
+                    case.recipe_spec.can_hq,
+                    case.recipe_spec.objective_type,
+                ),
+                final_progress: 0,
+                steps_executed: 0,
+                max_steps_hit: false,
+                wall_ms: ep_t0.elapsed().as_secs_f64() * 1000.0,
+                illegal: true,
+                timeout: false,
+                macro_skipped: 0,
+            });
+            continue;
+        }
+
+        let dataset_ep_seed = EpisodeRng::derive_seed(
+            dataset.seed_protocol.master_seed,
+            &dataset.seed_protocol.episode_seeds,
+            case.recipe_spec.recipe_id,
+            &case.recipe_spec.id,
+            ep,
+        );
+        let (env_ep_seed, _solver_ep_seed) = EpisodeRng::derive_isolated_seeds(
+            env_salt,
+            dataset_ep_seed,
+            &case.recipe_spec.id,
+            ep,
+        );
+        let mut rng = EpisodeRng::from_seed(env_ep_seed);
+        let mut state = SimState::initial(&case.recipe_spec, &case.crafter_spec);
+        let mut skipped = 0usize;
+        let mut executed_actions: u16 = 0;
+        let mut max_steps_hit = false;
+
+        for &act in &parsed_actions {
+            if state.is_terminal(&case.recipe_spec) {
+                break;
+            }
+            if state.step > cfg.max_steps || executed_actions >= cfg.max_steps.saturating_mul(2) {
+                max_steps_hit = true;
+                break;
+            }
+            if !SimEngine::is_legal(&state, &case.recipe_spec, &case.crafter_spec, act) {
+                // In FF14 macro execution, an unusable /ac line is skipped without consuming resources.
+                skipped += 1;
+                continue;
+            }
+            if let Some(outcome) = SimEngine::step_stochastic(
+                &state,
+                &case.recipe_spec,
+                &case.crafter_spec,
+                act,
+                &mut rng,
+            ) {
+                state = outcome.next_state;
+                executed_actions = executed_actions.saturating_add(1);
+            } else {
+                skipped += 1;
+            }
+        }
+
+        let progress_completed = state.is_completed(&case.recipe_spec);
+        let score = evaluate_episode_score(
+            progress_completed,
+            state.quality,
+            case.recipe_spec.max_quality,
+            case.recipe_spec.min_quality,
+            case.recipe_spec.target_quality,
+            case.recipe_spec.grade_thresholds,
+            case.recipe_spec.can_hq,
+            case.recipe_spec.objective_type,
+        );
+        records.push(EpisodeRunRecord {
+            score,
+            final_progress: state.progress,
+            steps_executed: executed_actions,
+            max_steps_hit,
+            wall_ms: ep_t0.elapsed().as_secs_f64() * 1000.0,
+            illegal: false,
+            timeout: false,
+            macro_skipped: skipped,
+        });
+    }
+
+    let (mut res, mean_progress) = aggregate_recipe_records(
+        case,
+        &records,
+        reported_solve_ms,
+        Some(reported_solve_ms),
+        Some(wall_solve_ms),
+        iterations,
+        &[],
+        &[],
+    );
+    let (eff, brk) = classify_effective_status(
+        res.supported,
+        SolverMode::Macro,
+        Some(&actions),
+        notes,
+        res.episodes_run,
+        res.completion_rate,
+        res.illegal_count,
+        mean_progress,
+    );
+    res.effective_status = eff;
+    res.broken_reason = brk;
+    res.macro_actions = Some(actions);
+    if cfg.episode_range.is_some() {
+        res.chunk_episode_range = Some([ep_start, ep_end]);
+        res.raw_progress_sum = Some(mean_progress * records.len() as f64);
+    }
+    res
+}
+
+fn replay_reused_macro_recipe(
+    dataset: &DatasetFile,
+    case: &ResolvedCase,
+    episodes: usize,
+    cfg: &RunConfig,
+    env_salt: u64,
+    entry: &ReusedMacroEntry,
+) -> RecipeResult {
+    if !entry.supported {
+        return empty_recipe_result(
+            case,
+            0,
+            false,
+            entry
+                .unsupported_reason
+                .clone()
+                .or_else(|| Some("unsupported_by_solver".to_string())),
+        );
+    }
+    let solve_ms = entry.solve_wall_ms.unwrap_or(0.0);
+    let runner_solve_ms = entry.runner_solve_wall_ms.unwrap_or(solve_ms);
+    replay_macro_response_for_recipe(
+        dataset,
+        case,
+        episodes,
+        cfg,
+        env_salt,
+        entry.actions.clone(),
+        solve_ms,
+        runner_solve_ms,
+        entry.iterations,
+        entry.timed_out,
+        entry.truncated,
+        entry.reason.as_deref(),
+        entry.notes.as_deref(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn single_mode_reuse_macro_from_full_hit_skips_solver_spawn() {
+        let ds_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dataset/recipes_2x_to_7x.json");
+        if !ds_path.is_file() {
+            return;
+        }
+        let ds = DatasetFile::load(&ds_path).unwrap();
+        let recipe_id = ds.recipes[0].id.clone();
+
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp_dir = std::env::temp_dir().join(format!("csb_single_reuse_test_{uniq}"));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let map_path = tmp_dir.join("reuse.json");
+
+        let mut reuse_map = HashMap::new();
+        reuse_map.insert(
+            recipe_id.clone(),
+            ReusedMacroEntry {
+                supported: true,
+                unsupported_reason: None,
+                actions: vec!["BasicSynthesis".to_string(); 5],
+                solve_wall_ms: Some(15.0),
+                runner_solve_wall_ms: Some(16.0),
+                iterations: Some(100),
+                timed_out: None,
+                truncated: None,
+                reason: None,
+                notes: None,
+                peak_rss_mib: Some(55.5),
+            },
+        );
+        fs::write(&map_path, serde_json::to_string(&reuse_map).unwrap()).unwrap();
+
+        let cfg = RunConfig {
+            dataset_path: ds_path,
+            profile: "era_bis".to_string(),
+            solver_cmd: "/nonexistent/binary/must_not_be_spawned".to_string(),
+            solver_id: "mock-macro".to_string(),
+            solver_label: "Mock Macro".to_string(),
+            episodes_normal: 5,
+            episodes_expert: 5,
+            budget_ms: 50,
+            macro_budget_ms: 15000,
+            prepare_timeout_ms: 10000,
+            step_timeout_grace_ms: 1000,
+            macro_timeout_grace_ms: 5000,
+            hello_timeout_ms: 5000,
+            threads: 1,
+            max_sims: None,
+            seed: 42,
+            solver_args: Value::Object(Default::default()),
+            isolate_per_recipe: true,
+            only_recipes: Some(vec![recipe_id.clone()]),
+            max_steps: 250,
+            sample_interval_ms: 50,
+            force_specialist: false,
+            condition_model_override: None,
+            env_salt: None,
+            random_env_salt: false,
+            orb_model_override: OrbModelOverride::Community,
+            duty_charge_cap: None,
+            pin_cores: None,
+            episode_range: None,
+        };
+
+        let report = run_benchmark_with_reused_macros(&cfg, Some(&map_path), None).unwrap();
+        assert_eq!(report.meta.solver_mode, SolverMode::Macro);
+        assert_eq!(report.per_recipe.len(), 1);
+        assert_eq!(report.per_recipe[0].id, recipe_id);
+        assert_eq!(report.per_recipe[0].episodes_run, 5);
+        assert_eq!(report.per_recipe[0].peak_rss_mib, 55.5);
+        assert_eq!(report.per_recipe[0].cpu_core_ms_per_recipe, 0.0);
+
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
 }

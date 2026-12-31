@@ -16,7 +16,7 @@ use crate::mission::dataset::{
 use crate::mission::engine::IllegalActionEvent;
 use crate::mission::rng::derive_mission_base_seed;
 use crate::proc_monitor::{HardwareInfo, ProcWindowMonitor, WindowResourceStats};
-use crate::protocol::{SolverCapabilities, SolverMode, StepReq};
+use crate::protocol::{HelloResp, SolverCapabilities, SolverMode, StepReq};
 use crate::rng::{
     DEFAULT_ENV_SALT, EpisodeRng, SEED_ISOLATION_SCHEME, generate_random_env_salt, sha256,
 };
@@ -77,13 +77,66 @@ pub struct ReusedMacroEntry {
     #[serde(default)]
     pub solve_wall_ms: Option<f64>,
     #[serde(default)]
+    pub runner_solve_wall_ms: Option<f64>,
+    #[serde(default)]
+    pub iterations: Option<u64>,
+    #[serde(default)]
     pub timed_out: Option<bool>,
     #[serde(default)]
     pub truncated: Option<bool>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
     pub peak_rss_mib: Option<f64>,
+}
+
+/// Optional wrapper format for `--reuse-macro-from` allowing embedded `hello` metadata alongside
+/// the `entries` map while staying 100% compatible with flat `{ "<key>": ReusedMacroEntry }` JSON.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+enum ReuseMacroFile {
+    Wrapped {
+        #[serde(default)]
+        hello: Option<HelloResp>,
+        entries: HashMap<String, ReusedMacroEntry>,
+    },
+    Flat(HashMap<String, ReusedMacroEntry>),
+}
+
+/// Load a `--reuse-macro-from` JSON file plus an optional `--reused-macro-meta` `HelloResp` file.
+pub fn load_reused_macro_file(
+    path: &Path,
+    meta_path: Option<&Path>,
+) -> Result<(HashMap<String, ReusedMacroEntry>, Option<HelloResp>)> {
+    let raw = fs::read_to_string(path)?;
+    let (entries, mut embedded_hello) = match serde_json::from_str::<ReuseMacroFile>(&raw)? {
+        ReuseMacroFile::Wrapped { hello, entries } => (entries, hello),
+        ReuseMacroFile::Flat(entries) => (entries, None),
+    };
+    if let Some(mp) = meta_path {
+        let meta_raw = fs::read_to_string(mp)?;
+        let parsed: HelloResp = serde_json::from_str(&meta_raw)?;
+        embedded_hello = Some(parsed);
+    }
+    Ok((entries, embedded_hello))
+}
+
+/// Synthesize minimal `HelloResp` metadata for 100%-hit macro replay when `--reused-macro-meta`
+/// is omitted so `SolverClient::spawn_and_hello` can be skipped with zero cold-start overhead.
+pub fn synthetic_reused_macro_hello(solver_id: &str, solver_label: &str) -> HelloResp {
+    HelloResp {
+        ok: true,
+        solver_id: solver_id.to_string(),
+        solver_name: solver_label.to_string(),
+        mode: SolverMode::Macro,
+        device: "cpu".to_string(),
+        supported_actions: Vec::new(),
+        version: "reused-macro".to_string(),
+        capabilities: SolverCapabilities::default(),
+        error: None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -375,9 +428,24 @@ pub fn derive_sweep_episode_seeds(
 /// Run Cosmic Exploration Pass 1: single-craft `(recipe_id, init_quality, c)` sweep across all
 /// missions in `dataset/cosmic_missions_7x.json`.
 pub fn run_cosmic_sweep(cfg: &CosmicSweepConfig) -> Result<CosmicSweepReport> {
+    run_cosmic_sweep_with_meta(cfg, None)
+}
+
+/// Run Cosmic Exploration Pass 1 with optional `--reused-macro-meta` metadata for zero-cold-start
+/// 100%-hit macro replay.
+pub fn run_cosmic_sweep_with_meta(
+    cfg: &CosmicSweepConfig,
+    reused_macro_meta: Option<&Path>,
+) -> Result<CosmicSweepReport> {
     let ds = MissionDatasetFile::load(&cfg.mission_dataset_path)?;
     let mut persistent_client: Option<SolverClient> = None;
-    let res = run_cosmic_sweep_with_persistent_client(cfg, &ds, &mut persistent_client, false);
+    let res = run_cosmic_sweep_with_persistent_client_and_meta(
+        cfg,
+        &ds,
+        &mut persistent_client,
+        false,
+        reused_macro_meta,
+    );
     if let Some(c) = persistent_client.take() {
         c.shutdown();
     }
@@ -391,6 +459,23 @@ pub fn run_cosmic_sweep_with_persistent_client(
     ds: &MissionDatasetFile,
     persistent_client: &mut Option<SolverClient>,
     use_hwm_reset: bool,
+) -> Result<CosmicSweepReport> {
+    run_cosmic_sweep_with_persistent_client_and_meta(
+        cfg,
+        ds,
+        persistent_client,
+        use_hwm_reset,
+        None,
+    )
+}
+
+/// Core Cosmic Pass 1 sweep evaluator with optional `--reused-macro-meta` metadata.
+pub fn run_cosmic_sweep_with_persistent_client_and_meta(
+    cfg: &CosmicSweepConfig,
+    ds: &MissionDatasetFile,
+    persistent_client: &mut Option<SolverClient>,
+    use_hwm_reset: bool,
+    reused_macro_meta: Option<&Path>,
 ) -> Result<CosmicSweepReport> {
     let total_t0 = Instant::now();
 
@@ -440,26 +525,33 @@ pub fn run_cosmic_sweep_with_persistent_client(
         pin_cores: cfg.pin_cores.clone(),
     };
 
-    let reused_macros: HashMap<String, ReusedMacroEntry> = match &cfg.reuse_macro_from {
-        Some(path) => {
-            let raw = fs::read_to_string(path)?;
-            serde_json::from_str(&raw)?
-        }
-        None => HashMap::new(),
+    let (reused_macros, reused_meta_hello) = match &cfg.reuse_macro_from {
+        Some(path) => load_reused_macro_file(path, reused_macro_meta)?,
+        None => (HashMap::new(), None),
     };
 
-    // Initial hello probe (reuse live persistent client if already spawned in worker-loop)
-    let hello_info = if let Some(ref c) = *persistent_client {
+    let all_cases_reused = !reused_macros.is_empty()
+        && planned
+            .iter()
+            .all(|c| reused_macros.contains_key(&c.case_key));
+
+    // Initial hello probe:
+    // - If 100% of planned cases hit `--reuse-macro-from`, skip `SolverClient::spawn_and_hello`
+    //   completely (zero cold-start overhead!) using `--reused-macro-meta` / embedded hello or a
+    //   synthesized Macro HelloResp.
+    // - Otherwise reuse live persistent client if present, or spawn once.
+    let hello_info = if all_cases_reused {
+        let mut h = reused_meta_hello.unwrap_or_else(|| {
+            synthetic_reused_macro_hello(&cfg.solver_id, &cfg.solver_label)
+        });
+        h.mode = SolverMode::Macro;
+        h
+    } else if let Some(ref c) = *persistent_client {
         c.hello.clone()
     } else {
         let initial_client = SolverClient::spawn_and_hello(&solver_cfg)?;
         let h = initial_client.hello.clone();
-        let all_reused_init = h.mode == SolverMode::Macro
-            && !reused_macros.is_empty()
-            && planned
-                .iter()
-                .all(|c| reused_macros.contains_key(&c.case_key));
-        if cfg.isolate_per_case || all_reused_init {
+        if cfg.isolate_per_case {
             initial_client.shutdown();
         } else {
             *persistent_client = Some(initial_client);
@@ -1917,5 +2009,131 @@ fn aggregate_sweep_case(
         cpu_pct: 0.0,
         max_threads: 0,
         episodes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn reuse_macro_from_full_hit_skips_solver_spawn_completely() {
+        let ds_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../dataset/cosmic_missions_7x.json");
+        if !ds_path.is_file() {
+            return;
+        }
+        let ds = MissionDatasetFile::load(&ds_path).unwrap();
+        let opts = MissionResolutionOptions {
+            profile: "pen_fp_sp_175".to_string(),
+            max_steps: 250,
+            force_specialist: false,
+            condition_model_override: None,
+            orb_model_override: OrbModelOverride::Dataset,
+            timing_model: TimingModelKind::StandardLive,
+        };
+        let planned = derive_sweep_cases(
+            &ds,
+            &opts,
+            Some(&["U1392".to_string()]),
+            None,
+        )
+        .unwrap();
+        let target_case = &planned[0];
+
+        let uniq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp_dir = std::env::temp_dir().join(format!("csb_sweep_reuse_test_{uniq}"));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let map_path = tmp_dir.join("reuse.json");
+        let meta_path = tmp_dir.join("meta.json");
+
+        let mut reuse_map = HashMap::new();
+        reuse_map.insert(
+            target_case.case_key.clone(),
+            ReusedMacroEntry {
+                supported: true,
+                unsupported_reason: None,
+                actions: vec![
+                    "MuscleMemory".to_string(),
+                    "BasicSynthesis".to_string(),
+                    "BasicSynthesis".to_string(),
+                ],
+                solve_wall_ms: Some(12.5),
+                runner_solve_wall_ms: Some(13.0),
+                iterations: None,
+                timed_out: None,
+                truncated: None,
+                reason: None,
+                notes: None,
+                peak_rss_mib: Some(42.0),
+            },
+        );
+        fs::write(&map_path, serde_json::to_string(&reuse_map).unwrap()).unwrap();
+
+        let hello_meta = HelloResp {
+            ok: true,
+            solver_id: "mock-macro".to_string(),
+            solver_name: "Mock Macro Meta".to_string(),
+            mode: SolverMode::Macro,
+            device: "cpu".to_string(),
+            supported_actions: Vec::new(),
+            version: "9.9.9".to_string(),
+            capabilities: SolverCapabilities::default(),
+            error: None,
+        };
+        fs::write(&meta_path, serde_json::to_string(&hello_meta).unwrap()).unwrap();
+
+        // Point solver_cmd at a nonexistent binary: any attempt to spawn_and_hello MUST fail.
+        let cfg = CosmicSweepConfig {
+            mission_dataset_path: ds_path,
+            profile: "pen_fp_sp_175".to_string(),
+            solver_cmd: "/nonexistent/binary/must_not_be_spawned".to_string(),
+            solver_id: "mock-macro".to_string(),
+            solver_label: "Mock Macro".to_string(),
+            episodes: 3,
+            budget_ms: 50,
+            macro_budget_ms: 15000,
+            prepare_timeout_ms: 10000,
+            step_timeout_grace_ms: 1000,
+            macro_timeout_grace_ms: 5000,
+            hello_timeout_ms: 5000,
+            threads: 1,
+            max_sims: None,
+            seed: 42,
+            solver_args: Value::Object(Default::default()),
+            isolate_per_case: true,
+            only_missions: Some(vec!["U1392".to_string()]),
+            only_recipes: None,
+            only_cases: Some(vec![target_case.case_key.clone()]),
+            max_steps: 250,
+            sample_interval_ms: 50,
+            force_specialist: false,
+            condition_model_override: None,
+            env_salt: None,
+            random_env_salt: false,
+            orb_model_override: OrbModelOverride::Dataset,
+            pin_cores: None,
+            reuse_macro_from: Some(map_path.clone()),
+        };
+
+        let report = run_cosmic_sweep_with_meta(&cfg, Some(&meta_path)).unwrap();
+        assert_eq!(report.meta.solver_name, "Mock Macro Meta");
+        assert_eq!(report.meta.solver_version, "9.9.9");
+        assert_eq!(report.meta.solver_mode, SolverMode::Macro);
+        assert_eq!(report.cases.len(), 1);
+        assert_eq!(report.cases[0].episodes_run, 3);
+        assert_eq!(report.cases[0].peak_rss_mib, 42.0);
+        assert_eq!(report.cases[0].cpu_core_ms, 0.0);
+
+        // Also verify without --reused-macro-meta (synthetic fallback)
+        let report_no_meta = run_cosmic_sweep(&cfg).unwrap();
+        assert_eq!(report_no_meta.meta.solver_mode, SolverMode::Macro);
+        assert_eq!(report_no_meta.cases[0].episodes_run, 3);
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }

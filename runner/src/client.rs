@@ -186,7 +186,7 @@ pub struct SolverClient {
     child: Child,
     pid: u32,
     cleaned_up: bool,
-    stdin: BufWriter<ChildStdin>,
+    stdin: Option<BufWriter<ChildStdin>>,
     stdout_rx: Receiver<std::io::Result<String>>,
     _stdout_thread: JoinHandle<()>,
     _stderr_thread: JoinHandle<()>,
@@ -334,7 +334,7 @@ impl SolverClient {
             child,
             pid,
             cleaned_up: false,
-            stdin: BufWriter::new(stdin),
+            stdin: Some(BufWriter::new(stdin)),
             stdout_rx: rx,
             _stdout_thread: stdout_thread,
             _stderr_thread: stderr_thread,
@@ -397,10 +397,14 @@ impl SolverClient {
     fn send_json<T: Serialize>(&mut self, msg: &T) -> std::result::Result<(), RpcError> {
         let line = serde_json::to_string(msg)
             .map_err(|e| RpcError::Protocol(format!("serialize failed: {e}")))?;
-        self.stdin
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| RpcError::ProcessExited("stdin already closed".to_string()))?;
+        stdin
             .write_all(line.as_bytes())
-            .and_then(|_| self.stdin.write_all(b"\n"))
-            .and_then(|_| self.stdin.flush())
+            .and_then(|_| stdin.write_all(b"\n"))
+            .and_then(|_| stdin.flush())
             .map_err(|e| RpcError::ProcessExited(format!("stdin write failed: {e}")))
     }
 
@@ -612,12 +616,23 @@ impl SolverClient {
     pub fn shutdown(mut self) {
         let req = ShutdownReq { op: "shutdown" };
         let _ = self.rpc::<_, ShutdownResp>(&req, Duration::from_millis(2000));
-        // Give the process a short grace window to exit cleanly.
-        for _ in 0..20 {
+        // Close stdin EOF immediately after receiving the shutdown response so adapters
+        // blocked on reading the next line exit promptly without waiting for timeout.
+        drop(self.stdin.take());
+        // Exponential backoff poll (1 -> 2 -> 4 -> 8 -> 16 -> 25 ms) within the same 500 ms total cap.
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        let mut backoff_ms: u64 = 1;
+        loop {
             if let Ok(Some(_)) = self.child.try_wait() {
                 break;
             }
-            thread::sleep(Duration::from_millis(25));
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let wait = Duration::from_millis(backoff_ms).min(deadline.saturating_duration_since(now));
+            thread::sleep(wait);
+            backoff_ms = (backoff_ms * 2).min(25);
         }
         // Always sweep the child's process group with SIGKILL so no detached
         // grandchild processes survive even after the lead `sh` process exits.
@@ -734,5 +749,31 @@ mod tests {
         let restored_allowed = parse_core_list(&client_unpinned.hello.version).unwrap();
         assert_eq!(restored_allowed, orig_cores);
         client_unpinned.shutdown();
+    }
+
+    #[test]
+    fn shutdown_closes_stdin_eof_and_exits_fast_with_backoff() {
+        // Mock adapter that replies to hello, replies to shutdown, and then blocks reading
+        // stdin until EOF before exiting — proving stdin EOF is delivered prior to try_wait
+        // and exponential backoff avoids the legacy fixed 25ms minimum sleep.
+        let fake_cmd = r#"read _h; printf '{"ok":true,"solver_id":"eof-test","solver_name":"eof-test","mode":"step","device":"cpu","supported_actions":[],"version":"1"}\n'; read _s; printf '{"ok":true}\n'; while read _extra; do :; done"#;
+        let cfg = SolverConfig {
+            cmd: fake_cmd.to_string(),
+            threads: 1,
+            budget_ms: 50,
+            max_sims: None,
+            seed: 42,
+            solver_args: Value::Object(Default::default()),
+            hello_timeout_ms: 5000,
+            pin_cores: None,
+        };
+        let client = SolverClient::spawn_and_hello(&cfg).unwrap();
+        let t0 = std::time::Instant::now();
+        client.shutdown();
+        let elapsed = t0.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "shutdown should exit promptly upon stdin EOF without hitting the 500ms timeout (took {elapsed:?})"
+        );
     }
 }
