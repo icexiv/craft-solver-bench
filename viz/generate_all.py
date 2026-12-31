@@ -13,17 +13,19 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import csv
 import datetime
 import json
 import math
+import multiprocessing as mp
 import os
 import random
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from xml.sax.saxutils import escape as xml_escape
 
 ROOT = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
@@ -180,6 +182,8 @@ BROKEN_REASON_ZH: dict[str, str] = {
 class OutputPaths:
     def __init__(self, out_dir: Path | None) -> None:
         self.custom_out = out_dir is not None
+        self.png_executor: concurrent.futures.ThreadPoolExecutor | None = None
+        self._png_futures: list[concurrent.futures.Future[Path]] = []
         if out_dir is not None:
             self.charts_dir = out_dir / "charts"
             self.tables_dir = out_dir / "tables"
@@ -200,6 +204,20 @@ class OutputPaths:
             self.rel_tables = "../../results/tables"
             self.rel_dashboard = "../../viz/dashboard.html"
             self.rel_report_html = "../../viz/report.html"
+
+    def wait_png_renders(self) -> None:
+        if not self._png_futures:
+            return
+        futs = self._png_futures
+        self._png_futures = []
+        for fut in futs:
+            fut.result()
+
+
+def _get_mp_context() -> mp.context.BaseContext:
+    if "fork" in mp.get_all_start_methods():
+        return mp.get_context("fork")
+    return mp.get_context()
 
 
 # =============================================================================
@@ -248,14 +266,16 @@ def bootstrap_mean_ci(
         return (vals[0], vals[0])
     if max(vals) - min(vals) < 1e-12:
         return (vals[0], vals[0])
-    rng = random.Random(seed)
+    randrange = random.Random(seed).randrange
     means: list[float] = []
+    means_append = means.append
     inv_n = 1.0 / n
+    r_n = range(n)
     for _ in range(b):
         s = 0.0
-        for _ in range(n):
-            s += vals[rng.randrange(n)]
-        means.append(s * inv_n)
+        for _ in r_n:
+            s += vals[randrange(n)]
+        means_append(s * inv_n)
     means.sort()
     return (quantile_sorted(means, 0.025), quantile_sorted(means, 0.975))
 
@@ -290,14 +310,16 @@ def paired_bootstrap_diff(
         lo = hi = obs_diff
         p_boot = 1.0 if abs(obs_diff) < 1e-9 else min(1.0, 2.0 / (b + 1))
     else:
-        rng = random.Random(seed)
+        randrange = random.Random(seed).randrange
         boots: list[float] = []
+        boots_append = boots.append
         inv_n = 1.0 / n
+        r_n = range(n)
         for _ in range(b):
             s = 0.0
-            for _ in range(n):
-                s += diffs[rng.randrange(n)]
-            boots.append(s * inv_n)
+            for _ in r_n:
+                s += diffs[randrange(n)]
+            boots_append(s * inv_n)
         boots.sort()
         lo = quantile_sorted(boots, 0.025)
         hi = quantile_sorted(boots, 0.975)
@@ -329,6 +351,91 @@ def paired_bootstrap_diff(
         "significant": sig,
         "verdict": verdict,
     }
+
+
+def _boot_task_worker(task: tuple[Any, ...]) -> Any:
+    kind = task[0]
+    if kind == "mean":
+        _, vals, b, seed, single_n = task
+        return bootstrap_mean_ci(vals, b=b, seed=seed, single_n=single_n)
+    _, vals_a, vals_b, b, seed = task
+    return paired_bootstrap_diff(vals_a, vals_b, b=b, seed=seed)
+
+
+class _BootstrapBatch:
+    """Deferred, deduplicated, LPT-scheduled multiprocessing bootstrap batch (100% bit-exact)."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[tuple[Any, ...], tuple[int, tuple[Any, ...]]] = {}
+        self._callbacks: dict[tuple[Any, ...], list[Callable[[Any], None]]] = {}
+        self._post_hooks: list[Callable[[], None]] = []
+
+    def add_mean_ci(
+        self,
+        vals: list[float],
+        callback: Callable[[tuple[float, float] | None], None],
+        *,
+        b: int = BOOTSTRAP_B,
+        seed: int = BOOTSTRAP_SEED,
+        single_n: int | None = None,
+    ) -> None:
+        n = len(vals)
+        if n <= 1 or (max(vals) - min(vals) < 1e-12):
+            callback(bootstrap_mean_ci(vals, b=b, seed=seed, single_n=single_n))
+            return
+        key = ("mean", tuple(vals), b, seed, single_n)
+        if key not in self._tasks:
+            self._tasks[key] = (n * b, ("mean", vals, b, seed, single_n))
+            self._callbacks[key] = []
+        self._callbacks[key].append(callback)
+
+    def add_paired_diff(
+        self,
+        vals_a: list[float],
+        vals_b: list[float],
+        callback: Callable[[dict[str, Any]], None],
+        *,
+        b: int = BOOTSTRAP_B,
+        seed: int = BOOTSTRAP_SEED,
+    ) -> None:
+        n = len(vals_a)
+        if n <= 1:
+            callback(paired_bootstrap_diff(vals_a, vals_b, b=b, seed=seed))
+            return
+        key = ("paired", tuple(vals_a), tuple(vals_b), b, seed)
+        if key not in self._tasks:
+            self._tasks[key] = (n * b, ("paired", vals_a, vals_b, b, seed))
+            self._callbacks[key] = []
+        self._callbacks[key].append(callback)
+
+    def add_post_hook(self, fn: Callable[[], None]) -> None:
+        self._post_hooks.append(fn)
+
+    def flush(self) -> None:
+        if self._tasks:
+            # Longest-Processing-Time-First order so heavy n=200 waterway jobs launch first.
+            ordered_keys = sorted(self._tasks.keys(), key=lambda k: -self._tasks[k][0])
+            payloads = [self._tasks[k][1] for k in ordered_keys]
+            max_w = min(len(payloads), min(20, os.cpu_count() or 4))
+            results: list[Any]
+            if max_w > 1:
+                try:
+                    mp_ctx = _get_mp_context()
+                    with concurrent.futures.ProcessPoolExecutor(max_workers=max_w, mp_context=mp_ctx) as ex:
+                        results = list(ex.map(_boot_task_worker, payloads))
+                except Exception:
+                    results = [_boot_task_worker(p) for p in payloads]
+            else:
+                results = [_boot_task_worker(p) for p in payloads]
+            for key, res in zip(ordered_keys, results):
+                for cb in self._callbacks[key]:
+                    cb(res)
+            self._tasks.clear()
+            self._callbacks.clear()
+        hooks = self._post_hooks
+        self._post_hooks = []
+        for fn in hooks:
+            fn()
 
 
 def apply_holm_bonferroni(rows: list[dict[str, Any]], alpha: float = 0.05) -> None:
@@ -468,6 +575,8 @@ def compute_waterway_tests(
     waterway: dict[str, dict[str, dict[str, Any]]],
     by_id: dict[str, dict[str, Any]],
     alpha: float = 0.05,
+    *,
+    boot_batch: _BootstrapBatch | None = None,
 ) -> list[dict[str, Any]]:
     """Test head solvers against CraftZero v2 512 on 200-ep Waterway with Holm-Bonferroni per orb mode."""
     all_rows: list[dict[str, Any]] = []
@@ -475,6 +584,28 @@ def compute_waterway_tests(
     if ref_id not in waterway:
         return all_rows
     ref_name = by_id[ref_id]["short"] if ref_id in by_id else ref_id
+
+    def _apply_ww_holm(fam_rows: list[dict[str, Any]]) -> None:
+        m = len(fam_rows)
+        if m <= 0:
+            return
+        order = sorted(range(m), key=lambda i: float(fam_rows[i]["p_value"]))
+        prev_adj = 0.0
+        for rank, idx in enumerate(order):
+            p_raw = float(fam_rows[idx]["p_value"])
+            p_adj = min(1.0, max(prev_adj, p_raw * (m - rank)))
+            prev_adj = p_adj
+            row = fam_rows[idx]
+            row["p_holm"] = p_adj
+            sig_h = p_adj < alpha
+            row["significant_holm"] = sig_h
+            if sig_h:
+                row["verdict_holm"] = "显著（前者更高）" if row["diff_pp"] > 0 else "显著（后者更高）"
+            elif row["significant"]:
+                row["verdict_holm"] = "名义显著（校正后不显著）"
+            else:
+                row["verdict_holm"] = "未达 0.05 显著"
+
     for orb_key in ("dataset", "community"):
         r_ref = waterway[ref_id].get(orb_key)
         if not r_ref:
@@ -484,8 +615,7 @@ def compute_waterway_tests(
             r_a = waterway.get(sid, {}).get(orb_key)
             if not r_a:
                 continue
-            res = compare_waterway_pair(r_a, r_ref)
-            fam_rows.append({
+            base_meta = {
                 "orb": orb_key,
                 "solver_a_id": sid,
                 "solver_a": by_id[sid]["short"] if sid in by_id else sid,
@@ -493,27 +623,54 @@ def compute_waterway_tests(
                 "solver_b_id": ref_id,
                 "solver_b": ref_name,
                 "solver_b_compact": by_id[ref_id]["compact"] if ref_id in by_id else ref_id,
-                **res,
-            })
-        # Apply Holm-Bonferroni across all variants in this orb family (m = len(fam_rows))
-        m = len(fam_rows)
-        if m > 0:
-            order = sorted(range(m), key=lambda i: float(fam_rows[i]["p_value"]))
-            prev_adj = 0.0
-            for rank, idx in enumerate(order):
-                p_raw = float(fam_rows[idx]["p_value"])
-                p_adj = min(1.0, max(prev_adj, p_raw * (m - rank)))
-                prev_adj = p_adj
-                row = fam_rows[idx]
-                row["p_holm"] = p_adj
-                sig_h = p_adj < alpha
-                row["significant_holm"] = sig_h
-                if sig_h:
-                    row["verdict_holm"] = "显著（前者更高）" if row["diff_pp"] > 0 else "显著（后者更高）"
-                elif row["significant"]:
-                    row["verdict_holm"] = "名义显著（校正后不显著）"
-                else:
-                    row["verdict_holm"] = "未达 0.05 显著"
+            }
+            vec_a = r_a.get("episode_target_success")
+            vec_b = r_ref.get("episode_target_success")
+            if (
+                boot_batch is not None
+                and isinstance(vec_a, list)
+                and isinstance(vec_b, list)
+                and len(vec_a) > 0
+                and len(vec_a) == len(vec_b)
+            ):
+                fa = [1.0 if x else 0.0 for x in vec_a]
+                fb = [1.0 if x else 0.0 for x in vec_b]
+                pa = float(r_a["target_success_rate"]) * 100.0
+                pb = float(r_ref["target_success_rate"]) * 100.0
+                diff_pp = pa - pb
+                b_cnt = sum(1 for a, b in zip(fa, fb) if a > 0.5 and b < 0.5)
+                c_cnt = sum(1 for a, b in zip(fa, fb) if a < 0.5 and b > 0.5)
+                p_val = mcnemar_exact_p(b_cnt, c_cnt)
+                sig = p_val < 0.05
+                row = {
+                    **base_meta,
+                    "method": "paired_mcnemar",
+                    "method_zh": "配对 McNemar + 自助法",
+                    "n_episodes": len(fa),
+                    "pct_a": pa,
+                    "pct_b": pb,
+                    "diff_pp": diff_pp,
+                    "ci_lo_pp": None,
+                    "ci_hi_pp": None,
+                    "b_only_a": b_cnt,
+                    "c_only_b": c_cnt,
+                    "p_value": p_val,
+                    "significant": sig,
+                    "verdict": ("显著（前者更高）" if diff_pp > 0 else "显著（后者更高）") if sig else "未达 0.05 显著",
+                }
+                def _fill_ww(boot: dict[str, Any], target_row: dict[str, Any] = row) -> None:
+                    target_row["diff_pp"] = boot["diff_pp"]
+                    target_row["ci_lo_pp"] = boot["ci_lo_pp"]
+                    target_row["ci_hi_pp"] = boot["ci_hi_pp"]
+                boot_batch.add_paired_diff(fa, fb, _fill_ww, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED)
+                fam_rows.append(row)
+            else:
+                res = compare_waterway_pair(r_a, r_ref)
+                fam_rows.append({**base_meta, **res})
+        if boot_batch is not None:
+            boot_batch.add_post_hook(lambda fr=fam_rows: _apply_ww_holm(fr))
+        else:
+            _apply_ww_holm(fam_rows)
         all_rows.extend(fam_rows)
     return all_rows
 
@@ -559,7 +716,12 @@ def load_dataset(dataset_path: Path) -> tuple[dict[str, Any], list[dict[str, Any
     return ds, ds["recipes"]
 
 
-def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def load_solvers_from_dir(
+    results_dir: Path,
+    recipes: list[dict[str, Any]],
+    *,
+    boot_batch: _BootstrapBatch | None = None,
+) -> list[dict[str, Any]]:
     solvers: list[dict[str, Any]] = []
     if not results_dir.exists():
         return solvers
@@ -689,18 +851,21 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
         overall_tgt_vals = [float(r["target_success_rate"]) for r in sup_rows if r.get("target_success_rate") is not None]
         exp_tgt_vals = [float(r["target_success_rate"]) for r in exp_rows if r.get("target_success_rate") is not None]
         exp_eff_tgt_vals = [float(r["target_success_rate"]) for r in exp_eff_rows if r.get("target_success_rate") is not None]
-        overall_ci = bootstrap_mean_ci(
-            overall_tgt_vals,
-            single_n=int(sup_rows[0].get("episodes_run") or 0) if len(sup_rows) == 1 else None,
-        )
-        exp_ci = bootstrap_mean_ci(
-            exp_tgt_vals,
-            single_n=int(exp_rows[0].get("episodes_run") or 0) if len(exp_rows) == 1 else None,
-        )
-        exp_eff_ci = bootstrap_mean_ci(
-            exp_eff_tgt_vals,
-            single_n=int(exp_eff_rows[0].get("episodes_run") or 0) if len(exp_eff_rows) == 1 else None,
-        )
+        overall_single_n = int(sup_rows[0].get("episodes_run") or 0) if len(sup_rows) == 1 else None
+        exp_single_n = int(exp_rows[0].get("episodes_run") or 0) if len(exp_rows) == 1 else None
+        exp_eff_single_n = int(exp_eff_rows[0].get("episodes_run") or 0) if len(exp_eff_rows) == 1 else None
+        if boot_batch is None:
+            overall_ci = bootstrap_mean_ci(overall_tgt_vals, single_n=overall_single_n)
+            exp_ci = bootstrap_mean_ci(exp_tgt_vals, single_n=exp_single_n)
+            exp_eff_ci = (
+                exp_ci
+                if exp_eff_tgt_vals == exp_tgt_vals and exp_eff_single_n == exp_single_n
+                else bootstrap_mean_ci(exp_eff_tgt_vals, single_n=exp_eff_single_n)
+            )
+        else:
+            overall_ci = None
+            exp_ci = None
+            exp_eff_ci = None
 
         # Expert step distribution across non-broken, non-all-timeout expert recipes
         exp_steps_list = sorted(
@@ -831,6 +996,23 @@ def load_solvers_from_dir(results_dir: Path, recipes: list[dict[str, Any]]) -> l
             "solver_version": str(meta.get("solver_version") or "—"),
         }
 
+        if boot_batch is not None:
+            boot_batch.add_mean_ci(
+                overall_tgt_vals,
+                lambda ci, st=stats: st.__setitem__("target_success_ci", ci),
+                single_n=overall_single_n,
+            )
+            boot_batch.add_mean_ci(
+                exp_tgt_vals,
+                lambda ci, st=stats: st.__setitem__("expert_target_ci", ci),
+                single_n=exp_single_n,
+            )
+            boot_batch.add_mean_ci(
+                exp_eff_tgt_vals,
+                lambda ci, st=stats: st.__setitem__("expert_effective_target_ci", ci),
+                single_n=exp_eff_single_n,
+            )
+
         solvers.append({
             "id": sid,
             "label": label,
@@ -910,6 +1092,8 @@ def load_waterway_200ep(waterway_dir: Path) -> dict[str, dict[str, dict[str, Any
 def compute_paired_stats(
     recipes: list[dict[str, Any]],
     solvers: list[dict[str, Any]],
+    *,
+    boot_batch: _BootstrapBatch | None = None,
 ) -> list[dict[str, Any]]:
     """Compute paired bootstrap 95% CI tests for required core pairs on expert & overall scopes."""
     by_id = {s["id"]: s for s in solvers}
@@ -934,17 +1118,26 @@ def compute_paired_stats(
                 if ra.get("supported") and rb.get("supported"):
                     va.append(float(ra.get("target_success_rate") or 0.0))
                     vb.append(float(rb.get("target_success_rate") or 0.0))
-            res = paired_bootstrap_diff(va, vb, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED)
-            scope_rows.append({
+            base_row = {
                 "scope": scope_key,
                 "scope_label": scope_label,
                 "solver_a_id": id_a,
                 "solver_a": sa["short"],
                 "solver_b_id": id_b,
                 "solver_b": sb["short"],
-                **res,
-            })
-        apply_holm_bonferroni(scope_rows)
+            }
+            if boot_batch is not None:
+                boot_batch.add_paired_diff(
+                    va, vb, lambda res, r=base_row: r.update(res), b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED
+                )
+                scope_rows.append(base_row)
+            else:
+                res = paired_bootstrap_diff(va, vb, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED)
+                scope_rows.append({**base_row, **res})
+        if boot_batch is not None:
+            boot_batch.add_post_hook(lambda sr=scope_rows: apply_holm_bonferroni(sr))
+        else:
+            apply_holm_bonferroni(scope_rows)
         results.extend(scope_rows)
     return results
 
@@ -953,17 +1146,42 @@ def compute_sensitivity_stats(
     recipes: list[dict[str, Any]],
     main_solvers: list[dict[str, Any]],
     comm_solvers: list[dict[str, Any]],
+    *,
+    boot_batch: _BootstrapBatch | None = None,
 ) -> list[dict[str, Any]]:
     """Compare dataset vs community orb model for all overlapping solvers (overall & expert)."""
-    main_by = {s["id"]: s for s in main_solvers}
     comm_by = {s["id"]: s for s in comm_solvers}
     out: list[dict[str, Any]] = []
+
+    def _pack_ov(ov_res: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "n": ov_res["n_paired"],
+            "dataset_pct": ov_res["mean_b_pct"],
+            "community_pct": ov_res["mean_a_pct"],
+            "delta_pp": ov_res["diff_pp"],
+            "ci_lo_pp": ov_res["ci_lo_pp"],
+            "ci_hi_pp": ov_res["ci_hi_pp"],
+            "significant": ov_res["significant"],
+            "verdict": "社区更高（显著）" if (ov_res["ci_lo_pp"] or 0.0) > 1e-9 else ("校准更高（显著）" if (ov_res["ci_hi_pp"] or 0.0) < -1e-9 else "无显著差异"),
+        }
+
+    def _pack_ex(ex_res: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "n": ex_res["n_paired"],
+            "dataset_pct": ex_res["mean_b_pct"],
+            "community_pct": ex_res["mean_a_pct"],
+            "delta_pp": ex_res["diff_pp"],
+            "ci_lo_pp": ex_res["ci_lo_pp"],
+            "ci_hi_pp": ex_res["ci_hi_pp"],
+            "significant": ex_res["significant"],
+            "verdict": "无高难覆盖" if ex_res["n_paired"] == 0 else ("社区更高（显著）" if (ex_res["ci_lo_pp"] or 0.0) > 1e-9 else ("校准更高（显著）" if (ex_res["ci_hi_pp"] or 0.0) < -1e-9 else "无显著差异")),
+        }
+
     for s in main_solvers:
         sid = s["id"]
         if sid not in comm_by:
             continue
         sc = comm_by[sid]
-        # Overall paired
         ov_ds, ov_cm = [], []
         ex_ds, ex_cm = [], []
         for r_ds, rm, rc in zip(recipes, s["per_recipe"], sc["per_recipe"]):
@@ -975,35 +1193,24 @@ def compute_sensitivity_stats(
                 if r_ds["is_expert"]:
                     ex_ds.append(vm)
                     ex_cm.append(vc)
-        ov_res = paired_bootstrap_diff(ov_cm, ov_ds, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED)
-        ex_res = paired_bootstrap_diff(ex_cm, ex_ds, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED)
-        out.append({
+        entry: dict[str, Any] = {
             "solver_id": sid,
             "short": s["short"],
             "compact": s["compact"],
             "color": s["color"],
             "has_expert": len(ex_ds) > 0,
-            "overall": {
-                "n": ov_res["n_paired"],
-                "dataset_pct": ov_res["mean_b_pct"],
-                "community_pct": ov_res["mean_a_pct"],
-                "delta_pp": ov_res["diff_pp"],
-                "ci_lo_pp": ov_res["ci_lo_pp"],
-                "ci_hi_pp": ov_res["ci_hi_pp"],
-                "significant": ov_res["significant"],
-                "verdict": "社区更高（显著）" if (ov_res["ci_lo_pp"] or 0.0) > 1e-9 else ("校准更高（显著）" if (ov_res["ci_hi_pp"] or 0.0) < -1e-9 else "无显著差异"),
-            },
-            "expert": {
-                "n": ex_res["n_paired"],
-                "dataset_pct": ex_res["mean_b_pct"],
-                "community_pct": ex_res["mean_a_pct"],
-                "delta_pp": ex_res["diff_pp"],
-                "ci_lo_pp": ex_res["ci_lo_pp"],
-                "ci_hi_pp": ex_res["ci_hi_pp"],
-                "significant": ex_res["significant"],
-                "verdict": "无高难覆盖" if ex_res["n_paired"] == 0 else ("社区更高（显著）" if (ex_res["ci_lo_pp"] or 0.0) > 1e-9 else ("校准更高（显著）" if (ex_res["ci_hi_pp"] or 0.0) < -1e-9 else "无显著差异")),
-            },
-        })
+        }
+        if boot_batch is not None:
+            boot_batch.add_paired_diff(
+                ov_cm, ov_ds, lambda res, e=entry: e.__setitem__("overall", _pack_ov(res)), b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED
+            )
+            boot_batch.add_paired_diff(
+                ex_cm, ex_ds, lambda res, e=entry: e.__setitem__("expert", _pack_ex(res)), b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED
+            )
+        else:
+            entry["overall"] = _pack_ov(paired_bootstrap_diff(ov_cm, ov_ds, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED))
+            entry["expert"] = _pack_ex(paired_bootstrap_diff(ex_cm, ex_ds, b=BOOTSTRAP_B, seed=BOOTSTRAP_SEED))
+        out.append(entry)
     return out
 
 
@@ -1166,12 +1373,7 @@ class SvgCanvas:
         return "\n".join(header + self.parts) + "\n</svg>\n"
 
 
-def save_svg_and_png(svg: SvgCanvas, stem: str, out: OutputPaths, png_width: int = 2600) -> tuple[Path, Path]:
-    rsvg_bin = check_rsvg_convert()
-    out.charts_dir.mkdir(parents=True, exist_ok=True)
-    svg_path = out.charts_dir / f"{stem}.svg"
-    png_path = out.charts_dir / f"{stem}.png"
-    svg_path.write_text(svg.to_svg(), encoding="utf-8")
+def _render_svg_to_png(rsvg_bin: str, svg_path: Path, png_path: Path, png_width: int) -> Path:
     subprocess.run([rsvg_bin, "-w", str(png_width), "-o", str(png_path), str(svg_path)], check=True)
     if OXIPNG_BIN:
         try:
@@ -1183,6 +1385,19 @@ def save_svg_and_png(svg: SvgCanvas, stem: str, out: OutputPaths, png_width: int
             subprocess.run([OPTIPNG_BIN, "-o2", "-quiet", str(png_path)], check=True)
         except subprocess.CalledProcessError as e:
             print(f"[WARN] optipng failed on {png_path.name}: {e}", file=sys.stderr)
+    return png_path
+
+
+def save_svg_and_png(svg: SvgCanvas, stem: str, out: OutputPaths, png_width: int = 2600) -> tuple[Path, Path]:
+    rsvg_bin = check_rsvg_convert()
+    out.charts_dir.mkdir(parents=True, exist_ok=True)
+    svg_path = out.charts_dir / f"{stem}.svg"
+    png_path = out.charts_dir / f"{stem}.png"
+    svg_path.write_text(svg.to_svg(), encoding="utf-8")
+    if out.png_executor is not None:
+        out._png_futures.append(out.png_executor.submit(_render_svg_to_png, rsvg_bin, svg_path, png_path, png_width))
+    else:
+        _render_svg_to_png(rsvg_bin, svg_path, png_path, png_width)
     return svg_path, png_path
 
 
@@ -1504,6 +1719,25 @@ def place_scatter_labels(
     n = len(order)
     boxes: list[tuple[float, float, float, float] | None] = [None] * n
     leaders: list[tuple[tuple[float, float], tuple[float, float]] | None] = [None] * n
+    leader_aabbs: list[tuple[float, float, float, float] | None] = [None] * n
+
+    # Precompute compact obstacle tuples & AABBs for fast coarse filtering (100% identical costs)
+    poly_segs_aabb: list[tuple[tuple[float, float], tuple[float, float], float, float, float, float]] = [
+        (p1, p2, min(p1[0], p2[0]), min(p1[1], p2[1]), max(p1[0], p2[0]), max(p1[1], p2[1]))
+        for p1, p2 in poly_segs
+    ]
+    bubble_geom: list[tuple[dict[str, Any], float, float, float, float, float, float | None, float | None]] = [
+        (ob, ob["cx"], ob["cy"], ob["r"], ob["r"] + 7.5, ob["r"] + 4.5, ob.get("y_ci_hi"), ob.get("y_ci_lo"))
+        for ob in bubbles
+    ]
+    _hypot = math.hypot
+    _seg_rect = _seg_intersects_rect
+    _seg_x = _seg_intersect
+    _seg_pt = _seg_dist_point
+    min_bx = px0 + 4.0
+    max_bx_base = px0 + pw - 4.0
+    min_by = py0 + 4.0
+    max_by = py0 + ph - th - 4.0
 
     def build_candidates(b: dict[str, Any], tw: float) -> list[tuple[float, float]]:
         cx, cy, r = b["cx"], b["cy"], b["r"]
@@ -1544,94 +1778,184 @@ def place_scatter_labels(
         for dy in (-118.0, -140.0, -162.0, 118.0, 140.0):
             for ddx in (-tw / 2.0, -tw + 12.0, -12.0, 12.0):
                 cands.append((cx + ddx, cy + dy - th / 2.0))
-        return cands
+        # Pre-clamp & deduplicate preserving first-seen order (identical clamped box -> identical cost)
+        max_bx_i = max_bx_base - tw
+        seen: set[tuple[float, float]] = set()
+        deduped: list[tuple[float, float]] = []
+        for lx, ly in cands:
+            bx = min_bx if lx < min_bx else (max_bx_i if lx > max_bx_i else lx)
+            by = min_by if ly < min_by else (max_by if ly > max_by else ly)
+            pt = (bx, by)
+            if pt not in seen:
+                seen.add(pt)
+                deduped.append(pt)
+        return deduped
+
+    def _set_leader(i: int, seg: tuple[tuple[float, float], tuple[float, float]] | None) -> None:
+        leaders[i] = seg
+        if seg is None:
+            leader_aabbs[i] = None
+        else:
+            p1, p2 = seg
+            leader_aabbs[i] = (
+                p1[0] if p1[0] < p2[0] else p2[0],
+                p1[1] if p1[1] < p2[1] else p2[1],
+                p1[0] if p1[0] > p2[0] else p2[0],
+                p1[1] if p1[1] > p2[1] else p2[1],
+            )
 
     def eval_candidate(
-        idx: int, b: dict[str, Any], tw: float, lx: float, ly: float
+        idx: int, b: dict[str, Any], tw: float, lx: float, ly: float,
+        cost_limit: float = 1e18,
     ) -> tuple[float, tuple[float, float, float, float], tuple[tuple[float, float], tuple[float, float]] | None]:
         cx, cy, r = b["cx"], b["cy"], b["r"]
-        bx = max(px0 + 4.0, min(px0 + pw - tw - 4.0, lx))
-        by = max(py0 + 4.0, min(py0 + ph - th - 4.0, ly))
-        box = (bx, by, bx + tw, by + th)
+        max_bx_i = max_bx_base - tw
+        bx = min_bx if lx < min_bx else (max_bx_i if lx > max_bx_i else lx)
+        by = min_by if ly < min_by else (max_by if ly > max_by else ly)
+        bx2 = bx + tw
+        by2 = by + th
+        box = (bx, by, bx2, by2)
+
+        # Lower bound from pure distance/leader length (all obstacle penalties are >= 0)
+        ax = bx if cx < bx else (bx2 if cx > bx2 else cx)
+        ay = by if cy < by else (by2 if cy > by2 else cy)
+        leader_len = _hypot(ax - cx, ay - cy)
+        dist_center = _hypot(0.5 * (bx + bx2) - cx, 0.5 * (by + by2) - cy)
+        base_dist_cost = dist_center * 1.15 + leader_len * 1.05 + 0.008 * leader_len * leader_len + abs(0.5 * (by + by2) - cy) * 0.65
+        if base_dist_cost >= cost_limit:
+            return base_dist_cost, box, None
+
         cost = 0.0
+        bx_pad_lo = bx - pad_box
+        bx_pad_hi = bx2 + pad_box
+        by_pad_lo = by - pad_box
+        by_pad_hi = by2 + pad_box
 
         # Overlap with fixed obstacles and other placed boxes
         for ob in base_obstacles:
-            ox = max(0.0, min(box[2], ob[2]) - max(box[0], ob[0]) + pad_box)
-            oy = max(0.0, min(box[3], ob[3]) - max(box[1], ob[1]) + pad_box)
-            if ox > 0 and oy > 0:
-                cost += 250000.0 + ox * oy * 40.0
+            if bx_pad_hi > ob[0] and ob[2] > bx_pad_lo and by_pad_hi > ob[1] and ob[3] > by_pad_lo:
+                ox = (bx2 if bx2 < ob[2] else ob[2]) - (bx if bx > ob[0] else ob[0]) + pad_box
+                oy = (by2 if by2 < ob[3] else ob[3]) - (by if by > ob[1] else ob[1]) + pad_box
+                if ox > 0.0 and oy > 0.0:
+                    cost += 250000.0 + ox * oy * 40.0
+                    if cost + base_dist_cost >= cost_limit:
+                        return cost + base_dist_cost, box, None
         for j, ob in enumerate(boxes):
             if j == idx or ob is None:
                 continue
-            ox = max(0.0, min(box[2], ob[2]) - max(box[0], ob[0]) + pad_box)
-            oy = max(0.0, min(box[3], ob[3]) - max(box[1], ob[1]) + pad_box)
-            if ox > 0 and oy > 0:
-                cost += 250000.0 + ox * oy * 40.0
+            if bx_pad_hi > ob[0] and ob[2] > bx_pad_lo and by_pad_hi > ob[1] and ob[3] > by_pad_lo:
+                ox = (bx2 if bx2 < ob[2] else ob[2]) - (bx if bx > ob[0] else ob[0]) + pad_box
+                oy = (by2 if by2 < ob[3] else ob[3]) - (by if by > ob[1] else ob[1]) + pad_box
+                if ox > 0.0 and oy > 0.0:
+                    cost += 250000.0 + ox * oy * 40.0
+                    if cost + base_dist_cost >= cost_limit:
+                        return cost + base_dist_cost, box, None
+        bx_m45, by_m45, bx2_p45, by2_p45 = bx - 4.5, by - 4.5, bx2 + 4.5, by2 + 4.5
+        box_exp45 = (bx_m45, by_m45, bx2_p45, by2_p45)
         for j, seg in enumerate(leaders):
             if j == idx or seg is None:
                 continue
-            if _seg_intersects_rect(seg[0], seg[1], (box[0] - 4.5, box[1] - 4.5, box[2] + 4.5, box[3] + 4.5)):
-                cost += 120000.0
+            la = leader_aabbs[j]
+            if la is not None and not (la[2] < bx_m45 or la[0] > bx2_p45 or la[3] < by_m45 or la[1] > by2_p45):
+                if _seg_rect(seg[0], seg[1], box_exp45):
+                    cost += 120000.0
+                    if cost + base_dist_cost >= cost_limit:
+                        return cost + base_dist_cost, box, None
 
         # Overlap with bubbles and vertical CI error bars (including own CI bar)
-        for ob in bubbles:
-            nx = max(box[0], min(ob["cx"], box[2]))
-            ny = max(box[1], min(ob["cy"], box[3]))
-            d = math.hypot(nx - ob["cx"], ny - ob["cy"])
-            if d < ob["r"] + 7.5:
-                cost += 70000.0 + (ob["r"] + 7.5 - d) * 250.0
-            y_hi_bar = ob.get("y_ci_hi")
-            y_lo_bar = ob.get("y_ci_lo")
+        bx_m55, bx2_p55 = bx - 5.5, bx2 + 5.5
+        for _ob, ocx, ocy, _or, r_pad, _r_lpad, y_hi_bar, y_lo_bar in bubble_geom:
+            if bx - r_pad < ocx < bx2 + r_pad and by - r_pad < ocy < by2 + r_pad:
+                nx = bx if ocx < bx else (bx2 if ocx > bx2 else ocx)
+                ny = by if ocy < by else (by2 if ocy > by2 else ocy)
+                d = _hypot(nx - ocx, ny - ocy)
+                if d < r_pad:
+                    cost += 70000.0 + (r_pad - d) * 250.0
+                    if cost + base_dist_cost >= cost_limit:
+                        return cost + base_dist_cost, box, None
             if y_hi_bar is not None and y_lo_bar is not None:
-                if box[0] - 5.5 <= ob["cx"] <= box[2] + 5.5 and not (box[3] < y_hi_bar - 3.5 or box[1] > y_lo_bar + 3.5):
+                if bx_m55 <= ocx <= bx2_p55 and not (by2 < y_hi_bar - 3.5 or by > y_lo_bar + 3.5):
                     cost += 38000.0
+                    if cost + base_dist_cost >= cost_limit:
+                        return cost + base_dist_cost, box, None
 
         # Overlap with Pareto frontier polyline segments (padded slightly so capsules stay cleanly off the curve)
-        exp_box = (box[0] - 3.5, box[1] - 3.5, box[2] + 3.5, box[3] + 3.5)
-        for p1, p2 in poly_segs:
-            if _seg_intersects_rect(p1, p2, exp_box):
-                cost += 85000.0
+        bx_m35, by_m35, bx2_p35, by2_p35 = bx - 3.5, by - 3.5, bx2 + 3.5, by2 + 3.5
+        exp_box = (bx_m35, by_m35, bx2_p35, by2_p35)
+        for p1, p2, sminx, sminy, smaxx, smaxy in poly_segs_aabb:
+            if not (smaxx < bx_m35 or sminx > bx2_p35 or smaxy < by_m35 or sminy > by2_p35):
+                if _seg_rect(p1, p2, exp_box):
+                    cost += 85000.0
+                    if cost + base_dist_cost >= cost_limit:
+                        return cost + base_dist_cost, box, None
 
         # Leader line collision checks
-        ax = max(bx, min(cx, bx + tw))
-        ay = max(by, min(cy, by + th))
-        leader_len = math.hypot(ax - cx, ay - cy)
         leader_seg: tuple[tuple[float, float], tuple[float, float]] | None = None
         if leader_len > r + 3.5:
-            leader_seg = ((cx, cy), (ax, ay))
+            p_start = (cx, cy)
+            p_end = (ax, ay)
+            leader_seg = (p_start, p_end)
+            l_minx = cx if cx < ax else ax
+            l_maxx = ax if cx < ax else cx
+            l_miny = cy if cy < ay else ay
+            l_maxy = ay if cy < ay else cy
             for ob in base_obstacles:
-                if _seg_intersects_rect((cx, cy), (ax, ay), ob):
-                    cost += 60000.0
+                if not (l_maxx < ob[0] or l_minx > ob[2] or l_maxy < ob[1] or l_miny > ob[3]):
+                    if _seg_rect(p_start, p_end, ob):
+                        cost += 60000.0
+                        if cost + base_dist_cost >= cost_limit:
+                            return cost + base_dist_cost, box, None
             for j, ob in enumerate(boxes):
                 if j == idx or ob is None:
                     continue
-                if _seg_intersects_rect((cx, cy), (ax, ay), (ob[0] - 4.5, ob[1] - 4.5, ob[2] + 4.5, ob[3] + 4.5)):
-                    cost += 120000.0
+                if not (l_maxx < ob[0] - 4.5 or l_minx > ob[2] + 4.5 or l_maxy < ob[1] - 4.5 or l_miny > ob[3] + 4.5):
+                    if _seg_rect(p_start, p_end, (ob[0] - 4.5, ob[1] - 4.5, ob[2] + 4.5, ob[3] + 4.5)):
+                        cost += 120000.0
+                        if cost + base_dist_cost >= cost_limit:
+                            return cost + base_dist_cost, box, None
             for j, seg in enumerate(leaders):
                 if j == idx or seg is None:
                     continue
-                if _seg_intersect((cx, cy), (ax, ay), seg[0], seg[1]):
-                    cost += 35000.0
-            for p1, p2 in poly_segs:
-                is_endpoint = (math.hypot(p1[0] - cx, p1[1] - cy) < 2.0) or (math.hypot(p2[0] - cx, p2[1] - cy) < 2.0)
-                if not is_endpoint and _seg_intersect((cx, cy), (ax, ay), p1, p2):
-                    cost += 24000.0
-            for ob in bubbles:
+                la = leader_aabbs[j]
+                if la is not None and not (l_maxx < la[0] or l_minx > la[2] or l_maxy < la[1] or l_miny > la[3]):
+                    if _seg_x(p_start, p_end, seg[0], seg[1]):
+                        cost += 35000.0
+                        if cost + base_dist_cost >= cost_limit:
+                            return cost + base_dist_cost, box, None
+            for p1, p2, sminx, sminy, smaxx, smaxy in poly_segs_aabb:
+                if not (l_maxx < sminx or l_minx > smaxx or l_maxy < sminy or l_miny > smaxy):
+                    is_endpoint = (_hypot(p1[0] - cx, p1[1] - cy) < 2.0) or (_hypot(p2[0] - cx, p2[1] - cy) < 2.0)
+                    if not is_endpoint and _seg_x(p_start, p_end, p1, p2):
+                        cost += 24000.0
+                        if cost + base_dist_cost >= cost_limit:
+                            return cost + base_dist_cost, box, None
+            lax = ax - cx
+            lay = ay - cy
+            for ob, ocx, ocy, _or, _r_pad, r_lpad, y_hi_bar, y_lo_bar in bubble_geom:
                 if ob is b:
                     continue
-                d_ob_start = math.hypot(ob["cx"] - cx, ob["cy"] - cy)
-                moving_toward = ((ax - cx) * (ob["cx"] - cx) + (ay - cy) * (ob["cy"] - cy)) > 0.0
-                if (d_ob_start >= ob["r"] + 5.0 or moving_toward) and _seg_dist_point((cx, cy), (ax, ay), (ob["cx"], ob["cy"])) < ob["r"] + 4.5:
-                    cost += 90000.0
-                y_hi_bar = ob.get("y_ci_hi")
-                y_lo_bar = ob.get("y_ci_lo")
-                if y_hi_bar is not None and y_lo_bar is not None:
-                    if (abs(ob["cx"] - cx) >= 4.0 or moving_toward) and _seg_intersect((cx, cy), (ax, ay), (ob["cx"], y_hi_bar), (ob["cx"], y_lo_bar)):
+                in_circle_aabb = (l_minx - r_lpad < ocx < l_maxx + r_lpad) and (l_miny - r_lpad < ocy < l_maxy + r_lpad)
+                in_ci_aabb = (
+                    y_hi_bar is not None
+                    and y_lo_bar is not None
+                    and l_minx <= ocx <= l_maxx
+                    and not (l_maxy < y_hi_bar or l_miny > y_lo_bar)
+                )
+                if not in_circle_aabb and not in_ci_aabb:
+                    continue
+                moving_toward = (lax * (ocx - cx) + lay * (ocy - cy)) > 0.0
+                if in_circle_aabb:
+                    if (moving_toward or _hypot(ocx - cx, ocy - cy) >= _or + 5.0) and _seg_pt(p_start, p_end, (ocx, ocy)) < r_lpad:
+                        cost += 90000.0
+                        if cost + base_dist_cost >= cost_limit:
+                            return cost + base_dist_cost, box, None
+                if in_ci_aabb:
+                    if (abs(ocx - cx) >= 4.0 or moving_toward) and _seg_x(p_start, p_end, (ocx, y_hi_bar), (ocx, y_lo_bar)):
                         cost += 28000.0
+                        if cost + base_dist_cost >= cost_limit:
+                            return cost + base_dist_cost, box, None
 
-        dist_center = math.hypot(0.5 * (box[0] + box[2]) - cx, 0.5 * (box[1] + box[3]) - cy)
-        cost += dist_center * 1.15 + leader_len * 1.05 + 0.008 * leader_len * leader_len + abs(0.5 * (box[1] + box[3]) - cy) * 0.65
+        cost += base_dist_cost
         return cost, box, leader_seg
 
     tws = [estimate_text_width(b["label"], font_size) * 1.05 + 14.0 for b in order]
@@ -1644,14 +1968,14 @@ def place_scatter_labels(
             best_box: tuple[float, float, float, float] | None = None
             best_seg: tuple[tuple[float, float], tuple[float, float]] | None = None
             for lx, ly in all_cands[i]:
-                c, bx_cand, seg_cand = eval_candidate(i, b, tws[i], lx, ly)
+                c, bx_cand, seg_cand = eval_candidate(i, b, tws[i], lx, ly, best_cost)
                 if c < best_cost:
                     best_cost = c
                     best_box = bx_cand
                     best_seg = seg_cand
             assert best_box is not None
             boxes[i] = best_box
-            leaders[i] = best_seg
+            _set_leader(i, best_seg)
 
     # Pairwise swap pass: if two nearby labels can swap anchor slots to reduce total cost (e.g. uncross leaders)
     for _swap_round in range(2):
@@ -1670,23 +1994,26 @@ def place_scatter_labels(
                 saved_li, saved_lj = leaders[i], leaders[j]
                 boxes[i] = None
                 boxes[j] = None
-                leaders[i] = None
-                leaders[j] = None
+                _set_leader(i, None)
+                _set_leader(j, None)
                 icx_try = 0.5 * (bj_cur[0] + bj_cur[2]) - tws[i] / 2.0
                 icy_try = bj_cur[1]
                 jcx_try = 0.5 * (bi_cur[0] + bi_cur[2]) - tws[j] / 2.0
                 jcy_try = bi_cur[1]
                 new_ci, new_bi, new_li = eval_candidate(i, order[i], tws[i], icx_try, icy_try)
-                boxes[i], leaders[i] = new_bi, new_li
+                boxes[i] = new_bi
+                _set_leader(i, new_li)
                 new_cj, new_bj, new_lj = eval_candidate(j, order[j], tws[j], jcx_try, jcy_try)
-                boxes[j], leaders[j] = new_bj, new_lj
+                boxes[j] = new_bj
+                _set_leader(j, new_lj)
                 # Re-evaluate i with j in place for symmetric total
                 new_ci2, _, _ = eval_candidate(i, order[i], tws[i], new_bi[0], new_bi[1])
                 if new_ci2 + new_cj + 50.0 < cur_tot:
                     improved = True
                 else:
                     boxes[i], boxes[j] = saved_bi, saved_bj
-                    leaders[i], leaders[j] = saved_li, saved_lj
+                    _set_leader(i, saved_li)
+                    _set_leader(j, saved_lj)
         if not improved:
             break
         # One quick polish pass after any swap
@@ -1695,14 +2022,14 @@ def place_scatter_labels(
             best_box = None
             best_seg = None
             for lx, ly in all_cands[i]:
-                c, bx_cand, seg_cand = eval_candidate(i, b, tws[i], lx, ly)
+                c, bx_cand, seg_cand = eval_candidate(i, b, tws[i], lx, ly, best_cost)
                 if c < best_cost:
                     best_cost = c
                     best_box = bx_cand
                     best_seg = seg_cand
             assert best_box is not None
             boxes[i] = best_box
-            leaders[i] = best_seg
+            _set_leader(i, best_seg)
 
     # Render leaders first, then label pills on top
     for i, b in enumerate(order):
@@ -3577,6 +3904,7 @@ def build_fig8_sensitivity_and_waterway(
     sens_rows: list[dict[str, Any]],
     waterway: dict[str, dict[str, dict[str, Any]]],
     out: OutputPaths,
+    ww_tests: list[dict[str, Any]] | None = None,
 ) -> bool:
     if not sens_rows and not waterway:
         return False
@@ -3810,7 +4138,8 @@ def build_fig8_sensitivity_and_waterway(
                 )
 
         # Bottom summary box for waterway 200ep: head solvers vs CraftZero v2 512 with Holm-Bonferroni
-        ww_tests = compute_waterway_tests(waterway, by_id)
+        if ww_tests is None:
+            ww_tests = compute_waterway_tests(waterway, by_id)
 
         def _fmt_ww_family_line(orb_key: str) -> str | None:
             fam = [r for r in ww_tests if r["orb"] == orb_key]
@@ -4143,6 +4472,7 @@ def write_csv_tables(
     sens_rows: list[dict[str, Any]],
     waterway: dict[str, dict[str, dict[str, Any]]],
     out: OutputPaths,
+    ww_tests: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     out.tables_dir.mkdir(parents=True, exist_ok=True)
     fam_name = {fid: fn for fid, fn, _, _ in FAMILIES}
@@ -4319,7 +4649,8 @@ def write_csv_tables(
                     "", "", "", "", "95% CI", "", "", "", "", BOOTSTRAP_B, BOOTSTRAP_SEED,
                 ])
         by_id_csv = {s["id"]: s for s in solvers}
-        for wt in compute_waterway_tests(waterway, by_id_csv):
+        ww_tests_csv = ww_tests if ww_tests is not None else compute_waterway_tests(waterway, by_id_csv)
+        for wt in ww_tests_csv:
             w.writerow([
                 "waterway_200ep_mcnemar", f"{WATERWAY_RECIPE_ID}:{wt['orb']}",
                 wt["solver_a_id"], wt["solver_a"], wt["solver_b_id"], wt["solver_b"],
@@ -4396,6 +4727,7 @@ def write_report(
     has_fig8: bool,
     csv_files: list[str],
     out: OutputPaths,
+    ww_tests: list[dict[str, Any]] | None = None,
 ) -> None:
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     rmeta = summarize_run_meta(solvers)
@@ -4790,13 +5122,13 @@ def write_report(
                 lines.append(f"| **{short}** | {ds_s} | {ds_m} | {cm_s} | {cm_m} | {hits} |")
             lines.append("")
 
-            ww_tests = compute_waterway_tests(waterway, by_id)
-            if ww_tests:
-                m_orb = sum(1 for wt in ww_tests if wt["orb"] == "dataset") or len(ww_tests)
+            ww_tests_rpt = ww_tests if ww_tests is not None else compute_waterway_tests(waterway, by_id)
+            if ww_tests_rpt:
+                m_orb = sum(1 for wt in ww_tests_rpt if wt["orb"] == "dataset") or len(ww_tests_rpt)
                 lines.append(f"全量配对统计检验（对比基准 `CraftZero v2 512`，按球色口径分别执行 `m={m_orb}` 组 Holm-Bonferroni 校正；基于逐局结果执行精确配对 McNemar 检验与配对自助法 95% CI）：\n")
                 lines.append("| 球色口径 | 对比组 (A vs B) | 差值 (A−B) | 配对差值 95% CI | 分歧局 (仅A/仅B) | 原始 McNemar p | Holm 校正 p | 校正后判定 (α=0.05) |")
                 lines.append("| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
-                for wt in ww_tests:
+                for wt in ww_tests_rpt:
                     ci_s = (
                         f"[{wt['ci_lo_pp']:+.2f}, {wt['ci_hi_pp']:+.2f}]pp"
                         if wt["ci_lo_pp"] is not None else "—"
@@ -5949,17 +6281,21 @@ def main(argv: list[str] | None = None) -> None:
     out = OutputPaths(args.out_dir)
 
     ds, recipes = load_dataset(args.dataset)
-    solvers = load_solvers_from_dir(args.results_dir, recipes)
+    boot_batch = _BootstrapBatch()
+    solvers = load_solvers_from_dir(args.results_dir, recipes, boot_batch=boot_batch)
     if not solvers:
         print(f"[ERROR] No valid result JSON files found in {args.results_dir}", file=sys.stderr)
         sys.exit(1)
 
-    comm_solvers = load_solvers_from_dir(args.community_dir, recipes) if args.community_dir.exists() else []
+    comm_solvers = load_solvers_from_dir(args.community_dir, recipes, boot_batch=boot_batch) if args.community_dir.exists() else []
     waterway = load_waterway_200ep(args.waterway_dir) if args.waterway_dir.exists() else {}
     cosmic_era_bis = load_cosmic_era_bis_summary(args.cosmic_dp_dir, args.cosmic_online_dir)
 
-    paired_stats = compute_paired_stats(recipes, solvers)
-    sens_rows = compute_sensitivity_stats(recipes, solvers, comm_solvers) if comm_solvers else []
+    by_id_main = {s["id"]: s for s in solvers}
+    paired_stats = compute_paired_stats(recipes, solvers, boot_batch=boot_batch)
+    sens_rows = compute_sensitivity_stats(recipes, solvers, comm_solvers, boot_batch=boot_batch) if comm_solvers else []
+    waterway_tests = compute_waterway_tests(waterway, by_id_main, boot_batch=boot_batch) if waterway else []
+    boot_batch.flush()
 
     n_total = len(recipes)
     print(f"Loaded {n_total} recipes and {len(solvers)} main solvers from {args.results_dir}:")
@@ -5975,19 +6311,26 @@ def main(argv: list[str] | None = None) -> None:
     if waterway:
         print(f"Loaded {len(waterway)} waterway-200ep solvers from {args.waterway_dir}")
 
-    build_fig1_hero(recipes, solvers, out)
-    build_fig2_strip_matrix(recipes, solvers, out)
-    build_fig3_expert_triple(recipes, solvers, paired_stats, out)
-    build_fig4_memory_rss(recipes, solvers, out)
-    build_fig5_latency_cpu(recipes, solvers, out)
-    build_fig6_zone_heatmap(recipes, solvers, out, cosmic_era_bis=cosmic_era_bis)
-    build_fig7_multi_metric_pareto(recipes, solvers, out)
-    has_fig8 = build_fig8_sensitivity_and_waterway(recipes, solvers, sens_rows, waterway, out)
-    build_fig9_objective_scoring(recipes, solvers, out)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=9) as png_ex:
+        out.png_executor = png_ex
+        try:
+            build_fig1_hero(recipes, solvers, out)
+            build_fig2_strip_matrix(recipes, solvers, out)
+            build_fig3_expert_triple(recipes, solvers, paired_stats, out)
+            build_fig4_memory_rss(recipes, solvers, out)
+            build_fig5_latency_cpu(recipes, solvers, out)
+            build_fig6_zone_heatmap(recipes, solvers, out, cosmic_era_bis=cosmic_era_bis)
+            build_fig7_multi_metric_pareto(recipes, solvers, out)
+            has_fig8 = build_fig8_sensitivity_and_waterway(recipes, solvers, sens_rows, waterway, out, ww_tests=waterway_tests)
+            build_fig9_objective_scoring(recipes, solvers, out)
 
-    csv_files = write_csv_tables(recipes, solvers, paired_stats, sens_rows, waterway, out)
-    write_report(ds, recipes, solvers, paired_stats, sens_rows, waterway, has_fig8, csv_files, out)
-    write_dashboard(recipes, solvers, paired_stats, sens_rows, waterway, out)
+            csv_files = write_csv_tables(recipes, solvers, paired_stats, sens_rows, waterway, out, ww_tests=waterway_tests)
+            write_report(ds, recipes, solvers, paired_stats, sens_rows, waterway, has_fig8, csv_files, out, ww_tests=waterway_tests)
+            write_dashboard(recipes, solvers, paired_stats, sens_rows, waterway, out)
+            out.wait_png_renders()
+        finally:
+            out.png_executor = None
+
     write_mobile_report(ds, recipes, solvers, paired_stats, sens_rows, waterway, has_fig8, out)
 
     n_figs = 9 if has_fig8 else 8

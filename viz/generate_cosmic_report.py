@@ -22,6 +22,7 @@ import csv
 import datetime
 import json
 import math
+import multiprocessing as mp
 import os
 import re
 import sys
@@ -148,9 +149,22 @@ FALLBACK_COLORS = list(VIZ_THEME.FALLBACK_COLORS)
 CJK_FONT_CANDIDATES = VIZ_THEME.CJK_FONT_CANDIDATES
 
 
+_MPL_CONFIGURED = False
+_FORK_CHART_ARGS: dict[str, tuple[Any, ...]] = {}
+
+
+def _get_mp_context() -> mp.context.BaseContext:
+    if "fork" in mp.get_all_start_methods():
+        return mp.get_context("fork")
+    return mp.get_context()
+
+
 def configure_matplotlib_style() -> str:
     """Configure headless matplotlib style via shared viz/theme.py."""
-    return VIZ_THEME.configure_matplotlib()
+    global _MPL_CONFIGURED
+    chosen = VIZ_THEME.configure_matplotlib()
+    _MPL_CONFIGURED = True
+    return chosen
 
 
 def canonical_base_solver_id(solver_id: str) -> str:
@@ -321,15 +335,164 @@ def load_dataset_missions(dataset_path: Path) -> list[MissionMeta]:
     return out
 
 
-def _read_json_file(path: Path) -> tuple[Path, Any]:
+def _parse_pass1_dp_file(path: Path) -> list[SolverPolicyRun]:
     try:
-        return (path, json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return (path, None)
+        return []
+    if not isinstance(data, dict) or "timings" not in data or "meta" not in data:
+        return []
+    meta = data["meta"]
+    schema_ver = str(meta.get("schema_version", ""))
+    if schema_ver and not schema_ver.startswith("cosmic_dp"):
+        return []
+    solver_id = str(meta.get("solver_id", path.stem))
+    solver_label = str(meta.get("solver_label") or solver_display_label(solver_id))
+    profile = str(meta.get("profile", "unknown"))
+    episodes = int(meta.get("episodes_per_case", 0) or 0)
+    peak_rss = float(meta.get("sweep_global_peak_rss_mib", 0.0) or 0.0)
+    total_cpu = float(meta.get("sweep_total_cpu_core_ms", 0.0) or 0.0)
+    solver_mode = str(meta.get("solver_mode", "step"))
+
+    timings = data.get("timings") or {}
+    shadow_block = timings.get("standard_live_shadow") or {}
+    shadow_policies = shadow_block.get("policies") or {}
+
+    runs: list[SolverPolicyRun] = []
+    for timing_key in ("standard_live", "ideal_gcd"):
+        tblock = timings.get(timing_key)
+        if not isinstance(tblock, dict):
+            continue
+        policies = tblock.get("policies") or {}
+        for policy_key, pblock in policies.items():
+            if not isinstance(pblock, dict):
+                continue
+            shadow_pm_map: dict[str, dict[str, Any]] = {}
+            if timing_key == "standard_live" and isinstance(shadow_policies.get(policy_key), dict):
+                for sm in shadow_policies[policy_key].get("per_mission", []):
+                    shadow_pm_map[str(sm["id"])] = sm
+
+            run = SolverPolicyRun(
+                pass_name="pass1_dp",
+                profile=profile,
+                timing=timing_key,
+                policy=str(policy_key),
+                solver_id=solver_id,
+                base_solver_id=canonical_base_solver_id(solver_id),
+                solver_label=solver_label,
+                solver_mode=solver_mode,
+                episodes=episodes,
+                peak_rss_mib=peak_rss,
+                total_cpu_core_ms=total_cpu,
+                source_path=str(path),
+            )
+            for pm in pblock.get("per_mission", []):
+                mid = str(pm["id"])
+                sm = shadow_pm_map.get(mid)
+                supported = bool(pm.get("supported", False))
+                exp_score = _opt_float(pm.get("expected_score"))
+                sh_score = _opt_float(sm.get("expected_score")) if sm is not None else None
+                run.per_mission[mid] = MissionMetrics(
+                    mission_id_str=mid,
+                    unit_num=int(pm.get("mission_id", 0)),
+                    mission_type=str(pm.get("mission_type", "")),
+                    supported=supported,
+                    unsupported_reason=pm.get("unsupported_reason"),
+                    gold_rate=_opt_float(pm.get("gold_rate")) if supported else None,
+                    silver_or_better_rate=_opt_float(pm.get("silver_or_better_rate")) if supported else None,
+                    bronze_or_better_rate=_opt_float(pm.get("bronze_or_better_rate")) if supported else None,
+                    mission_fail_rate=_opt_float(pm.get("mission_fail_rate")) if supported else None,
+                    expected_score=exp_score if supported else None,
+                    shadow_score=sh_score if supported else None,
+                    first_round_gold_rate=_opt_float(pm.get("first_round_gold_rate")) if supported else None,
+                    spare_recovery_gold_rate=_opt_float(pm.get("spare_recovery_gold_rate")) if supported else None,
+                    stage1_rate=_opt_float(pm.get("stage1_rate")) if supported else None,
+                    stage2_rate=_opt_float(pm.get("stage2_rate")) if supported else None,
+                    avg_crafts=_opt_float(pm.get("avg_crafts")) if supported else None,
+                    avg_completed_crafts=_opt_float(pm.get("avg_completed_crafts")) if supported else None,
+                    avg_charges_used=_opt_float(pm.get("avg_charges_used")) if supported else None,
+                    avg_time_unlocked_sec=_opt_float(pm.get("avg_time_unlocked_sec")) if supported else None,
+                    avg_charges_unlocked=_opt_float(pm.get("avg_charges_unlocked")) if supported else None,
+                    optimal_first_craft_c=(
+                        int(pm["optimal_first_craft_c"])
+                        if pm.get("optimal_first_craft_c") is not None
+                        else None
+                    ),
+                )
+            runs.append(run)
+    return runs
 
 
-def load_pass1_dp_reports(dp_dir: Path) -> list[SolverPolicyRun]:
-    """Load all `CosmicDpReport` JSON files recursively under `dp_dir` (concurrent parse, skipping *.sweep.json)."""
+def _parse_pass2_online_file(path: Path) -> SolverPolicyRun | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or "per_mission" not in data or "meta" not in data:
+        return None
+    meta = data["meta"]
+    if "mission_policy_effective" not in meta:
+        return None
+
+    solver_id = str(meta.get("solver_id", path.stem))
+    solver_label = str(meta.get("solver_label") or solver_display_label(solver_id))
+    profile = str(meta.get("profile", "unknown"))
+    timing = str(meta.get("timing_model", "standard_live"))
+    policy = str(meta.get("mission_policy_effective", "native"))
+    episodes = int(meta.get("episodes_mission", 0) or 0)
+    peak_rss = float(meta.get("global_peak_rss_mib", 0.0) or 0.0)
+    total_cpu = float(meta.get("total_cpu_core_ms", 0.0) or 0.0)
+    solver_mode = str(meta.get("solver_mode", "step"))
+
+    run = SolverPolicyRun(
+        pass_name="pass2_online",
+        profile=profile,
+        timing=timing,
+        policy=policy,
+        solver_id=solver_id,
+        base_solver_id=canonical_base_solver_id(solver_id),
+        solver_label=solver_label,
+        solver_mode=solver_mode,
+        episodes=episodes,
+        peak_rss_mib=peak_rss,
+        total_cpu_core_ms=total_cpu,
+        source_path=str(path),
+    )
+    for pm in data.get("per_mission", []):
+        mid = str(pm["id"])
+        supported = bool(pm.get("supported", False))
+        run.per_mission[mid] = MissionMetrics(
+            mission_id_str=mid,
+            unit_num=int(pm.get("mission_id", 0)),
+            mission_type=str(pm.get("mission_type", "")),
+            supported=supported,
+            unsupported_reason=pm.get("unsupported_reason"),
+            gold_rate=_opt_float(pm.get("gold_rate")) if supported else None,
+            silver_or_better_rate=_opt_float(pm.get("silver_or_better_rate")) if supported else None,
+            bronze_or_better_rate=_opt_float(pm.get("bronze_or_better_rate")) if supported else None,
+            mission_fail_rate=_opt_float(pm.get("mission_fail_rate")) if supported else None,
+            expected_score=_opt_float(pm.get("mean_mission_score")) if supported else None,
+            shadow_score=_opt_float(pm.get("realtime_adjusted_mission_score_mean")) if supported else None,
+            first_round_gold_rate=_opt_float(pm.get("first_round_gold_rate")) if supported else None,
+            spare_recovery_gold_rate=_opt_float(pm.get("spare_recovery_gold_rate")) if supported else None,
+            stage1_rate=_opt_float(pm.get("stage1_clear_rate")) if supported else None,
+            stage2_rate=_opt_float(pm.get("stage2_clear_rate")) if supported else None,
+            avg_crafts=_opt_float(pm.get("attempted_crafts_mean")) if supported else None,
+            avg_completed_crafts=_opt_float(pm.get("completed_crafts_mean")) if supported else None,
+            avg_charges_used=_opt_float(pm.get("duty_charges_spent_mean")) if supported else None,
+            avg_time_unlocked_sec=_opt_float(pm.get("mean_total_time_unlocked_sec")) if supported else None,
+            avg_charges_unlocked=_opt_float(pm.get("mean_total_charges_unlocked")) if supported else None,
+            gcd_overrun_sec=_opt_float(pm.get("gcd_overrun_seconds_mean")) if supported else None,
+        )
+    return run
+
+
+def load_pass1_dp_reports(
+    dp_dir: Path,
+    *,
+    executor: concurrent.futures.Executor | None = None,
+) -> list[SolverPolicyRun]:
+    """Load all `CosmicDpReport` JSON files recursively under `dp_dir` (multiprocess parse, skipping *.sweep.json)."""
     runs: list[SolverPolicyRun] = []
     if not dp_dir.exists():
         return runs
@@ -342,95 +505,31 @@ def load_pass1_dp_reports(dp_dir: Path) -> list[SolverPolicyRun]:
     if not paths:
         return runs
 
-    max_w = min(8, os.cpu_count() or 4, len(paths))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
-        parsed_items = list(ex.map(_read_json_file, paths))
+    if executor is not None:
+        chunks = list(executor.map(_parse_pass1_dp_file, paths, chunksize=max(1, len(paths) // 32)))
+    else:
+        max_w = min(8, os.cpu_count() or 4, len(paths))
+        if max_w > 1:
+            try:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=max_w, mp_context=_get_mp_context()) as ex:
+                    chunks = list(ex.map(_parse_pass1_dp_file, paths, chunksize=max(1, len(paths) // (max_w * 4))))
+            except Exception:
+                chunks = [_parse_pass1_dp_file(p) for p in paths]
+        else:
+            chunks = [_parse_pass1_dp_file(p) for p in paths]
 
-    for path, data in parsed_items:
-        if not isinstance(data, dict) or "timings" not in data or "meta" not in data:
-            continue
-        meta = data["meta"]
-        schema_ver = str(meta.get("schema_version", ""))
-        if schema_ver and not schema_ver.startswith("cosmic_dp"):
-            continue
-        solver_id = str(meta.get("solver_id", path.stem))
-        solver_label = str(meta.get("solver_label") or solver_display_label(solver_id))
-        profile = str(meta.get("profile", "unknown"))
-        episodes = int(meta.get("episodes_per_case", 0) or 0)
-        peak_rss = float(meta.get("sweep_global_peak_rss_mib", 0.0) or 0.0)
-        total_cpu = float(meta.get("sweep_total_cpu_core_ms", 0.0) or 0.0)
-        solver_mode = str(meta.get("solver_mode", "step"))
-
-        timings = data.get("timings") or {}
-        shadow_block = timings.get("standard_live_shadow") or {}
-        shadow_policies = shadow_block.get("policies") or {}
-
-        for timing_key in ("standard_live", "ideal_gcd"):
-            tblock = timings.get(timing_key)
-            if not isinstance(tblock, dict):
-                continue
-            policies = tblock.get("policies") or {}
-            for policy_key, pblock in policies.items():
-                if not isinstance(pblock, dict):
-                    continue
-                shadow_pm_map: dict[str, dict[str, Any]] = {}
-                if timing_key == "standard_live" and isinstance(shadow_policies.get(policy_key), dict):
-                    for sm in shadow_policies[policy_key].get("per_mission", []):
-                        shadow_pm_map[str(sm["id"])] = sm
-
-                run = SolverPolicyRun(
-                    pass_name="pass1_dp",
-                    profile=profile,
-                    timing=timing_key,
-                    policy=str(policy_key),
-                    solver_id=solver_id,
-                    base_solver_id=canonical_base_solver_id(solver_id),
-                    solver_label=solver_label,
-                    solver_mode=solver_mode,
-                    episodes=episodes,
-                    peak_rss_mib=peak_rss,
-                    total_cpu_core_ms=total_cpu,
-                    source_path=str(path),
-                )
-                for pm in pblock.get("per_mission", []):
-                    mid = str(pm["id"])
-                    sm = shadow_pm_map.get(mid)
-                    supported = bool(pm.get("supported", False))
-                    exp_score = _opt_float(pm.get("expected_score"))
-                    sh_score = _opt_float(sm.get("expected_score")) if sm is not None else None
-                    run.per_mission[mid] = MissionMetrics(
-                        mission_id_str=mid,
-                        unit_num=int(pm.get("mission_id", 0)),
-                        mission_type=str(pm.get("mission_type", "")),
-                        supported=supported,
-                        unsupported_reason=pm.get("unsupported_reason"),
-                        gold_rate=_opt_float(pm.get("gold_rate")) if supported else None,
-                        silver_or_better_rate=_opt_float(pm.get("silver_or_better_rate")) if supported else None,
-                        bronze_or_better_rate=_opt_float(pm.get("bronze_or_better_rate")) if supported else None,
-                        mission_fail_rate=_opt_float(pm.get("mission_fail_rate")) if supported else None,
-                        expected_score=exp_score if supported else None,
-                        shadow_score=sh_score if supported else None,
-                        first_round_gold_rate=_opt_float(pm.get("first_round_gold_rate")) if supported else None,
-                        spare_recovery_gold_rate=_opt_float(pm.get("spare_recovery_gold_rate")) if supported else None,
-                        stage1_rate=_opt_float(pm.get("stage1_rate")) if supported else None,
-                        stage2_rate=_opt_float(pm.get("stage2_rate")) if supported else None,
-                        avg_crafts=_opt_float(pm.get("avg_crafts")) if supported else None,
-                        avg_completed_crafts=_opt_float(pm.get("avg_completed_crafts")) if supported else None,
-                        avg_charges_used=_opt_float(pm.get("avg_charges_used")) if supported else None,
-                        avg_time_unlocked_sec=_opt_float(pm.get("avg_time_unlocked_sec")) if supported else None,
-                        avg_charges_unlocked=_opt_float(pm.get("avg_charges_unlocked")) if supported else None,
-                        optimal_first_craft_c=(
-                            int(pm["optimal_first_craft_c"])
-                            if pm.get("optimal_first_craft_c") is not None
-                            else None
-                        ),
-                    )
-                runs.append(run)
+    for chunk in chunks:
+        if chunk:
+            runs.extend(chunk)
     return runs
 
 
-def load_pass2_online_reports(online_dir: Path) -> list[SolverPolicyRun]:
-    """Load all `MissionBenchmarkReport` JSON files recursively under `online_dir` (concurrent parse)."""
+def load_pass2_online_reports(
+    online_dir: Path,
+    *,
+    executor: concurrent.futures.Executor | None = None,
+) -> list[SolverPolicyRun]:
+    """Load all `MissionBenchmarkReport` JSON files recursively under `online_dir` (multiprocess parse)."""
     runs: list[SolverPolicyRun] = []
     if not online_dir.exists():
         return runs
@@ -439,68 +538,22 @@ def load_pass2_online_reports(online_dir: Path) -> list[SolverPolicyRun]:
     if not paths:
         return runs
 
-    max_w = min(8, os.cpu_count() or 4, len(paths))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
-        parsed_items = list(ex.map(_read_json_file, paths))
+    if executor is not None:
+        parsed = list(executor.map(_parse_pass2_online_file, paths, chunksize=max(1, len(paths) // 16)))
+    else:
+        max_w = min(8, os.cpu_count() or 4, len(paths))
+        if max_w > 1:
+            try:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=max_w, mp_context=_get_mp_context()) as ex:
+                    parsed = list(ex.map(_parse_pass2_online_file, paths, chunksize=max(1, len(paths) // (max_w * 2))))
+            except Exception:
+                parsed = [_parse_pass2_online_file(p) for p in paths]
+        else:
+            parsed = [_parse_pass2_online_file(p) for p in paths]
 
-    for path, data in parsed_items:
-        if not isinstance(data, dict) or "per_mission" not in data or "meta" not in data:
-            continue
-        meta = data["meta"]
-        if "mission_policy_effective" not in meta:
-            continue
-
-        solver_id = str(meta.get("solver_id", path.stem))
-        solver_label = str(meta.get("solver_label") or solver_display_label(solver_id))
-        profile = str(meta.get("profile", "unknown"))
-        timing = str(meta.get("timing_model", "standard_live"))
-        policy = str(meta.get("mission_policy_effective", "native"))
-        episodes = int(meta.get("episodes_mission", 0) or 0)
-        peak_rss = float(meta.get("global_peak_rss_mib", 0.0) or 0.0)
-        total_cpu = float(meta.get("total_cpu_core_ms", 0.0) or 0.0)
-        solver_mode = str(meta.get("solver_mode", "step"))
-
-        run = SolverPolicyRun(
-            pass_name="pass2_online",
-            profile=profile,
-            timing=timing,
-            policy=policy,
-            solver_id=solver_id,
-            base_solver_id=canonical_base_solver_id(solver_id),
-            solver_label=solver_label,
-            solver_mode=solver_mode,
-            episodes=episodes,
-            peak_rss_mib=peak_rss,
-            total_cpu_core_ms=total_cpu,
-            source_path=str(path),
-        )
-        for pm in data.get("per_mission", []):
-            mid = str(pm["id"])
-            supported = bool(pm.get("supported", False))
-            run.per_mission[mid] = MissionMetrics(
-                mission_id_str=mid,
-                unit_num=int(pm.get("mission_id", 0)),
-                mission_type=str(pm.get("mission_type", "")),
-                supported=supported,
-                unsupported_reason=pm.get("unsupported_reason"),
-                gold_rate=_opt_float(pm.get("gold_rate")) if supported else None,
-                silver_or_better_rate=_opt_float(pm.get("silver_or_better_rate")) if supported else None,
-                bronze_or_better_rate=_opt_float(pm.get("bronze_or_better_rate")) if supported else None,
-                mission_fail_rate=_opt_float(pm.get("mission_fail_rate")) if supported else None,
-                expected_score=_opt_float(pm.get("mean_mission_score")) if supported else None,
-                shadow_score=_opt_float(pm.get("realtime_adjusted_mission_score_mean")) if supported else None,
-                first_round_gold_rate=_opt_float(pm.get("first_round_gold_rate")) if supported else None,
-                spare_recovery_gold_rate=_opt_float(pm.get("spare_recovery_gold_rate")) if supported else None,
-                stage1_rate=_opt_float(pm.get("stage1_clear_rate")) if supported else None,
-                stage2_rate=_opt_float(pm.get("stage2_clear_rate")) if supported else None,
-                avg_crafts=_opt_float(pm.get("attempted_crafts_mean")) if supported else None,
-                avg_completed_crafts=_opt_float(pm.get("completed_crafts_mean")) if supported else None,
-                avg_charges_used=_opt_float(pm.get("duty_charges_spent_mean")) if supported else None,
-                avg_time_unlocked_sec=_opt_float(pm.get("mean_total_time_unlocked_sec")) if supported else None,
-                avg_charges_unlocked=_opt_float(pm.get("mean_total_charges_unlocked")) if supported else None,
-                gcd_overrun_sec=_opt_float(pm.get("gcd_overrun_seconds_mean")) if supported else None,
-            )
-        runs.append(run)
+    for run in parsed:
+        if run is not None:
+            runs.append(run)
     return runs
 
 
@@ -2022,7 +2075,28 @@ def plot_fig_c6_upgrade_ladder(
 
 def _scan_one_sweep_prepare_timeout(sp: Path) -> tuple[str, str, int, int, int, int] | None:
     try:
-        data = json.loads(sp.read_text(encoding="utf-8"))
+        raw = sp.read_bytes()
+    except OSError:
+        return None
+    if b"prepare_timeout" not in raw:
+        # Fast path: 0 prepare_timeout hits — parse only the small top-level "meta" header, skipping the large "cases" array.
+        cases_pos = raw.find(b'"cases"')
+        if cases_pos > 0:
+            head = raw[:cases_pos].rstrip()
+            if head.endswith(b","):
+                head = head[:-1]
+            try:
+                meta = (json.loads(head + b"}") or {}).get("meta") or {}
+                if "total_cases" in meta and "supported_cases" in meta and "episodes_per_case" in meta:
+                    sid = str(meta.get("solver_id") or sp.stem.replace(".sweep", ""))
+                    slabel = str(meta.get("solver_label") or sid)
+                    cases_cnt = int(meta["total_cases"])
+                    eps_cnt = int(meta["supported_cases"]) * int(meta["episodes_per_case"] or 0)
+                    return (sid, slabel, cases_cnt, eps_cnt, 0, 0)
+            except Exception:
+                pass
+    try:
+        data = json.loads(raw)
     except Exception:
         return None
     meta = data.get("meta") or {}
@@ -2043,20 +2117,13 @@ def _scan_one_sweep_prepare_timeout(sp: Path) -> tuple[str, str, int, int, int, 
     return (sid, slabel, cases_cnt, eps_cnt, pt_cases, pt_eps)
 
 
-def collect_sweep_prepare_timeout_stats(dp_dir: Path) -> dict[str, Any]:
-    """Scan sibling *.sweep.json files concurrently for purely objective prepare_timeout counts."""
+def _aggregate_prepare_timeout_items(
+    results: list[tuple[str, str, int, int, int, int] | None],
+) -> dict[str, Any]:
     total_cases = 0
     total_episodes = 0
     solvers_seen: set[str] = set()
     by_solver: dict[str, dict[str, Any]] = {}
-    if not dp_dir.exists():
-        return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
-    paths = sorted(dp_dir.rglob("*.sweep.json"))
-    if not paths:
-        return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
-    max_w = min(8, os.cpu_count() or 4, len(paths))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as ex:
-        results = list(ex.map(_scan_one_sweep_prepare_timeout, paths))
     for item in results:
         if item is None:
             continue
@@ -2084,6 +2151,32 @@ def collect_sweep_prepare_timeout_stats(dp_dir: Path) -> dict[str, Any]:
         "solver_count": len(solvers_seen),
         "by_solver": by_solver,
     }
+
+
+def collect_sweep_prepare_timeout_stats(
+    dp_dir: Path,
+    *,
+    executor: concurrent.futures.Executor | None = None,
+) -> dict[str, Any]:
+    """Scan sibling *.sweep.json files with fast byte-scan prefilter for objective prepare_timeout counts."""
+    if not dp_dir.exists():
+        return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
+    paths = sorted(dp_dir.rglob("*.sweep.json"))
+    if not paths:
+        return {"total_cases": 0, "total_episodes": 0, "solver_count": 0, "by_solver": {}}
+    if executor is not None:
+        results = list(executor.map(_scan_one_sweep_prepare_timeout, paths, chunksize=max(1, len(paths) // 32)))
+    else:
+        max_w = min(8, os.cpu_count() or 4, len(paths))
+        if max_w > 1:
+            try:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=max_w, mp_context=_get_mp_context()) as ex:
+                    results = list(ex.map(_scan_one_sweep_prepare_timeout, paths, chunksize=max(1, len(paths) // (max_w * 4))))
+            except Exception:
+                results = [_scan_one_sweep_prepare_timeout(p) for p in paths]
+        else:
+            results = [_scan_one_sweep_prepare_timeout(p) for p in paths]
+    return _aggregate_prepare_timeout_items(results)
 
 
 def generate_markdown_report(
@@ -2560,7 +2653,8 @@ def parse_args() -> argparse.Namespace:
 def _render_chart_worker(task: tuple[str, tuple[Any, ...]]) -> tuple[str, bool]:
     """Multiprocess worker for strictly headless Agg matplotlib chart rendering."""
     chart_id, args_tuple = task
-    configure_matplotlib_style()
+    if not _MPL_CONFIGURED:
+        configure_matplotlib_style()
     dispatch = {
         "c1": plot_fig_c1_two_pass_comparison,
         "c2": plot_fig_c2_standard7_breakdown,
@@ -2570,6 +2664,11 @@ def _render_chart_worker(task: tuple[str, tuple[Any, ...]]) -> tuple[str, bool]:
         "c6": plot_fig_c6_upgrade_ladder,
     }
     return (chart_id, bool(dispatch[chart_id](*args_tuple)))
+
+
+def _render_chart_worker_fork(chart_id: str) -> tuple[str, bool]:
+    """Fork worker that inherits pre-warmed matplotlib & read-only chart inputs via CoW without re-pickling."""
+    return _render_chart_worker((chart_id, _FORK_CHART_ARGS[chart_id]))
 
 
 def main() -> int:
@@ -2583,13 +2682,34 @@ def main() -> int:
     dp_dir = args.dp_dir
     if dp_dir == DEFAULT_DP_DIR and not dp_dir.exists() and FALLBACK_DP_DIR.exists():
         dp_dir = FALLBACK_DP_DIR
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as load_ex:
-        fut_p1 = load_ex.submit(load_pass1_dp_reports, dp_dir)
-        fut_p2 = load_ex.submit(load_pass2_online_reports, args.online_dir)
-        fut_pt = load_ex.submit(collect_sweep_prepare_timeout_stats, dp_dir)
-        pass1_runs = fut_p1.result()
-        pass2_runs = fut_p2.result()
-        prepare_timeout_stats = fut_pt.result()
+
+    dp_paths = (
+        [p for p in sorted(dp_dir.rglob("*.json")) if not p.name.endswith(".sweep.json")]
+        if dp_dir.exists()
+        else []
+    )
+    online_paths = sorted(args.online_dir.rglob("*.json")) if args.online_dir.exists() else []
+    sweep_paths = sorted(dp_dir.rglob("*.sweep.json")) if dp_dir.exists() else []
+
+    mp_ctx = _get_mp_context()
+    load_workers = min(12, os.cpu_count() or 4)
+    if load_workers > 1 and (len(dp_paths) + len(online_paths) + len(sweep_paths)) > 1:
+        try:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=load_workers, mp_context=mp_ctx) as load_ex:
+                it_p2 = load_ex.map(_parse_pass2_online_file, online_paths, chunksize=max(1, len(online_paths) // (load_workers * 2))) if online_paths else []
+                it_p1 = load_ex.map(_parse_pass1_dp_file, dp_paths, chunksize=max(1, len(dp_paths) // (load_workers * 3))) if dp_paths else []
+                it_pt = load_ex.map(_scan_one_sweep_prepare_timeout, sweep_paths, chunksize=max(1, len(sweep_paths) // (load_workers * 3))) if sweep_paths else []
+                pass2_runs = [r for r in it_p2 if r is not None]
+                pass1_runs = [r for chunk in it_p1 for r in chunk]
+                prepare_timeout_stats = _aggregate_prepare_timeout_items(list(it_pt))
+        except Exception:
+            pass1_runs = [r for p in dp_paths for r in _parse_pass1_dp_file(p)]
+            pass2_runs = [r for p in online_paths if (r := _parse_pass2_online_file(p)) is not None]
+            prepare_timeout_stats = _aggregate_prepare_timeout_items([_scan_one_sweep_prepare_timeout(p) for p in sweep_paths])
+    else:
+        pass1_runs = [r for p in dp_paths for r in _parse_pass1_dp_file(p)]
+        pass2_runs = [r for p in online_paths if (r := _parse_pass2_online_file(p)) is not None]
+        prepare_timeout_stats = _aggregate_prepare_timeout_items([_scan_one_sweep_prepare_timeout(p) for p in sweep_paths])
 
     if not pass1_runs and not pass2_runs:
         print(
@@ -2625,14 +2745,9 @@ def main() -> int:
         charts_rel_prefix = "../../viz/cosmic_charts"
         tables_rel_prefix = "../../results/cosmic_tables"
 
-    csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
-
     std_missions = [m for m in missions if not m.is_timed_3stage]
     timed_missions = [m for m in missions if m.is_timed_3stage]
     factor_data = compute_16tier_factor_effects(pass1_runs, std_missions, timed_missions)
-    factor_csv = write_factor_effects_csv(tables_dir, factor_data)
-    if factor_csv is not None:
-        csv_files.append(factor_csv)
 
     prim_pairs = sort_paired_by_score(
         build_two_pass_rows(pass1_runs, pass2_runs, primary_profile, "standard_live"),
@@ -2701,13 +2816,42 @@ def main() -> int:
         ),
     ]
 
+    # Overlap CSV writing in the main process with parallel chart rendering in forked workers.
     generated_charts: dict[str, bool] = {}
+    csv_files: list[Path] | None = None
     chart_workers = min(6, os.cpu_count() or 2)
     try:
-        with concurrent.futures.ProcessPoolExecutor(max_workers=chart_workers) as pex:
-            for cid, ok in pex.map(_render_chart_worker, chart_tasks):
-                generated_charts[cid] = ok
+        if mp_ctx.get_start_method() == "fork":
+            _FORK_CHART_ARGS.clear()
+            _FORK_CHART_ARGS.update({cid: args_tuple for cid, args_tuple in chart_tasks})
+            try:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=chart_workers, mp_context=mp_ctx) as pex:
+                    futs = [pex.submit(_render_chart_worker_fork, cid) for cid, _ in chart_tasks]
+                    csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
+                    factor_csv = write_factor_effects_csv(tables_dir, factor_data)
+                    if factor_csv is not None:
+                        csv_files.append(factor_csv)
+                    for fut in futs:
+                        cid, ok = fut.result()
+                        generated_charts[cid] = ok
+            finally:
+                _FORK_CHART_ARGS.clear()
+        else:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=chart_workers, mp_context=mp_ctx) as pex:
+                futs = [pex.submit(_render_chart_worker, task) for task in chart_tasks]
+                csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
+                factor_csv = write_factor_effects_csv(tables_dir, factor_data)
+                if factor_csv is not None:
+                    csv_files.append(factor_csv)
+                for fut in futs:
+                    cid, ok = fut.result()
+                    generated_charts[cid] = ok
     except Exception:
+        if csv_files is None:
+            csv_files = generate_csv_tables(tables_dir, missions, pass1_runs, pass2_runs, profiles)
+            factor_csv = write_factor_effects_csv(tables_dir, factor_data)
+            if factor_csv is not None:
+                csv_files.append(factor_csv)
         for task in chart_tasks:
             cid, ok = _render_chart_worker(task)
             generated_charts[cid] = ok
