@@ -17,6 +17,24 @@ pub enum MaterialMiracleSupport {
     None,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputeProfile {
+    HeavySimd,
+    HeapManaged,
+    MemoryHeavy,
+    #[default]
+    Standard,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryProfile {
+    #[default]
+    Low,
+    High,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SolverCapabilities {
     #[serde(default)]
@@ -29,6 +47,14 @@ pub struct SolverCapabilities {
     pub supports_material_miracle: MaterialMiracleSupport,
     #[serde(default = "default_true")]
     pub macro_reads_good_bonus: bool,
+    #[serde(default = "default_true")]
+    pub timing_sensitive: bool,
+    #[serde(default)]
+    pub compute_profile: ComputeProfile,
+    #[serde(default)]
+    pub memory_profile: MemoryProfile,
+    #[serde(default)]
+    pub prefers_isolated_process: bool,
 }
 
 impl Default for SolverCapabilities {
@@ -39,6 +65,10 @@ impl Default for SolverCapabilities {
             supports_stellar_steady_hand: true,
             supports_material_miracle: MaterialMiracleSupport::Full,
             macro_reads_good_bonus: true,
+            timing_sensitive: true,
+            compute_profile: ComputeProfile::Standard,
+            memory_profile: MemoryProfile::Low,
+            prefers_isolated_process: false,
         }
     }
 }
@@ -615,4 +645,107 @@ pub struct ShutdownResp {
 
 fn default_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hello_resp_omitting_capabilities_uses_conservative_defaults() {
+        let raw = r#"{"ok":true,"solver_id":"legacy","mode":"step"}"#;
+        let resp: HelloResp = serde_json::from_str(raw).expect("deserialize legacy hello");
+        assert!(resp.ok);
+        assert_eq!(resp.capabilities, SolverCapabilities::default());
+        assert!(resp.capabilities.timing_sensitive);
+        assert_eq!(resp.capabilities.compute_profile, ComputeProfile::Standard);
+        assert_eq!(resp.capabilities.memory_profile, MemoryProfile::Low);
+        assert!(!resp.capabilities.prefers_isolated_process);
+        assert!(resp.capabilities.supports_stellar_steady_hand);
+        assert_eq!(
+            resp.capabilities.supports_material_miracle,
+            MaterialMiracleSupport::Full
+        );
+        assert!(resp.capabilities.macro_reads_good_bonus);
+    }
+
+    #[test]
+    fn hello_resp_with_legacy_5_capability_fields_fills_new_defaults() {
+        let raw = r#"{
+            "ok": true,
+            "solver_id": "v1-adapter",
+            "mode": "macro",
+            "capabilities": {
+                "mission_context": false,
+                "time_budget_aware": false,
+                "supports_stellar_steady_hand": false,
+                "supports_material_miracle": "none",
+                "macro_reads_good_bonus": false
+            }
+        }"#;
+        let resp: HelloResp = serde_json::from_str(raw).expect("deserialize v1 hello");
+        assert!(!resp.capabilities.supports_stellar_steady_hand);
+        assert_eq!(
+            resp.capabilities.supports_material_miracle,
+            MaterialMiracleSupport::None
+        );
+        assert!(!resp.capabilities.macro_reads_good_bonus);
+        // Conservative defaults for omitted scheduling profile fields:
+        assert!(resp.capabilities.timing_sensitive);
+        assert_eq!(resp.capabilities.compute_profile, ComputeProfile::Standard);
+        assert_eq!(resp.capabilities.memory_profile, MemoryProfile::Low);
+        assert!(!resp.capabilities.prefers_isolated_process);
+    }
+
+    #[test]
+    fn hello_resp_with_all_9_capability_fields_roundtrips() {
+        let raw = r#"{
+            "ok": true,
+            "solver_id": "full-adapter",
+            "mode": "step",
+            "capabilities": {
+                "mission_context": true,
+                "time_budget_aware": true,
+                "supports_stellar_steady_hand": true,
+                "supports_material_miracle": "bool_only",
+                "macro_reads_good_bonus": false,
+                "timing_sensitive": false,
+                "compute_profile": "heavy_simd",
+                "memory_profile": "high",
+                "prefers_isolated_process": true
+            }
+        }"#;
+        let resp: HelloResp = serde_json::from_str(raw).expect("deserialize full hello");
+        assert!(resp.capabilities.mission_context);
+        assert!(resp.capabilities.time_budget_aware);
+        assert!(resp.capabilities.supports_stellar_steady_hand);
+        assert_eq!(
+            resp.capabilities.supports_material_miracle,
+            MaterialMiracleSupport::BoolOnly
+        );
+        assert!(!resp.capabilities.macro_reads_good_bonus);
+        assert!(!resp.capabilities.timing_sensitive);
+        assert_eq!(resp.capabilities.compute_profile, ComputeProfile::HeavySimd);
+        assert_eq!(resp.capabilities.memory_profile, MemoryProfile::High);
+        assert!(resp.capabilities.prefers_isolated_process);
+
+        let serialized = serde_json::to_string(&resp).expect("serialize full hello");
+        let reparsed: HelloResp = serde_json::from_str(&serialized).expect("roundtrip hello");
+        assert_eq!(reparsed.capabilities, resp.capabilities);
+    }
+
+    #[test]
+    fn compute_profile_enum_serde_variants() {
+        for (raw, expected) in [
+            (r#""heavy_simd""#, ComputeProfile::HeavySimd),
+            (r#""heap_managed""#, ComputeProfile::HeapManaged),
+            (r#""memory_heavy""#, ComputeProfile::MemoryHeavy),
+            (r#""standard""#, ComputeProfile::Standard),
+        ] {
+            let parsed: ComputeProfile = serde_json::from_str(raw).expect("parse compute_profile");
+            assert_eq!(parsed, expected);
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), raw);
+        }
+        assert!(serde_json::from_str::<ComputeProfile>(r#""unknown""#).is_err());
+    }
 }

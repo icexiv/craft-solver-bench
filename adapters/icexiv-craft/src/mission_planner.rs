@@ -30,10 +30,17 @@ use serde::{Deserialize, Serialize};
 // Protocol v2 payload mirrors (to be re-exported or moved into `protocol.rs`)
 // -----------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SolverCapabilitiesOutput {
     pub mission_context: bool,
     pub time_budget_aware: bool,
+    pub supports_stellar_steady_hand: bool,
+    pub supports_material_miracle: &'static str,
+    pub macro_reads_good_bonus: bool,
+    pub timing_sensitive: bool,
+    pub compute_profile: &'static str,
+    pub memory_profile: &'static str,
+    pub prefers_isolated_process: bool,
 }
 
 #[allow(dead_code)]

@@ -279,6 +279,12 @@ async function main() {
           device: "cpu",
           supported_actions: SUPPORTED_ACTIONS,
           version: "5.21-5e2dc8f",
+          capabilities: {
+            timing_sensitive: false,
+            compute_profile: "heap_managed",
+            memory_profile: "low",
+            prefers_isolated_process: false,
+          },
         };
         if (reqId !== undefined) helloResp.req_id = reqId;
         emit(helloResp);

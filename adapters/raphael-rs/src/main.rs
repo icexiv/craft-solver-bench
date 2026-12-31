@@ -124,6 +124,10 @@ struct HelloCapabilities {
     supports_stellar_steady_hand: bool,
     supports_material_miracle: &'static str,
     macro_reads_good_bonus: bool,
+    timing_sensitive: bool,
+    compute_profile: &'static str,
+    memory_profile: &'static str,
+    prefers_isolated_process: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -434,6 +438,10 @@ impl AdapterState {
                 supports_stellar_steady_hand: true,
                 supports_material_miracle: "none",
                 macro_reads_good_bonus: false,
+                timing_sensitive: true,
+                compute_profile: "memory_heavy",
+                memory_profile: "high",
+                prefers_isolated_process: true,
             },
         })
     }

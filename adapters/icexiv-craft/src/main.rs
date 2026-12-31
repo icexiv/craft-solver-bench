@@ -673,14 +673,21 @@ fn main() {
                     .map(|&a| action_canonical_name(a))
                     .collect();
 
-                let capabilities = if planner_cfg.enabled {
-                    Some(SolverCapabilitiesOutput {
-                        mission_context: true,
-                        time_budget_aware: planner_cfg.time_budget_aware,
-                    })
-                } else {
-                    None
-                };
+                let capabilities = Some(SolverCapabilitiesOutput {
+                    mission_context: planner_cfg.enabled,
+                    time_budget_aware: planner_cfg.enabled && planner_cfg.time_budget_aware,
+                    supports_stellar_steady_hand: true,
+                    supports_material_miracle: "full",
+                    macro_reads_good_bonus: true,
+                    timing_sensitive: engine != AdapterEngine::PureRl,
+                    compute_profile: if engine.requires_weights() {
+                        "heavy_simd"
+                    } else {
+                        "standard"
+                    },
+                    memory_profile: "low",
+                    prefers_isolated_process: false,
+                });
 
                 let resp = HelloResponse {
                     req_id: req.req_id,

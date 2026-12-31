@@ -307,6 +307,12 @@ def main():
                 "device": "cpu",
                 "supported_actions": SUPPORTED_ACTIONS,
                 "version": "6.4-550712a",
+                "capabilities": {
+                    "timing_sensitive": True,
+                    "compute_profile": "standard",
+                    "memory_profile": "low",
+                    "prefers_isolated_process": False,
+                },
             }
             if req_id is not None:
                 hello_resp["req_id"] = req_id

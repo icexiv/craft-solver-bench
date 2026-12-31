@@ -130,6 +130,10 @@ def main() -> None:
                         "supports_stellar_steady_hand": False,
                         "supports_material_miracle": "none",
                         "macro_reads_good_bonus": True,
+                        "timing_sensitive": False,
+                        "compute_profile": "standard",
+                        "memory_profile": "low",
+                        "prefers_isolated_process": False,
                     },
                 }
                 if req_id is not None:

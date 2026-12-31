@@ -583,6 +583,10 @@ impl CraftZeroAdapter {
                 supports_stellar_steady_hand: true,
                 supports_material_miracle: "bool_only",
                 macro_reads_good_bonus: true,
+                timing_sensitive: false,
+                compute_profile: "memory_heavy",
+                memory_profile: if self.table_free { "low" } else { "high" },
+                prefers_isolated_process: !self.table_free,
             },
         }
     }

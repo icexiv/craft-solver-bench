@@ -461,7 +461,13 @@ fn main() {
                     "mode": "macro",
                     "device": "cpu",
                     "supported_actions": supported_actions_list(),
-                    "version": "0.1.0-ea4652f-7.5"
+                    "version": "0.1.0-ea4652f-7.5",
+                    "capabilities": {
+                        "timing_sensitive": false,
+                        "compute_profile": "standard",
+                        "memory_profile": "low",
+                        "prefers_isolated_process": true
+                    }
                 });
                 if let Some(id) = req_id_opt {
                     hello_resp["req_id"] = id;

@@ -132,17 +132,25 @@
     "time_budget_aware": false,
     "supports_stellar_steady_hand": false,
     "supports_material_miracle": "none",
-    "macro_reads_good_bonus": false
+    "macro_reads_good_bonus": false,
+    "timing_sensitive": true,
+    "compute_profile": "heap_managed",
+    "memory_profile": "low",
+    "prefers_isolated_process": false
   },
   "error": null
 }
 ```
 
 > 说明：
-> - `capabilities` 为可选对象；缺省任何字段均按最保守语义处理（`mission_context: false`、`time_budget_aware: false`、`supports_stellar_steady_hand: true`、`supports_material_miracle: "full"`、`macro_reads_good_bonus: true`），与既有 Protocol v1 适配器完全向后兼容：
+> - `capabilities` 为可选对象；缺省任何字段均按最保守语义处理（`mission_context: false`、`time_budget_aware: false`、`supports_stellar_steady_hand: true`、`supports_material_miracle: "full"`、`macro_reads_good_bonus: true`、`timing_sensitive: true`、`compute_profile: "standard"`、`memory_profile: "low"`、`prefers_isolated_process: false`），与既有 Protocol v1 适配器完全向后兼容：
 >   - `supports_stellar_steady_hand`（`bool`，默认 `true`）：求解器是否实际消费 `stellar_steady_hand_charges` / `steady_hand_left` 并可能施放 `StellarSteadyHand`。
 >   - `supports_material_miracle`（`"full" | "bool_only" | "none"`，默认 `"full"`）：`"full"` 表示消费整数充能次数；`"bool_only"` 表示仅在 `material_miracle_left == 0` 时读取 `material_miracle_charges > 0` 布尔可用位（如 CraftZero）；`"none"` 表示完全忽略 `MaterialMiracle`。
 >   - `macro_reads_good_bonus`（`bool`，默认 `true`，仅 `mode == "macro"` 有意义）：静态宏求解期是否消费 `splendorous_good_bonus`（1.75× 高品质倍率）。声明 `false` 时，调度器可在配对的 `150`/`175` 档位间复用静态宏，并通过 `--reuse-macro-from` 在 Rust `SimEngine` 中分别按当前档位（含 1.75× 红球）完整真实回放全部局。
+>   - `timing_sensitive`（`bool`，默认 `true`）：搜索终止条件、迭代深度或解质量是否受壁钟预算（`budget_ms` / `macro_budget_ms` / 硬超时边界）影响。`false` 表示严格定工量、固定深度、单次前向或确定性规则，CPU 主频或 SMT 仅影响耗时测量，对动作序列与结果 0 比特影响，允许进入高吞吐确定性池（Pool D）。
+>   - `compute_profile`（`"heavy_simd" | "heap_managed" | "memory_heavy" | "standard"`，默认 `"standard"`）：主要微架构压力类型。`heavy_simd` 表示持续宽向量计算（如 AVX-512 `zmm` 密集内核，高核数易撞击封装 PPT 墙）；`heap_managed` 表示托管运行时（.NET CLR / Bun JSC）持续堆分配与 GC 压力；`memory_heavy` 表示活跃工作集超出私有 L2 并竞争 L3/DDR5 带宽；`standard` 表示标量或轻前向负载。
+>   - `memory_profile`（`"low" | "high"`，默认 `"low"`）：单进程峰值内存量级。`high` 表示常规评测峰值 RSS ≥ 512 MiB 或具显著内存扩张风险，调度器据此执行大内存预算扣减与并发限流。
+>   - `prefers_isolated_process`（`bool`，默认 `false`）：是否倾向每题/每用例独立启停子进程以释放大内存或静态全局状态。为 `true` 时退出常驻 `PersistentWorkerPool` 复用；为 `false` 且 `memory_profile == "low"` 时可由调度器自动纳入常驻池。
 > - `device` 缺省时默认为 `"cpu"`；握手失败时返回 `{"ok":false,"mode":"step","error":"..."}`。
 
 ### 3.2 `macro` 模式（离线静态宏求解器）

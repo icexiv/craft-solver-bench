@@ -268,6 +268,10 @@ pub struct HelloCapabilities {
     pub supports_stellar_steady_hand: bool,
     pub supports_material_miracle: &'static str,
     pub macro_reads_good_bonus: bool,
+    pub timing_sensitive: bool,
+    pub compute_profile: &'static str,
+    pub memory_profile: &'static str,
+    pub prefers_isolated_process: bool,
 }
 
 #[derive(Debug, Serialize)]

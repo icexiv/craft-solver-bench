@@ -514,6 +514,10 @@ internal static class Program
         w.WriteBoolean("supports_stellar_steady_hand"u8, _mode == SolverMode.Expert);
         w.WriteString("supports_material_miracle"u8, _mode == SolverMode.Expert ? "full"u8 : "none"u8);
         w.WriteBoolean("macro_reads_good_bonus"u8, true);
+        w.WriteBoolean("timing_sensitive"u8, false);
+        w.WriteString("compute_profile"u8, "heap_managed"u8);
+        w.WriteString("memory_profile"u8, "low"u8);
+        w.WriteBoolean("prefers_isolated_process"u8, false);
         w.WriteEndObject();
         w.WriteEndObject();
         FlushJson();

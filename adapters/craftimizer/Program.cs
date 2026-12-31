@@ -265,6 +265,10 @@ internal static class Program
         w.WriteBoolean("supports_stellar_steady_hand"u8, false);
         w.WriteString("supports_material_miracle"u8, "none"u8);
         w.WriteBoolean("macro_reads_good_bonus"u8, false);
+        w.WriteBoolean("timing_sensitive"u8, true);
+        w.WriteString("compute_profile"u8, "heap_managed"u8);
+        w.WriteString("memory_profile"u8, "low"u8);
+        w.WriteBoolean("prefers_isolated_process"u8, options.Mode == AdapterMode.Macro);
         w.WriteEndObject();
         w.WriteEndObject();
         FlushJson(stdout);
