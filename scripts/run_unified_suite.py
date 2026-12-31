@@ -46,6 +46,7 @@ from bench_scheduler import (  # noqa: E402
     default_safe_max_cores,
     format_core_list,
     get_policy,
+    resolve_effective_no_pin,
     run_with_policy,
 )
 import run_benchmark_suite as single_suite  # noqa: E402
@@ -997,6 +998,7 @@ def build_unified_dag(
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    args.no_pin = resolve_effective_no_pin(args.no_pin, prefix="[unified]")
     policy = get_policy(args.scheduler, args.scheduler_opt)
     topo = HostCpuTopology.detect()
 

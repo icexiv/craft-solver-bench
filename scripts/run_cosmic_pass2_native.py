@@ -47,6 +47,7 @@ from bench_scheduler import (  # noqa: E402
     format_core_list,
     get_policy,
     pin_self_to_cores,
+    resolve_effective_no_pin,
     run_with_policy,
 )
 from run_cosmic_mission_suite import (  # noqa: E402
@@ -730,7 +731,10 @@ def plan_pass2_native_dag(
     out_dir = Path(getattr(cfg, "out_dir", DEFAULT_OUT_DIR))
     no_cache = bool(getattr(cfg, "no_cache", False))
     force = bool(getattr(cfg, "force", False))
-    no_pin = bool(getattr(cfg, "no_pin", False))
+    no_pin = resolve_effective_no_pin(
+        bool(getattr(cfg, "no_pin", False)),
+        prefix="[Pass2 Native]",
+    )
 
     ds = json.loads(MISSION_DATASET.read_text(encoding="utf-8"))
     selected_missions = _select_missions(ds, only_missions_list)
@@ -1119,6 +1123,7 @@ def plan_pass2_native_dag(
 
 def main() -> int:
     args = parse_args()
+    args.no_pin = resolve_effective_no_pin(args.no_pin, prefix="[Pass2 Native]")
     catalog = build_native_v2_catalog(
         mission_strategy=args.mission_strategy,
         time_budget_aware=not args.no_time_budget_aware,

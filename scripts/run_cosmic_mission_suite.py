@@ -38,6 +38,7 @@ from bench_scheduler import (  # noqa: E402
     default_safe_max_cores,
     format_core_list,
     pin_self_to_cores,
+    resolve_effective_no_pin,
 )
 
 BASE = Path(os.environ.get("BENCH_ROOT", Path(__file__).resolve().parents[1]))
@@ -690,6 +691,7 @@ def main() -> int:
     check_executables(all_jobs, dry_run=args.dry_run)
 
     topo = HostCpuTopology.detect()
+    args.no_pin = resolve_effective_no_pin(args.no_pin, prefix="[cosmic-mission-suite]")
     core_pool = CorePoolAllocator(
         max_cores=max(1, args.max_cores),
         topo=topo,

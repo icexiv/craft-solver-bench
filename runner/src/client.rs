@@ -5,9 +5,12 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(target_os = "linux")]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -118,6 +121,7 @@ unsafe impl Sync for CpuSetCopy {}
 
 #[cfg(target_os = "linux")]
 static ORIGINAL_AFFINITY: OnceLock<Option<CpuSetCopy>> = OnceLock::new();
+#[cfg(target_os = "linux")]
 static RUNNER_PINNED: AtomicBool = AtomicBool::new(false);
 
 /// Read the calling thread's current Linux CPU affinity mask.
@@ -157,7 +161,7 @@ pub fn apply_cpu_affinity(cores: &[usize]) -> Result<()> {
 /// Child solver processes with `--pin-cores` override this mask; children without `--pin-cores`
 /// automatically restore the original pre-pin mask in `pre_exec`.
 pub fn pin_runner_to_cores(spec: &str) -> Result<Vec<usize>> {
-    let cores = parse_core_list(spec)?;
+    let _cores = parse_core_list(spec)?;
     #[cfg(not(target_os = "linux"))]
     {
         return Err(anyhow!(
@@ -167,9 +171,9 @@ pub fn pin_runner_to_cores(spec: &str) -> Result<Vec<usize>> {
     #[cfg(target_os = "linux")]
     {
         let _ = ORIGINAL_AFFINITY.get_or_init(|| get_current_affinity().ok().map(CpuSetCopy));
-        apply_cpu_affinity(&cores)?;
+        apply_cpu_affinity(&_cores)?;
         RUNNER_PINNED.store(true, Ordering::Release);
-        Ok(cores)
+        Ok(_cores)
     }
 }
 

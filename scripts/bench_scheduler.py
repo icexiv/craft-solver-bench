@@ -63,6 +63,7 @@ from schedulers import (  # noqa: E402, F401
     get_policy,
     parse_scheduler_opts,
     pin_self_to_cores,
+    resolve_effective_no_pin,
     run_with_policy,
     should_use_persistent_worker,
     simulate_policy,

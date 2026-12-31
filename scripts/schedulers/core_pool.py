@@ -9,10 +9,12 @@ thread tasks (`req_cores >= 2` never receives two siblings of the same physical 
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from .base import CorePoolSpec, WorkUnit
@@ -66,6 +68,47 @@ def pin_self_to_cores(cores: list[int]) -> bool:
         return True
     except OSError:
         return False
+
+
+def resolve_effective_no_pin(
+    requested_no_pin: bool,
+    *,
+    platform: Optional[str] = None,
+    warn: bool = True,
+    prefix: str = "[scheduler]",
+) -> bool:
+    """Automatically disable CPU core pinning on non-Linux platforms (e.g. macOS ARM64)."""
+    if requested_no_pin:
+        return True
+    plat = platform if platform is not None else sys.platform
+    if plat != "linux":
+        if warn:
+            print(
+                f"{prefix} Non-Linux platform ({plat}) detected: automatically enabling --no-pin "
+                "(skipping --pin-cores / --runner-pin-cores).",
+                file=sys.stderr,
+                flush=True,
+            )
+        return True
+    return False
+
+
+def _detect_darwin_physical_cores() -> Optional[int]:
+    """Query macOS P-core physical count via sysctl (`hw.perflevel0.physicalcpu` -> `hw.physicalcpu`)."""
+    for key in ("hw.perflevel0.physicalcpu", "hw.physicalcpu"):
+        try:
+            raw = subprocess.check_output(
+                ["sysctl", "-n", key],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3.0,
+            ).strip()
+            val = int(raw)
+            if val > 0:
+                return val
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+    return None
 
 
 @dataclass(frozen=True)
@@ -125,11 +168,13 @@ class HostCpuTopology:
                 physical_by_l3.setdefault(l3_key, []).append(cid)
 
         if not seen_physical:
-            phys = list(range(max(1, logical_count // 2)))
+            darwin_phys = _detect_darwin_physical_cores() if sys.platform == "darwin" else None
+            n_phys = darwin_phys if (darwin_phys is not None and darwin_phys > 0) else max(1, logical_count // 2)
+            phys = list(range(n_phys))
             return cls(
                 ccds=[phys],
                 all_physical_cores=phys,
-                total_logical_cpus=logical_count,
+                total_logical_cpus=max(logical_count, n_phys),
                 siblings_by_phys={c: [c] for c in phys},
                 prefcore_ranking={},
             )

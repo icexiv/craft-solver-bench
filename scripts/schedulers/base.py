@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
 
 if TYPE_CHECKING:
     from .core_pool import CorePoolAllocator, HostCpuTopology
@@ -107,7 +107,7 @@ class CorePoolSpec:
 
     target_slots: int
     allow_smt: bool = False
-    homogeneous_ccd: int | None = None
+    homogeneous_ccd: Optional[int] = None
     reserve_control_cores: bool = True
     prefer_high_perf_for_workers: bool = True
 
@@ -140,7 +140,7 @@ class CalibrationSummary:
         return not self.bit_mismatches
 
 
-CalibrationFactory = Callable[[str, list[WorkUnit], int, str], WorkUnit | None]
+CalibrationFactory = Callable[[str, list[WorkUnit], int, str], Optional[WorkUnit]]
 
 
 @dataclass
@@ -150,9 +150,9 @@ class SuiteDagPlan:
     suite: str
     units: list[WorkUnit]
     execute_fn: Callable[..., tuple[bool, str, Any]]
-    on_complete: Callable[[WorkResult, int, int], list[WorkUnit] | None] | None = None
-    calibration_factory: CalibrationFactory | None = None
-    finalize_fn: Callable[[dict[str, dict[str, Any]], list[tuple[str, str]]], int] | None = None
+    on_complete: Optional[Callable[[WorkResult, int, int], Optional[list[WorkUnit]]]] = None
+    calibration_factory: Optional[CalibrationFactory] = None
+    finalize_fn: Optional[Callable[[dict[str, dict[str, Any]], list[tuple[str, str]]], int]] = None
     meta: dict[str, Any] = field(default_factory=dict)
 
 

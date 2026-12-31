@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from .base import (
     CalibrationFactory,
@@ -29,7 +29,13 @@ from .base import (
     WorkResult,
     WorkUnit,
 )
-from .core_pool import CorePoolAllocator, HostCpuTopology, format_core_list, pin_self_to_cores
+from .core_pool import (
+    CorePoolAllocator,
+    HostCpuTopology,
+    format_core_list,
+    pin_self_to_cores,
+    resolve_effective_no_pin,
+)
 
 DEFAULT_INTERACTIVE_RAM_GIB = 14.0
 
@@ -425,7 +431,7 @@ class LptScheduler:
 
 
 StageExecuteFn = Callable[
-    [WorkUnit, list[int], ExecutionStage, PersistentWorkerPool | None, list[int] | None],
+    [WorkUnit, list[int], ExecutionStage, Optional[PersistentWorkerPool], Optional[list[int]]],
     tuple[bool, str, Any],
 ]
 
@@ -630,6 +636,7 @@ def run_with_policy(
     no_pin: bool = False,
 ) -> PolicyRunSummary:
     """Plan stages with `policy`, run them sequentially, and finalize calibration metadata."""
+    no_pin = resolve_effective_no_pin(no_pin, warn=False)
     stages = policy.plan_pools(
         units,
         topo,

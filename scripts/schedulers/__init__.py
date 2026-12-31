@@ -1,5 +1,7 @@
 """Pluggable scheduling layer for craft-solver-bench."""
 
+from __future__ import annotations
+
 from .base import (
     CalibrationFactory,
     CalibrationSummary,
@@ -21,6 +23,7 @@ from .core_pool import (
     default_safe_max_cores,
     format_core_list,
     pin_self_to_cores,
+    resolve_effective_no_pin,
 )
 from .executor import (
     DEFAULT_INTERACTIVE_RAM_GIB,
@@ -83,6 +86,7 @@ __all__ = [
     "get_policy",
     "parse_scheduler_opts",
     "pin_self_to_cores",
+    "resolve_effective_no_pin",
     "run_with_policy",
     "should_use_persistent_worker",
     "simulate_policy",

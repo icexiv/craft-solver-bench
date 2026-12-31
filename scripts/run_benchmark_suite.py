@@ -128,6 +128,7 @@ from bench_scheduler import (  # noqa: E402
     format_core_list,
     get_policy,
     pin_self_to_cores,
+    resolve_effective_no_pin,
     run_with_policy,
     should_use_persistent_worker,
 )
@@ -1819,7 +1820,10 @@ def plan_single_suite_dag(
     no_cache = bool(getattr(cfg, "no_cache", False))
     episode_chunk_size = int(getattr(cfg, "episode_chunk_size", 50))
     no_worker_pool = bool(getattr(cfg, "no_worker_pool", False))
-    no_pin = bool(getattr(cfg, "no_pin", False))
+    no_pin = resolve_effective_no_pin(
+        bool(getattr(cfg, "no_pin", False)),
+        prefix="[benchmark-suite]",
+    )
     force = bool(getattr(cfg, "force", False))
     dry_run = bool(getattr(cfg, "dry_run", False))
 
@@ -2655,6 +2659,7 @@ def plan_single_suite_dag(
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    args.no_pin = resolve_effective_no_pin(args.no_pin, prefix="[benchmark-suite]")
 
     if args.max_cores < 1:
         raise SystemExit("--max-cores must be >= 1")

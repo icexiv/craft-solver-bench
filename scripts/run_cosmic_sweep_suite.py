@@ -58,6 +58,7 @@ from bench_scheduler import (  # noqa: E402
     get_policy,
     merge_sweep_cases_to_report,
     pin_self_to_cores,
+    resolve_effective_no_pin,
     run_with_policy,
     should_use_persistent_worker,
 )
@@ -838,7 +839,10 @@ def plan_cosmic_sweep_dag(
         no_capability_dedup=no_capability_dedup,
     )
     no_worker_pool = bool(getattr(cfg, "no_worker_pool", False))
-    no_pin = bool(getattr(cfg, "no_pin", False))
+    no_pin = resolve_effective_no_pin(
+        bool(getattr(cfg, "no_pin", False)),
+        prefix="[cosmic-sweep-suite]",
+    )
 
     if macro_cache is None:
         macro_cache = MacroSolveCache(cache_root=cache.cache_root, enabled=(not no_cache))
@@ -2100,6 +2104,7 @@ def plan_cosmic_sweep_dag(
 
 def main() -> int:
     args = parse_args()
+    args.no_pin = resolve_effective_no_pin(args.no_pin, prefix="[cosmic-sweep-suite]")
     catalog = build_cosmic_solver_catalog(
         max_cores=args.max_cores,
         max_ram_gib=args.max_ram_gib,
