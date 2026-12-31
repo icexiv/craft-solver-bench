@@ -14,6 +14,7 @@ Default outputs land in (ignored by .gitignore):
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shlex
@@ -38,10 +39,15 @@ from bench_scheduler import (  # noqa: E402
     CorePoolAllocator,
     HostCpuTopology,
     LptScheduler,
+    ScheduleProfile,
+    SuiteDagPlan,
     WorkUnit,
+    add_scheduler_args,
     default_safe_max_cores,
     format_core_list,
+    get_policy,
     pin_self_to_cores,
+    run_with_policy,
 )
 from run_cosmic_mission_suite import (  # noqa: E402
     DEFAULT_ENV_SALT,
@@ -468,7 +474,7 @@ def parse_args() -> argparse.Namespace:
         "--profile-set",
         choices=tuple(PROFILE_SETS.keys()),
         default=None,
-        help="Named gear profile suite: core3 (legacy 3), core4 (4 representative), or full16 (all 16 EXD tiers).",
+        help="Named gear profile suite: core3, core4, res4_8, dopt_12, or full16.",
     )
     p.add_argument(
         "--profiles",
@@ -549,6 +555,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--force", action="store_true", help="Re-run even if target JSON or L3 cache already exists")
     p.add_argument("--dry-run", action="store_true", help="Print planned Pass 2 units without executing")
+    add_scheduler_args(p)
     return p.parse_args()
 
 
@@ -633,39 +640,97 @@ def compute_pass2_chunk_hash(
     return CaseCache.compute_hash(key_dict)
 
 
-def main() -> int:
-    args = parse_args()
-    catalog = build_native_v2_catalog(
-        mission_strategy=args.mission_strategy,
-        time_budget_aware=not args.no_time_budget_aware,
-    )
+def probe_pass2_solver_hello(
+    spec: NativeSolverSpec,
+    *,
+    base_env: dict[str, str],
+    runner_pin_cores: list[int] | None = None,
+) -> dict[str, Any] | None:
+    """Probe live adapter `hello` via `bench-runner --probe-hello`."""
+    if not RUNNER.is_file():
+        return None
+    cmd = [
+        str(RUNNER),
+        "--probe-hello",
+        "--solver-cmd",
+        spec.solver_cmd,
+        "--threads",
+        str(max(1, spec.threads)),
+        "--budget-ms",
+        str(spec.budget_ms),
+    ]
+    if runner_pin_cores:
+        cmd.extend(["--runner-pin-cores", format_core_list(runner_pin_cores)])
+    try:
+        proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True, timeout=60.0)
+        if proc.returncode != 0:
+            return None
+        lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        return json.loads(lines[-1]) if lines else None
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None
 
-    if args.list_solvers:
-        for s in catalog.values():
-            print(f"{s.solver_id:30s} threads={s.threads} budget={s.budget_ms:3d}ms  {s.solver_label}")
-        return 0
 
-    if args.profiles:
-        profiles = parse_csv_choices(args.profiles, VALID_PROFILES, "--profiles")
-    elif args.profile_set:
-        profiles = list(PROFILE_SETS[args.profile_set])
-    else:
-        profiles = list(DEFAULT_PROFILES)
-    timings = parse_csv_choices(args.timings, VALID_TIMINGS, "--timings")
-    env_salt = parse_env_salt(args.env_salt)
-    only_missions_list = (
-        [x.strip() for x in args.only_missions.split(",") if x.strip()]
-        if args.only_missions
-        else None
-    )
+def plan_pass2_native_dag(
+    cfg: argparse.Namespace,
+    probed_hello: dict[str, dict[str, Any]],
+    cache: CaseCache,
+    hasher: ContentHasher,
+    *,
+    catalog: dict[str, NativeSolverSpec] | None = None,
+    profiles: list[str] | None = None,
+    timings: list[str] | None = None,
+    selected_ids: list[str] | None = None,
+    only_missions_list: list[str] | None = None,
+    env_salt: int | None = None,
+    base_env: dict[str, str] | None = None,
+    stop_event: threading.Event | None = None,
+    active_procs: set[subprocess.Popen[bytes]] | None = None,
+    procs_lock: threading.Lock | None = None,
+) -> SuiteDagPlan:
+    """Pure planner returning a SuiteDagPlan for Pass 2 Native (shared with run_unified_suite.py)."""
+    if catalog is None:
+        catalog = build_native_v2_catalog(
+            mission_strategy=getattr(cfg, "mission_strategy", "dualbox"),
+            time_budget_aware=not getattr(cfg, "no_time_budget_aware", False),
+        )
+    if profiles is None:
+        if getattr(cfg, "profiles", None):
+            profiles = parse_csv_choices(cfg.profiles, VALID_PROFILES, "--profiles")
+        elif getattr(cfg, "profile_set", None):
+            profiles = list(PROFILE_SETS[cfg.profile_set])
+        else:
+            profiles = list(DEFAULT_PROFILES)
+    if timings is None:
+        timings = parse_csv_choices(
+            getattr(cfg, "timings", ",".join(DEFAULT_TIMINGS)), VALID_TIMINGS, "--timings"
+        )
+    if env_salt is None:
+        raw_salt = getattr(cfg, "env_salt", f"0x{DEFAULT_ENV_SALT:016x}")
+        env_salt = raw_salt if isinstance(raw_salt, int) else parse_env_salt(str(raw_salt))
+    if only_missions_list is None:
+        om = getattr(cfg, "only_missions", None)
+        only_missions_list = [x.strip() for x in om.split(",") if x.strip()] if om else None
+    if selected_ids is None:
+        solv_arg = getattr(cfg, "solvers", None)
+        if solv_arg:
+            selected_ids = [x.strip() for x in solv_arg.split(",") if x.strip()]
+            bad = [x for x in selected_ids if x not in catalog]
+            if bad:
+                raise SystemExit(
+                    f"ERROR: unknown native solver(s): {bad}; valid: {list(catalog.keys())}"
+                )
+        else:
+            selected_ids = list(catalog.keys())
 
-    if args.solvers:
-        selected_ids = [x.strip() for x in args.solvers.split(",") if x.strip()]
-        bad = [x for x in selected_ids if x not in catalog]
-        if bad:
-            raise SystemExit(f"ERROR: unknown native solver(s): {bad}; valid: {list(catalog.keys())}")
-    else:
-        selected_ids = list(catalog.keys())
+    episodes = int(getattr(cfg, "episodes", 30))
+    timed3_chunk_episodes = int(getattr(cfg, "timed3_chunk_episodes", 15))
+    seed = int(getattr(cfg, "seed", 42))
+    max_steps = int(getattr(cfg, "max_steps", DEFAULT_MAX_STEPS))
+    out_dir = Path(getattr(cfg, "out_dir", DEFAULT_OUT_DIR))
+    no_cache = bool(getattr(cfg, "no_cache", False))
+    force = bool(getattr(cfg, "force", False))
+    no_pin = bool(getattr(cfg, "no_pin", False))
 
     ds = json.loads(MISSION_DATASET.read_text(encoding="utf-8"))
     selected_missions = _select_missions(ds, only_missions_list)
@@ -673,29 +738,13 @@ def main() -> int:
         raise SystemExit("ERROR: no missions matched --only-missions filter")
     mission_by_id = {m["id"]: m for m in selected_missions}
 
-    topo = HostCpuTopology.detect()
-    allocator = CorePoolAllocator(
-        max_cores=args.max_cores,
-        topo=topo,
-        homogeneous_ccd=0 if args.homogeneous_ccd else None,
-    )
-    cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
-    if args.prune_cache_days is not None:
-        removed = cache.prune_older_than_days(args.prune_cache_days)
-        print(f"[Pass2 Native] pruned {removed} cache file(s) older than {args.prune_cache_days} days", flush=True)
-    hasher = ContentHasher(BASE)
     runner_sha = hasher.sim_fingerprint(RUNNER)
     solver_fps = {sid: hasher.fingerprint_solver_cmd(catalog[sid].solver_cmd) for sid in selected_ids}
-
-    print(
-        f"[Pass2 Native] host={len(topo.all_physical_cores)}C/{topo.total_logical_cpus}T "
-        f"(CCDs={[format_core_list(c) for c in topo.ccds]}) | "
-        f"worker_pool={format_core_list(allocator.managed_cores)} ({allocator.capacity}C) | "
-        f"control={format_core_list(allocator.control_cores)} | ram_budget={args.max_ram_gib:.1f}GiB | "
-        f"profiles={len(profiles)} | timings={timings} | solvers={selected_ids} | "
-        f"missions={len(selected_missions)} | episodes={args.episodes} | timed3_chunk={args.timed3_chunk_episodes}",
-        flush=True,
-    )
+    if base_env is None:
+        base_env = os.environ.copy()
+        for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+            base_env.pop(k, None)
+        base_env["BENCH_ROOT"] = str(BASE)
 
     report_groups: dict[str, dict[str, Any]] = {}
     units: list[WorkUnit] = []
@@ -707,8 +756,9 @@ def main() -> int:
         for timing in timings:
             for sid in selected_ids:
                 spec = catalog[sid]
-                out_path = args.out_dir / prof / timing / "native" / f"{sid}.json"
-                if out_path.is_file() and out_path.stat().st_size > 0 and not args.force:
+                sched_prof = ScheduleProfile.from_hello(probed_hello.get(sid))
+                out_path = out_dir / prof / timing / "native" / f"{sid}.json"
+                if out_path.is_file() and out_path.stat().st_size > 0 and not force:
                     skipped_reports += 1
                     continue
 
@@ -721,14 +771,14 @@ def main() -> int:
                 for m in selected_missions:
                     mid = m["id"]
                     is_timed3 = m.get("mission_type") == "score_timed_3stage"
-                    chunk_sz = args.timed3_chunk_episodes
-                    if is_timed3 and chunk_sz > 0 and args.episodes > chunk_sz:
+                    chunk_sz = timed3_chunk_episodes
+                    if is_timed3 and chunk_sz > 0 and episodes > chunk_sz:
                         ranges = [
-                            (s, min(s + chunk_sz, args.episodes))
-                            for s in range(0, args.episodes, chunk_sz)
+                            (s, min(s + chunk_sz, episodes))
+                            for s in range(0, episodes, chunk_sz)
                         ]
                     else:
-                        ranges = [(0, args.episodes)]
+                        ranges = [(0, episodes)]
                     expected_chunks[mid] = len(ranges)
 
                     for rng in ranges:
@@ -744,14 +794,14 @@ def main() -> int:
                             profile=prof,
                             timing=timing,
                             ep_range=rng,
-                            max_steps=args.max_steps,
-                            seed=args.seed,
+                            max_steps=max_steps,
+                            seed=seed,
                             env_salt=env_salt,
                         )
                         chunk_hashes[(mid, rng)] = h
                         cached = (
                             cache.get("cosmic_pass2_chunk", sid, h)
-                            if (not args.force and not args.no_cache)
+                            if (not force and not no_cache)
                             else None
                         )
                         if cached is not None:
@@ -764,14 +814,16 @@ def main() -> int:
                         weight = estimate_pass2_mission_weight(m)
                         units.append(
                             WorkUnit(
-                                unit_id=f"{gkey}#U{m['mission_id']}[{rng[0]}..{rng[1]}]",
+                                unit_id=f"pass2::{gkey}#U{m['mission_id']}[{rng[0]}..{rng[1]}]",
                                 group_key=gkey,
                                 solver_id=sid,
                                 profile=prof,
                                 case_keys=[f"{mid}:{rng[0]}..{rng[1]}"],
                                 req_cores=spec.threads,
-                                est_ram_gib=spec.est_ram_gib,
+                                est_ram_gib=max(spec.est_ram_gib, sched_prof.ram_floor_gib),
                                 est_wall_s=max(1.0, spec.est_unit_sec_per_ep * ep_cnt * weight),
+                                schedule_profile=sched_prof,
+                                suite="pass2_native",
                                 payload={
                                     "spec": spec,
                                     "profile": prof,
@@ -799,56 +851,61 @@ def main() -> int:
                     "failed": False,
                 }
 
-    print(
-        f"[Pass2 Native] reports={len(report_groups)} (skipped_existing={skipped_reports}) | "
-        f"chunks={planned_chunks} (L3 cached={cached_chunks}, to_run={len(units)})",
-        flush=True,
-    )
+    _stop = stop_event or threading.Event()
+    _procs = active_procs if active_procs is not None else set()
+    _plock = procs_lock or threading.Lock()
 
-    if args.dry_run:
-        for u in sorted(units, key=LptScheduler.sort_key)[:40]:
-            print(
-                f"  - {u.unit_id:64s} (cores={u.req_cores}, ram={u.est_ram_gib:.2f}GiB, est={u.est_wall_s:.1f}s)"
-            )
-        if len(units) > 40:
-            print(f"  ... ({len(units) - 40} more work units)")
-        return 0
+    def build_calibration_unit(
+        solver_id: str,
+        solver_units: list[WorkUnit],
+        calib_episodes: int,
+        calib_recipe: str,
+    ) -> WorkUnit | None:
+        if not solver_units:
+            return None
+        rep = max(
+            solver_units,
+            key=lambda u: (
+                1 if u.payload.get("mission_unit_tag") in ("U1396", "U1395", "U1397") else 0,
+                u.est_wall_s,
+                u.unit_id,
+            ),
+        )
+        ep_end = min(calib_episodes, episodes)
+        spec_c: NativeSolverSpec = rep.payload["spec"]
+        return WorkUnit(
+            unit_id=f"calib1p::pass2::{rep.group_key}#{rep.payload['mission_unit_tag']}[0..{ep_end}]",
+            group_key=rep.group_key,
+            solver_id=solver_id,
+            profile=rep.profile,
+            case_keys=[f"{rep.payload['mission_id']}:0..{ep_end}"],
+            req_cores=spec_c.threads,
+            est_ram_gib=rep.est_ram_gib,
+            est_wall_s=max(1.0, rep.est_wall_s * (ep_end / max(1, episodes))),
+            exclusive_rss=True,
+            schedule_profile=rep.schedule_profile,
+            is_calibration=True,
+            calibration_meta={
+                "target_kind": "mission_native",
+                "target_id": rep.payload["mission_id"],
+                "episode_range": [0, ep_end],
+            },
+            suite="pass2_native",
+            payload={
+                **rep.payload,
+                "ep_range": (0, ep_end),
+                "is_calibration": True,
+            },
+        )
 
-    if not report_groups:
-        print("[Pass2 Native] nothing to run (all target outputs exist; pass --force to rerun).", flush=True)
-        return 0
-
-    if units and not RUNNER.is_file():
-        raise SystemExit(f"ERROR: bench-runner not found at {RUNNER}; build runner release first")
-
-    if not args.no_pin:
-        if allocator.control_logical_cpus:
-            pin_self_to_cores(allocator.control_logical_cpus)
-        else:
-            print(
-                "[Pass2 Native] WARN: no dedicated control cores (e.g. 16P full pool); "
-                "skipping scheduler/runner control-core pinning.",
-                flush=True,
-            )
-
-    stop_event = threading.Event()
-    active_procs: set[subprocess.Popen[bytes]] = set()
-    procs_lock = threading.Lock()
-
-    def _sig_handler(_signum: int, _frame: object) -> None:
-        stop_event.set()
-        with procs_lock:
-            for p in list(active_procs):
-                try:
-                    os.killpg(os.getpgid(p.pid), signal.SIGTERM)
-                except OSError:
-                    pass
-
-    prev_int = signal.signal(signal.SIGINT, _sig_handler)
-    prev_term = signal.signal(signal.SIGTERM, _sig_handler)
-
-    def run_unit(unit: WorkUnit, pinned_cores: list[int]) -> tuple[bool, str, object]:
-        if stop_event.is_set():
+    def execute_unit(
+        unit: WorkUnit,
+        pinned_cores: list[int],
+        stage: Any = None,
+        _worker_pool: Any = None,
+        ctrl_cores: list[int] | None = None,
+    ) -> tuple[bool, str, object]:
+        if _stop.is_set():
             return False, "cancelled", None
         spec: NativeSolverSpec = unit.payload["spec"]
         prof: str = unit.payload["profile"]
@@ -863,6 +920,11 @@ def main() -> int:
         ) as tf:
             tmp_path = Path(tf.name)
 
+        grace_ms = (
+            max(spec.step_timeout_grace_ms, 5000)
+            if (stage is not None and getattr(stage, "latency_contaminated", False))
+            else spec.step_timeout_grace_ms
+        )
         cmd = [
             str(RUNNER),
             "--mode",
@@ -876,13 +938,13 @@ def main() -> int:
             "--mission-policy",
             "native",
             "--episodes-mission",
-            str(args.episodes),
+            str(episodes),
             "--seed",
-            str(args.seed),
+            str(seed),
             "--env-salt",
             f"0x{env_salt:016x}",
             "--max-steps",
-            str(args.max_steps),
+            str(max_steps),
             "--budget-ms",
             str(spec.budget_ms),
             "--threads",
@@ -890,7 +952,7 @@ def main() -> int:
             "--prepare-timeout-ms",
             str(spec.prepare_timeout_ms),
             "--step-timeout-grace-ms",
-            str(spec.step_timeout_grace_ms),
+            str(grace_ms),
             "--solver-id",
             spec.solver_id,
             "--solver-label",
@@ -904,15 +966,10 @@ def main() -> int:
         ]
         if ep_range is not None:
             cmd.extend(["--episode-range", f"{ep_range[0]}..{ep_range[1]}"])
-        if not args.no_pin and pinned_cores:
+        if not no_pin and pinned_cores:
             cmd.extend(["--pin-cores", format_core_list(pinned_cores)])
-        if not args.no_pin and allocator.control_logical_cpus:
-            cmd.extend(["--runner-pin-cores", format_core_list(allocator.control_logical_cpus)])
-
-        base_env = os.environ.copy()
-        for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
-            base_env.pop(k, None)
-        base_env["BENCH_ROOT"] = str(BASE)
+        if not no_pin and ctrl_cores:
+            cmd.extend(["--runner-pin-cores", format_core_list(ctrl_cores)])
 
         t0 = time.monotonic()
         proc = subprocess.Popen(
@@ -923,13 +980,13 @@ def main() -> int:
             stderr=subprocess.PIPE,
             start_new_session=True,
         )
-        with procs_lock:
-            active_procs.add(proc)
+        with _plock:
+            _procs.add(proc)
         try:
             _out_b, err_b = proc.communicate()
         finally:
-            with procs_lock:
-                active_procs.discard(proc)
+            with _plock:
+                _procs.discard(proc)
 
         dt = time.monotonic() - t0
         try:
@@ -945,16 +1002,27 @@ def main() -> int:
             rep_meta = rep.get("meta") or {}
             m_row = (rep.get("per_mission") or [None])[0]
             if m_row is None:
-                with g["lock"]:
-                    g["failed"] = True
+                if not unit.is_calibration:
+                    with g["lock"]:
+                        g["failed"] = True
                 return False, "empty per_mission", None
+            if unit.is_calibration:
+                calib_data = {
+                    "target_kind": "mission_native",
+                    "target_id": mid,
+                    "episode_range": list(ep_range) if ep_range else [0, int(m_row.get("episodes_run") or 0)],
+                    "isolated_step_ms_p50": float(m_row.get("runner_step_ms_p50") or m_row.get("step_ms_mean") or 0.0),
+                    "isolated_step_ms_p95": float(m_row.get("runner_step_ms_p95") or m_row.get("step_ms_mean") or 0.0),
+                    "isolated_runner_mean_step_ms": float(m_row.get("runner_mean_step_ms") or m_row.get("step_ms_mean") or 0.0),
+                }
+                return True, f"calib1p {mid} cores={format_core_list(pinned_cores)}", calib_data
             with g["lock"]:
                 if g["base_meta"] is None:
                     g["base_meta"] = rep_meta
                 g["total_wall_ms"] += float(rep_meta.get("total_wall_ms") or 0.0)
                 g["chunks_by_mid"].setdefault(mid, []).append(m_row)
             h = g["chunk_hashes"].get((mid, cache_range))
-            if h is not None and not args.no_cache:
+            if h is not None and not no_cache:
                 cache.put(
                     "cosmic_pass2_chunk",
                     spec.solver_id,
@@ -966,32 +1034,13 @@ def main() -> int:
         finally:
             tmp_path.unlink(missing_ok=True)
 
-    t_all = time.monotonic()
-    failures: list[tuple[str, str]] = []
-    try:
-        if units:
-            scheduler = LptScheduler(allocator, max_ram_gib=args.max_ram_gib)
-
-            def on_done(res, done_n: int, tot_n: int) -> None:
-                mark = "OK" if res.ok else "FAIL"
-                print(
-                    f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:58s} "
-                    f"({res.elapsed_s:6.1f}s) {res.message}",
-                    flush=True,
-                )
-                if not res.ok:
-                    failures.append((res.unit.unit_id, res.message))
-
-            scheduler.run_all(units, run_unit, on_complete=on_done)
-    finally:
-        signal.signal(signal.SIGINT, prev_int)
-        signal.signal(signal.SIGTERM, prev_term)
-
-    # Assemble complete MissionBenchmarkReports from merged chunks + cache
-    assembled = 0
-    for gkey, g in report_groups.items():
+    def assemble_one_group(
+        gkey: str,
+        scheduler_meta: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
+        g = report_groups[gkey]
         if g["failed"]:
-            continue
+            return (False, "chunk failure")
         per_mission: list[dict[str, Any]] = []
         missing_m: list[str] = []
         for mid in g["mission_ids"]:
@@ -1001,8 +1050,7 @@ def main() -> int:
                 continue
             per_mission.append(merge_mission_chunks(mission_by_id[mid], ch))
         if missing_m:
-            failures.append((gkey, f"incomplete mission chunks: {', '.join(missing_m[:4])}"))
-            continue
+            return (False, f"incomplete mission chunks: {', '.join(missing_m[:4])}")
 
         base_meta = g["base_meta"]
         if base_meta is None:
@@ -1016,8 +1064,7 @@ def main() -> int:
                 except (OSError, json.JSONDecodeError):
                     continue
         if base_meta is None:
-            failures.append((gkey, "missing report metadata"))
-            continue
+            return (False, "missing report metadata")
 
         report = assemble_mission_report(
             base_meta=base_meta,
@@ -1025,14 +1072,205 @@ def main() -> int:
             total_wall_ms=g["total_wall_ms"],
             only_missions=only_missions_list,
         )
+        if scheduler_meta:
+            report["meta"].update(scheduler_meta)
         out_path: Path = g["out_path"]
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_out = out_path.with_suffix(f".json.tmp.{os.getpid()}")
+        tmp_out = out_path.with_suffix(f".json.tmp.{os.getpid()}.{threading.get_ident()}")
         tmp_out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp_out, out_path)
-        assembled += 1
-        print(f"[DONE]  {gkey} -> {out_path}", flush=True)
+        return (True, str(out_path))
 
+    def finalize_all(
+        report_meta_by_solver: dict[str, dict[str, Any]],
+        failures: list[tuple[str, str]],
+    ) -> int:
+        assembled = 0
+        for gkey, g in report_groups.items():
+            sid = g["spec"].solver_id
+            ok_a, msg_a = assemble_one_group(gkey, report_meta_by_solver.get(sid))
+            if ok_a:
+                assembled += 1
+                print(f"[DONE]  {gkey} -> {msg_a}", flush=True)
+            else:
+                if not g["failed"]:
+                    failures.append((gkey, msg_a))
+        return assembled
+
+    return SuiteDagPlan(
+        suite="pass2_native",
+        units=units,
+        execute_fn=execute_unit,
+        calibration_factory=build_calibration_unit,
+        finalize_fn=finalize_all,
+        meta={
+            "report_groups": report_groups,
+            "assemble_one_group": assemble_one_group,
+            "profiles": profiles,
+            "timings": timings,
+            "selected_ids": selected_ids,
+            "selected_missions": selected_missions,
+            "skipped_reports": skipped_reports,
+            "cached_chunks": cached_chunks,
+            "planned_chunks": planned_chunks,
+        },
+    )
+
+
+def main() -> int:
+    args = parse_args()
+    catalog = build_native_v2_catalog(
+        mission_strategy=args.mission_strategy,
+        time_budget_aware=not args.no_time_budget_aware,
+    )
+
+    if args.list_solvers:
+        for s in catalog.values():
+            print(f"{s.solver_id:30s} threads={s.threads} budget={s.budget_ms:3d}ms  {s.solver_label}")
+        return 0
+
+    policy = get_policy(args.scheduler, args.scheduler_opt)
+    if args.solvers:
+        selected_ids = [x.strip() for x in args.solvers.split(",") if x.strip()]
+        bad = [x for x in selected_ids if x not in catalog]
+        if bad:
+            raise SystemExit(f"ERROR: unknown native solver(s): {bad}; valid: {list(catalog.keys())}")
+    else:
+        selected_ids = list(catalog.keys())
+
+    topo = HostCpuTopology.detect()
+    cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    if args.prune_cache_days is not None:
+        removed = cache.prune_older_than_days(args.prune_cache_days)
+        print(f"[Pass2 Native] pruned {removed} cache file(s) older than {args.prune_cache_days} days", flush=True)
+    hasher = ContentHasher(BASE)
+
+    base_env = os.environ.copy()
+    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+        base_env.pop(k, None)
+    base_env["BENCH_ROOT"] = str(BASE)
+
+    probed_hello: dict[str, dict[str, Any]] = {}
+    if RUNNER.is_file():
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, max(1, len(selected_ids)))) as pex:
+            fmap = {
+                pex.submit(probe_pass2_solver_hello, catalog[sid], base_env=base_env): sid
+                for sid in selected_ids
+            }
+            for fut, sid in fmap.items():
+                h_res = fut.result()
+                if h_res is not None:
+                    probed_hello[sid] = h_res
+
+    stop_event = threading.Event()
+    active_procs: set[subprocess.Popen[bytes]] = set()
+    procs_lock = threading.Lock()
+
+    plan = plan_pass2_native_dag(
+        args,
+        probed_hello,
+        cache,
+        hasher,
+        catalog=catalog,
+        selected_ids=selected_ids,
+        base_env=base_env,
+        stop_event=stop_event,
+        active_procs=active_procs,
+        procs_lock=procs_lock,
+    )
+    m = plan.meta
+    report_groups = m["report_groups"]
+    units = plan.units
+
+    print(
+        f"[Pass2 Native] host={len(topo.all_physical_cores)}C/{topo.total_logical_cpus}T "
+        f"(CCDs={[format_core_list(c) for c in topo.ccds]}) | scheduler={policy.name} | "
+        f"ram_budget={args.max_ram_gib:.1f}GiB | profiles={len(m['profiles'])} | "
+        f"timings={m['timings']} | solvers={selected_ids} | missions={len(m['selected_missions'])} | "
+        f"episodes={args.episodes} | timed3_chunk={args.timed3_chunk_episodes}",
+        flush=True,
+    )
+    print(
+        f"[Pass2 Native] reports={len(report_groups)} (skipped_existing={m['skipped_reports']}) | "
+        f"chunks={m['planned_chunks']} (L3 cached={m['cached_chunks']}, to_run={len(units)})",
+        flush=True,
+    )
+
+    if args.dry_run:
+        stages = policy.plan_pools(
+            units,
+            topo,
+            max_cores=args.max_cores,
+            max_ram_gib=args.max_ram_gib,
+            homogeneous_ccd=0 if args.homogeneous_ccd else None,
+            enable_calibration=not args.no_latency_calibration,
+        )
+        for st in stages:
+            print(f"  [STAGE] {st.stage_id} ({len(st.units)} units, slots={st.pool_spec.target_slots}, smt={st.pool_spec.allow_smt})")
+            for u in sorted(st.units, key=lambda x: policy.sort_key(x, st))[:40]:
+                print(
+                    f"    - {u.unit_id:64s} (cores={u.req_cores}, ram={u.est_ram_gib:.2f}GiB, est={u.est_wall_s:.1f}s)"
+                )
+            if len(st.units) > 40:
+                print(f"    ... ({len(st.units) - 40} more work units)")
+        return 0
+
+    if not report_groups:
+        print("[Pass2 Native] nothing to run (all target outputs exist; pass --force to rerun).", flush=True)
+        return 0
+
+    if units and not RUNNER.is_file():
+        raise SystemExit(f"ERROR: bench-runner not found at {RUNNER}; build runner release first")
+
+    def _sig_handler(_signum: int, _frame: object) -> None:
+        stop_event.set()
+        with procs_lock:
+            for p in list(active_procs):
+                try:
+                    os.killpg(os.getpgid(p.pid), signal.SIGTERM)
+                except OSError:
+                    pass
+
+    prev_int = signal.signal(signal.SIGINT, _sig_handler)
+    prev_term = signal.signal(signal.SIGTERM, _sig_handler)
+
+    t_all = time.monotonic()
+    failures: list[tuple[str, str]] = []
+    report_meta_by_solver: dict[str, dict[str, Any]] = {}
+    try:
+        if units:
+            def on_done(res, done_n: int, tot_n: int) -> None:
+                mark = "OK" if res.ok else "FAIL"
+                print(
+                    f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:58s} "
+                    f"({res.elapsed_s:6.1f}s) {res.message}",
+                    flush=True,
+                )
+                if not res.ok:
+                    failures.append((res.unit.unit_id, res.message))
+
+            summary = run_with_policy(
+                policy=policy,
+                units=units,
+                topo=topo,
+                execute_fn=plan.execute_fn,
+                max_cores=args.max_cores,
+                max_ram_gib=args.max_ram_gib,
+                homogeneous_ccd=0 if args.homogeneous_ccd else None,
+                enable_calibration=not args.no_latency_calibration,
+                calibration_factory=plan.calibration_factory,
+                on_complete=on_done,
+                no_pin=args.no_pin,
+            )
+            report_meta_by_solver = summary.report_meta_by_solver
+            if not summary.calibration.ok:
+                for mm in summary.calibration.bit_mismatches:
+                    failures.append(("calibration", mm))
+    finally:
+        signal.signal(signal.SIGINT, prev_int)
+        signal.signal(signal.SIGTERM, prev_term)
+
+    assembled = plan.finalize_fn(report_meta_by_solver, failures) if plan.finalize_fn else 0
     print(
         f"[Pass2 Native] finished in {time.monotonic() - t_all:.1f}s: "
         f"assembled={assembled}/{len(report_groups)}, failures={len(failures)}",

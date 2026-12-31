@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -117,12 +118,17 @@ from bench_scheduler import (  # noqa: E402
     LptScheduler,
     MacroSolveCache,
     PersistentWorkerPool,
+    ScheduleProfile,
+    SuiteDagPlan,
     WorkUnit,
+    add_scheduler_args,
     default_safe_max_cores,
     extract_macro_crafter_stats,
     extract_macro_recipe_core_params,
     format_core_list,
+    get_policy,
     pin_self_to_cores,
+    run_with_policy,
     should_use_persistent_worker,
 )
 
@@ -1773,180 +1779,131 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="List all solver IDs included in the selected --suite and exit.",
     )
+    add_scheduler_args(parser)
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-
-    if args.max_cores < 1:
-        raise SystemExit("--max-cores must be >= 1")
-    if args.max_ram_gib <= 0:
-        raise SystemExit("--max-ram-gib must be > 0")
-
-    if args.list_solvers:
-        if args.suite == "main":
-            ids = list(SOLVER_CATALOG.keys())
-        elif args.suite == "community":
-            ids = list(COMMUNITY_SOLVERS)
-        else:
-            ids = list(WATERWAY200_SOLVERS)
-        print(f"Suite '{args.suite}' ({len(ids)} solvers): {', '.join(ids)}")
-        return 0
-
+def plan_single_suite_dag(
+    cfg: argparse.Namespace,
+    probed_hello: dict[str, dict[str, Any]],
+    cache: CaseCache,
+    hasher: ContentHasher,
+    *,
+    macro_cache: MacroSolveCache | None = None,
+    base_env: dict[str, str] | None = None,
+    final_dir: Path | None = None,
+    community_dir: Path | None = None,
+    defer_cross_suite_reuse: bool = False,
+) -> SuiteDagPlan:
+    """Pure planner returning a SuiteDagPlan for main/community/waterway200 suites."""
+    suite = str(getattr(cfg, "suite", "main"))
+    only_raw = getattr(cfg, "only", None)
     only_filter = (
-        {tok.strip() for tok in args.only.split(",") if tok.strip()}
-        if args.only
-        else None
+        {tok.strip() for tok in only_raw.split(",") if tok.strip()}
+        if isinstance(only_raw, str) and only_raw
+        else (set(only_raw) if isinstance(only_raw, (set, list, tuple)) else None)
     )
-    episodes_expert = (
-        args.episodes_expert
-        if args.episodes_expert is not None
-        else 200
-    )
+    episodes_normal = int(getattr(cfg, "episodes_normal", 30))
+    ep_exp_raw = getattr(cfg, "episodes_expert", None)
+    episodes_expert = int(ep_exp_raw) if ep_exp_raw is not None else 200
+    max_steps = int(getattr(cfg, "max_steps", DEFAULT_MAX_STEPS))
+    env_salt = int(getattr(cfg, "env_salt", DEFAULT_ENV_SALT))
+    profile = str(getattr(cfg, "profile", "era_bis"))
+    max_cores = int(getattr(cfg, "max_cores", default_max_cores()))
+    max_ram_gib = float(getattr(cfg, "max_ram_gib", detect_host_ram_gib()))
+    raphael_mem = getattr(cfg, "raphael_memory_limit_mib", None)
+    out_dir_override = getattr(cfg, "out_dir", None)
+    orb_model = getattr(cfg, "orb_model", None)
+    full_community = bool(getattr(cfg, "full_community", False))
+    force_rerun_waterway200 = bool(getattr(cfg, "force_rerun_waterway200", False))
+    no_cache = bool(getattr(cfg, "no_cache", False))
+    episode_chunk_size = int(getattr(cfg, "episode_chunk_size", 50))
+    no_worker_pool = bool(getattr(cfg, "no_worker_pool", False))
+    no_pin = bool(getattr(cfg, "no_pin", False))
+    force = bool(getattr(cfg, "force", False))
+    dry_run = bool(getattr(cfg, "dry_run", False))
+
+    if macro_cache is None:
+        macro_cache = MacroSolveCache(cache_root=cache.cache_root, enabled=(not no_cache))
+
+    eff_final_dir = final_dir or (BASE / "results/final")
+    eff_community_dir = community_dir or (BASE / "results/sensitivity_community")
 
     out_dir, shard_dir, log_dir, waves = build_suite_waves(
-        args.suite,
+        suite,
         only_filter,
-        args.orb_model,
-        max_cores=args.max_cores,
-        max_ram_gib=args.max_ram_gib,
-        raphael_memory_limit_mib=args.raphael_memory_limit_mib,
-        out_dir_override=args.out_dir,
+        orb_model,
+        max_cores=max_cores,
+        max_ram_gib=max_ram_gib,
+        raphael_memory_limit_mib=raphael_mem,
+        out_dir_override=out_dir_override,
     )
     all_jobs: list[PlannedJob] = [job for _, _, jobs in waves for job in jobs]
-    total_jobs = len(all_jobs)
-    if total_jobs == 0:
-        print(f"No jobs selected for suite '{args.suite}' (only={args.only}).", flush=True)
-        return 0
 
-    print(
-        f"=== Suite '{args.suite}' | jobs={total_jobs} | recipes={len(ALL_IDS)} "
-        f"| episodes={args.episodes_normal}/{episodes_expert} | max_steps={args.max_steps} "
-        f"| budget={args.max_cores}C/{args.max_ram_gib:.1f}GiB | ep_chunk={args.episode_chunk_size} "
-        f"| cache={'OFF' if args.no_cache else str(args.cache_dir)} "
-        f"| env_salt={args.env_salt} (0x{args.env_salt:016x}) | out={out_dir} "
-        f"{'| DRY-RUN' if args.dry_run else ''} ===",
-        flush=True,
-    )
+    if base_env is None:
+        base_env = os.environ.copy()
+        for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+            base_env.pop(k, None)
+        base_env["BENCH_ROOT"] = str(BASE)
 
-    if not args.dry_run:
-        preflight_check_executables(waves)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        shard_dir.mkdir(parents=True, exist_ok=True)
-        log_dir.mkdir(parents=True, exist_ok=True)
-
-    topo = HostCpuTopology.detect()
-    core_pool = CorePoolAllocator(max_cores=args.max_cores, topo=topo)
-    if not args.no_pin and not args.dry_run:
-        if core_pool.control_logical_cpus:
-            pin_self_to_cores(core_pool.control_logical_cpus)
-        else:
-            print(
-                "[WARN] core_pool has no dedicated control cores (e.g. 16P full pool); "
-                "skipping scheduler/runner control-core pinning.",
-                flush=True,
-            )
-
-    cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
-    macro_cache = MacroSolveCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
-    if args.prune_cache_days is not None:
-        removed = cache.prune_older_than_days(args.prune_cache_days)
-        print(f"[cache] pruned {removed} cache file(s) older than {args.prune_cache_days} days", flush=True)
-
-    hasher = ContentHasher(BASE)
     runner_sha = hasher.sim_fingerprint(RUNNER)
     solver_fps: dict[str, tuple[list[str], str, str | None]] = {}
     for job in all_jobs:
         if job.spec.solver_id not in solver_fps:
             solver_fps[job.spec.solver_id] = hasher.fingerprint_solver_cmd(job.spec.solver_cmd)
 
-    base_env = os.environ.copy()
-    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
-        base_env.pop(k, None)
-    base_env["BENCH_ROOT"] = str(BASE)
-
-    # Probe live adapter hello (mode & capabilities) for active jobs so static macro solvers
-    # can hit the standalone persistent macro_solve cache without hardcoding solver names.
-    probed_hello: dict[str, dict[str, Any]] = {}
-    ctrl_cores = core_pool.control_logical_cpus if (not args.no_pin and core_pool.control_logical_cpus) else None
-    if not args.dry_run and RUNNER.is_file():
-        unique_specs: dict[str, SolverSpec] = {}
-        for job in all_jobs:
-            if not (job.out_path.exists() and not args.force):
-                unique_specs.setdefault(job.spec.solver_id, job.spec)
-        if unique_specs:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(unique_specs))) as pex:
-                fmap = {
-                    pex.submit(
-                        probe_single_solver_hello,
-                        sp,
-                        base_env=base_env,
-                        runner_pin_cores=ctrl_cores,
-                    ): sid
-                    for sid, sp in unique_specs.items()
-                }
-                for fut, sid in fmap.items():
-                    h_res = fut.result()
-                    if h_res is not None:
-                        probed_hello[sid] = h_res
-
-    # Unified global LptScheduler planning (zero rigid Wave barriers!)
-    t0 = time.monotonic()
     job_states: dict[str, dict[str, Any]] = {}
     lpt_units: list[WorkUnit] = []
     macro_replay_jobs: list[tuple[str, dict[str, dict[str, Any]], dict[str, Any] | None]] = []
+    deferred_macro_replays: dict[str, list[str]] = {}
+    waterway_slice_jobs: list[PlannedJob] = []
+    skipped_jobs: list[PlannedJob] = []
     cached_chunks_total = 0
     macro_cached_recipes_total = 0
     planned_chunks_total = 0
 
     for job in all_jobs:
-        if job.out_path.exists() and not args.force:
-            print(f"[SKIP] {job.job_key} -> {job.out_path} (already exists; pass --force to rerun)", flush=True)
+        if job.out_path.exists() and not force:
+            skipped_jobs.append(job)
             continue
 
         # Waterway200 zero-rerun slice export
-        if args.suite == "waterway200" and not args.force_rerun_waterway200:
-            if args.dry_run:
-                src_dir = (BASE / "results/final") if job.orb_model_override == "dataset" else (BASE / "results/sensitivity_community")
-                src_ok = _load_matching_single_report(
+        if suite == "waterway200" and not force_rerun_waterway200:
+            if defer_cross_suite_reuse:
+                waterway_slice_jobs.append(job)
+                continue
+            src_dir = eff_final_dir if job.orb_model_override == "dataset" else eff_community_dir
+            src_ok = (
+                _load_matching_single_report(
                     src_dir / f"{job.spec.solver_id}.json",
-                    episodes_normal=args.episodes_normal,
+                    episodes_normal=episodes_normal,
                     episodes_expert=episodes_expert,
-                    max_steps=args.max_steps,
-                    profile=args.profile,
+                    max_steps=max_steps,
+                    profile=profile,
                     required_ids=[WATERWAY_RECIPE_ID],
-                ) is not None
-                if src_ok:
-                    print(f"  [DRY-RUN SLICE] {job.job_key} <- {src_dir / (job.spec.solver_id + '.json')} -> {job.out_path}", flush=True)
-                    continue
-            else:
-                ts = time.monotonic()
-                if try_slice_waterway200_from_existing(
-                    job,
-                    episodes_normal=args.episodes_normal,
-                    episodes_expert=episodes_expert,
-                    max_steps=args.max_steps,
-                    profile=args.profile,
-                ):
-                    print(f"[SLICE] {format_done_line(job.job_key, time.monotonic() - ts, job.out_path)}", flush=True)
-                    continue
+                )
+                is not None
+            )
+            if src_ok:
+                waterway_slice_jobs.append(job)
+                continue
 
         active_recipe_ids = list(job.recipe_ids)
         reused_unchanged_rows: dict[str, dict[str, Any]] = {}
+        deferred_unchanged_ids: list[str] = []
         if (
-            args.suite == "community"
-            and not args.full_community
+            suite == "community"
+            and not full_community
             and job.orb_model_override == "community"
             and job.recipe_ids == ALL_IDS
-            and args.env_salt == DEFAULT_ENV_SALT
+            and env_salt == DEFAULT_ENV_SALT
         ):
             final_src = _load_matching_single_report(
-                BASE / "results/final" / f"{job.spec.solver_id}.json",
-                episodes_normal=args.episodes_normal,
+                eff_final_dir / f"{job.spec.solver_id}.json",
+                episodes_normal=episodes_normal,
                 episodes_expert=episodes_expert,
-                max_steps=args.max_steps,
-                profile=args.profile,
+                max_steps=max_steps,
+                profile=profile,
                 required_ids=COMMUNITY_UNCHANGED_IDS,
             )
             if final_src is not None:
@@ -1954,6 +1911,9 @@ def main(argv: list[str] | None = None) -> int:
                 for r in final_src["per_recipe"]:
                     if r["id"] in unchanged_set:
                         reused_unchanged_rows[r["id"]] = dict(r)
+                active_recipe_ids = list(COMMUNITY_CHANGED_IDS)
+            elif defer_cross_suite_reuse:
+                deferred_unchanged_ids = list(COMMUNITY_UNCHANGED_IDS)
                 active_recipe_ids = list(COMMUNITY_CHANGED_IDS)
 
         norm_args, adapter_sha, weights_sha = solver_fps[job.spec.solver_id]
@@ -1963,40 +1923,38 @@ def main(argv: list[str] | None = None) -> int:
         expected_chunks_by_recipe: dict[str, int] = {
             rid: 1 for rid in reused_unchanged_rows
         }
+        for rid in deferred_unchanged_ids:
+            expected_chunks_by_recipe[rid] = 1
         missing_full_recipes: list[str] = []
         chunk_hashes: dict[tuple[str, tuple[int, int]], str] = {}
         macro_hashes: dict[str, str] = {}
         macro_replay_entries: dict[str, dict[str, Any]] = {}
-        macro_replay_hello: dict[str, Any] | None = probed_hello.get(job.spec.solver_id)
-
         hello_j = probed_hello.get(job.spec.solver_id)
-        is_macro_solver = bool(hello_j and str(hello_j.get("mode") or "") == "macro")
+        macro_replay_hello: dict[str, Any] | None = hello_j
+
+        sched_prof = ScheduleProfile.from_hello(hello_j)
+        is_macro_solver = sched_prof.mode == "macro"
         caps_j = (hello_j.get("capabilities") or {}) if hello_j else {}
         macro_reads_good_bonus = bool(caps_j.get("macro_reads_good_bonus", True))
+        eff_isolate = bool(job.spec.isolate_per_recipe or sched_prof.prefers_isolated_process)
+        unit_ram = max(estimate_single_unit_ram_gib(job.spec), sched_prof.ram_floor_gib)
 
         use_ep_chunking = (
-            args.episode_chunk_size > 0
+            episode_chunk_size > 0
             and job.spec.n_shards > 1
-            and episodes_expert > args.episode_chunk_size
+            and episodes_expert > episode_chunk_size
             and not is_macro_solver
-            and not job.spec.isolate_per_recipe
+            and not eff_isolate
         )
 
-        # In community suite, if results/final/<sid>.json already has macro_actions for a macro solver,
-        # we can also seed macro_replay_entries directly when macro_solve cache is cold.
         final_macro_rows: dict[str, dict[str, Any]] = {}
-        if (
-            is_macro_solver
-            and args.suite == "community"
-            and not args.force
-            and not args.no_cache
-        ):
+        if is_macro_solver and suite == "community" and not force and not no_cache:
             final_src_m = _load_matching_single_report(
-                BASE / "results/final" / f"{job.spec.solver_id}.json",
-                episodes_normal=args.episodes_normal,
+                eff_final_dir / f"{job.spec.solver_id}.json",
+                episodes_normal=episodes_normal,
                 episodes_expert=episodes_expert,
-                max_steps=args.max_steps,
-                profile=args.profile,
+                max_steps=max_steps,
+                profile=profile,
                 required_ids=[],
             )
             if final_src_m is not None:
@@ -2007,7 +1965,7 @@ def main(argv: list[str] | None = None) -> int:
         for rid in active_recipe_ids:
             rec = RECIPE_BY_ID[rid]
             is_exp = bool(rec.get("is_expert"))
-            tot_ep = episodes_expert if is_exp else args.episodes_normal
+            tot_ep = episodes_expert if is_exp else episodes_normal
             if is_macro_solver:
                 mhash = compute_single_macro_solve_hash(
                     spec=job.spec,
@@ -2015,15 +1973,15 @@ def main(argv: list[str] | None = None) -> int:
                     adapter_sha=adapter_sha,
                     weights_sha=weights_sha,
                     recipe=rec,
-                    profile=args.profile,
-                    max_steps=args.max_steps,
+                    profile=profile,
+                    max_steps=max_steps,
                     macro_reads_good_bonus=macro_reads_good_bonus,
                 )
                 macro_hashes[rid] = mhash
             if use_ep_chunking and is_exp:
                 ranges = [
-                    (s, min(s + args.episode_chunk_size, tot_ep))
-                    for s in range(0, tot_ep, args.episode_chunk_size)
+                    (s, min(s + episode_chunk_size, tot_ep))
+                    for s in range(0, tot_ep, episode_chunk_size)
                 ]
                 expected_chunks_by_recipe[rid] = len(ranges)
                 for rng in ranges:
@@ -2035,16 +1993,16 @@ def main(argv: list[str] | None = None) -> int:
                         adapter_sha=adapter_sha,
                         weights_sha=weights_sha,
                         recipe=rec,
-                        profile=args.profile,
+                        profile=profile,
                         orb_model_override=job.orb_model_override,
                         ep_range=rng,
-                        max_steps=args.max_steps,
-                        env_salt=args.env_salt,
+                        max_steps=max_steps,
+                        env_salt=env_salt,
                     )
                     chunk_hashes[(rid, rng)] = h
                     cached = (
                         cache.get("single_chunk", job.spec.solver_id, h)
-                        if (not args.force and not args.no_cache)
+                        if (not force and not no_cache)
                         else None
                     )
                     if cached is not None:
@@ -2053,15 +2011,17 @@ def main(argv: list[str] | None = None) -> int:
                     else:
                         lpt_units.append(
                             WorkUnit(
-                                unit_id=f"{job.job_key}#{rid}[{rng[0]}..{rng[1]}]",
-                                group_key=job.job_key,
+                                unit_id=f"{suite}::{job.job_key}#{rid}[{rng[0]}..{rng[1]}]",
+                                group_key=f"{suite}::{job.job_key}",
                                 solver_id=job.spec.solver_id,
-                                profile=args.profile,
+                                profile=profile,
                                 case_keys=[f"{rid}:{rng[0]}..{rng[1]}"],
-                                req_cores=min(job.spec.threads, args.max_cores),
-                                est_ram_gib=estimate_single_unit_ram_gib(job.spec),
+                                req_cores=min(job.spec.threads, max_cores),
+                                est_ram_gib=unit_ram,
                                 est_wall_s=estimate_single_chunk_wall_s(job.spec, [rid], rng[1] - rng[0]),
                                 exclusive_rss=(job.spec.solver_id == "raphael-optimal"),
+                                schedule_profile=sched_prof,
+                                suite=suite,
                                 payload={
                                     "job": job,
                                     "recipes": [rid],
@@ -2080,22 +2040,22 @@ def main(argv: list[str] | None = None) -> int:
                     adapter_sha=adapter_sha,
                     weights_sha=weights_sha,
                     recipe=rec,
-                    profile=args.profile,
+                    profile=profile,
                     orb_model_override=job.orb_model_override,
                     ep_range=rng,
-                    max_steps=args.max_steps,
-                    env_salt=args.env_salt,
+                    max_steps=max_steps,
+                    env_salt=env_salt,
                 )
                 chunk_hashes[(rid, rng)] = h
                 cached = (
                     cache.get("single_chunk", job.spec.solver_id, h)
-                    if (not args.force and not args.no_cache)
+                    if (not force and not no_cache)
                     else None
                 )
                 if cached is not None:
                     chunks_by_recipe.setdefault(rid, []).append(cached)
                     cached_chunks_total += 1
-                elif is_macro_solver and not args.force and not args.no_cache:
+                elif is_macro_solver and not force and not no_cache:
                     mhash = macro_hashes[rid]
                     mhit = macro_cache.get(job.spec.solver_id, mhash)
                     if mhit is not None:
@@ -2112,45 +2072,65 @@ def main(argv: list[str] | None = None) -> int:
                             mhash,
                             entry,
                             solver_hello=hello_j,
-                            cache_meta={"recipe_id": rid, "seeded_from": "results/final"},
+                            cache_meta={"recipe_id": rid, "seeded_from": str(eff_final_dir)},
                         )
                         macro_cached_recipes_total += 1
+                    elif defer_cross_suite_reuse and suite == "community" and not macro_reads_good_bonus:
+                        deferred_macro_replays.setdefault(job.job_key, []).append(rid)
                     else:
                         missing_full_recipes.append(rid)
                 else:
                     missing_full_recipes.append(rid)
 
         if macro_replay_entries:
-            macro_replay_jobs.append((job.job_key, macro_replay_entries, macro_replay_hello))
+            macro_replay_jobs.append((f"{suite}::{job.job_key}", macro_replay_entries, macro_replay_hello))
 
         if missing_full_recipes:
-            if job.spec.n_shards > 1 and len(missing_full_recipes) > 1:
-                n_sh = max(1, min(job.n_shards, len(missing_full_recipes)))
-                r_shards = make_shards(missing_full_recipes, n_sh)
-            else:
-                r_shards = [missing_full_recipes]
+            est_total_missing = estimate_single_chunk_wall_s(
+                job.spec,
+                missing_full_recipes,
+                episodes_expert,
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+            )
+            n_sh = max(1, min(job.n_shards, len(missing_full_recipes)))
+            # Auto-split monolithic single-chunk tasks (>180s) into <=150s shards (generic, zero solver-ID check)
+            if (
+                n_sh == 1
+                and est_total_missing > 180.0
+                and len(missing_full_recipes) > 1
+                and not (job.spec.solver_id == "raphael-optimal")
+            ):
+                n_sh = min(len(missing_full_recipes), max(2, int(math.ceil(est_total_missing / 150.0))))
+            r_shards = make_shards(missing_full_recipes, n_sh) if n_sh > 1 else [missing_full_recipes]
             for s_idx, r_list in enumerate(r_shards):
                 ep_est = max(
-                    (episodes_expert if RECIPE_BY_ID[r].get("is_expert") else args.episodes_normal)
+                    (episodes_expert if RECIPE_BY_ID[r].get("is_expert") else episodes_normal)
                     for r in r_list
                 )
                 lpt_units.append(
                     WorkUnit(
-                        unit_id=f"{job.job_key}#s{s_idx}" if len(r_shards) > 1 else f"{job.job_key}#all",
-                        group_key=job.job_key,
+                        unit_id=(
+                            f"{suite}::{job.job_key}#s{s_idx}"
+                            if len(r_shards) > 1
+                            else f"{suite}::{job.job_key}#all"
+                        ),
+                        group_key=f"{suite}::{job.job_key}",
                         solver_id=job.spec.solver_id,
-                        profile=args.profile,
+                        profile=profile,
                         case_keys=list(r_list),
-                        req_cores=min(job.spec.threads, args.max_cores),
-                        est_ram_gib=estimate_single_unit_ram_gib(job.spec),
+                        req_cores=min(job.spec.threads, max_cores),
+                        est_ram_gib=unit_ram,
                         est_wall_s=estimate_single_chunk_wall_s(
                             job.spec,
                             r_list,
                             ep_est,
-                            episodes_normal=args.episodes_normal,
+                            episodes_normal=episodes_normal,
                             episodes_expert=episodes_expert,
                         ),
                         exclusive_rss=(job.spec.solver_id == "raphael-optimal"),
+                        schedule_profile=sched_prof,
+                        suite=suite,
                         payload={
                             "job": job,
                             "recipes": r_list,
@@ -2159,12 +2139,13 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
 
-        job_states[job.job_key] = {
+        job_states[f"{suite}::{job.job_key}"] = {
             "job": job,
             "chunks_by_recipe": chunks_by_recipe,
             "expected_chunks": expected_chunks_by_recipe,
             "chunk_hashes": chunk_hashes,
             "macro_hashes": macro_hashes,
+            "deferred_unchanged_ids": deferred_unchanged_ids,
             "base_meta": None,
             "total_wall_ms": 0.0,
             "units_run": 0,
@@ -2172,139 +2153,161 @@ def main(argv: list[str] | None = None) -> int:
             "failed": False,
         }
 
-    print(
-        f"[LPT] unified_units={len(lpt_units)} | chunks={planned_chunks_total} "
-        f"(L3 cached={cached_chunks_total}, macro_cached={macro_cached_recipes_total}) | "
-        f"pool={core_pool.managed_cores} (control={core_pool.control_cores})",
-        flush=True,
-    )
-
-    if args.dry_run:
-        ordered = sorted(lpt_units, key=LptScheduler.sort_key)
-        for i, u in enumerate(ordered[:40], 1):
-            ex = " [EXCL-RSS]" if u.exclusive_rss else ""
-            print(
-                f"  [{i:3d}] {u.unit_id:54s} cores={u.req_cores} ram={u.est_ram_gib:4.2f}GiB "
-                f"est={u.est_wall_s:6.1f}s{ex}",
-                flush=True,
-            )
-        if len(ordered) > 40:
-            print(f"  ... ({len(ordered) - 40} more work units)", flush=True)
-        print(f"\n=== DRY-RUN COMPLETE ({len(lpt_units)} LPT units planned for suite '{args.suite}') ===", flush=True)
-        return 0
-
-    failures: list[tuple[str, str]] = []
-    # Execute zero-cold-start static macro replays first (milliseconds in pure Rust SimEngine)
-    if macro_replay_jobs:
-        def _run_single_macro_replay(
-            jkey: str,
-            reuse_map: dict[str, dict[str, Any]],
-            hello_meta: dict[str, Any] | None,
-        ) -> tuple[str, bool, str]:
-            st = job_states[jkey]
-            job: PlannedJob = st["job"]
-            with tempfile.NamedTemporaryFile(
-                prefix=f"single_macro_map_{job.spec.solver_id}_", suffix=".json", delete=False
-            ) as mf:
-                map_path = Path(mf.name)
-            with tempfile.NamedTemporaryFile(
-                prefix=f"single_macro_out_{job.spec.solver_id}_", suffix=".json", delete=False
-            ) as of:
-                out_path = Path(of.name)
-            meta_path: Path | None = None
-            try:
-                map_path.write_text(json.dumps(reuse_map, ensure_ascii=False), encoding="utf-8")
-                if hello_meta is not None:
-                    with tempfile.NamedTemporaryFile(
-                        prefix=f"single_macro_meta_{job.spec.solver_id}_", suffix=".json", delete=False
-                    ) as hmf:
-                        meta_path = Path(hmf.name)
-                    meta_path.write_text(json.dumps(hello_meta, ensure_ascii=False), encoding="utf-8")
-                cmd = build_runner_cmd(
-                    job.spec,
-                    out_path,
-                    episodes_normal=args.episodes_normal,
-                    episodes_expert=episodes_expert,
-                    max_steps=args.max_steps,
-                    orb_model_override=job.orb_model_override,
-                    env_salt=args.env_salt,
-                    profile=args.profile,
-                    only_recipes=list(reuse_map.keys()),
-                    runner_pin_cores=ctrl_cores,
-                    reuse_macro_from=map_path,
-                    reused_macro_meta=meta_path,
-                )
-                proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
-                if proc.returncode != 0 or not out_path.is_file():
-                    err = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
-                    with st["lock"]:
-                        st["failed"] = True
-                    return (jkey, False, f"macro replay rc={proc.returncode}: {' | '.join(err)}")
-                data = json.loads(out_path.read_text(encoding="utf-8"))
-                with st["lock"]:
-                    if st["base_meta"] is None:
-                        st["base_meta"] = data.get("meta")
-                    st["total_wall_ms"] += float((data.get("meta") or {}).get("total_wall_ms") or 0.0)
-                    for row in data.get("per_recipe") or []:
-                        rid = row["id"]
-                        st["chunks_by_recipe"].setdefault(rid, []).append(row)
-                        rng_key = (
-                            0,
-                            episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else args.episodes_normal,
-                        )
-                        h = st["chunk_hashes"].get((rid, rng_key))
-                        if h is not None and not args.no_cache:
-                            cache.put(
-                                "single_chunk",
-                                job.spec.solver_id,
-                                h,
-                                row,
-                                cache_meta={
-                                    "solver_id": job.spec.solver_id,
-                                    "recipe_id": rid,
-                                    "ep_range": list(rng_key),
-                                    "meta": data.get("meta"),
-                                    "reused_macro": True,
-                                },
-                            )
-                return (jkey, True, f"replayed {len(reuse_map)} static macro recipe(s) [0-cold-start]")
-            finally:
-                map_path.unlink(missing_ok=True)
-                out_path.unlink(missing_ok=True)
-                if meta_path is not None:
-                    meta_path.unlink(missing_ok=True)
-
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=min(8, max(1, len(macro_replay_jobs)))
-        ) as rex:
-            futs = [
-                rex.submit(_run_single_macro_replay, jk, rmap, hmeta)
-                for jk, rmap, hmeta in macro_replay_jobs
-            ]
-            for fut in concurrent.futures.as_completed(futs):
-                jk, ok_r, msg_r = fut.result()
-                if not ok_r:
-                    failures.append((jk, msg_r))
-                    print(f"  [MACRO-REPLAY FAIL] {jk}: {msg_r}", file=sys.stderr, flush=True)
-                else:
-                    print(f"  [MACRO-REPLAY OK]   {jk:42s} {msg_r}", flush=True)
-
-    worker_pool = (
-        None
-        if args.no_worker_pool
-        else PersistentWorkerPool(
-            RUNNER,
-            BASE,
-            base_env,
-            runner_pin_cores=ctrl_cores,
-            max_idle_workers=max(4, min(12, core_pool.capacity)),
-        )
-    )
     units_per_solver: dict[str, int] = {}
     for u in lpt_units:
         units_per_solver[u.solver_id] = units_per_solver.get(u.solver_id, 0) + 1
 
-    def execute_lpt_unit(unit: WorkUnit, pinned_cores: list[int]) -> tuple[bool, str, Any]:
+    def run_single_macro_replay(
+        gkey: str,
+        reuse_map: dict[str, dict[str, Any]],
+        hello_meta: dict[str, Any] | None,
+        ctrl_cores: list[int] | None = None,
+    ) -> tuple[str, bool, str]:
+        st = job_states[gkey]
+        job: PlannedJob = st["job"]
+        with tempfile.NamedTemporaryFile(
+            prefix=f"single_macro_map_{job.spec.solver_id}_", suffix=".json", delete=False
+        ) as mf:
+            map_path = Path(mf.name)
+        with tempfile.NamedTemporaryFile(
+            prefix=f"single_macro_out_{job.spec.solver_id}_", suffix=".json", delete=False
+        ) as of:
+            out_path_tmp = Path(of.name)
+        meta_path: Path | None = None
+        try:
+            map_path.write_text(json.dumps(reuse_map, ensure_ascii=False), encoding="utf-8")
+            if hello_meta is not None:
+                with tempfile.NamedTemporaryFile(
+                    prefix=f"single_macro_meta_{job.spec.solver_id}_", suffix=".json", delete=False
+                ) as hmf:
+                    meta_path = Path(hmf.name)
+                meta_path.write_text(json.dumps(hello_meta, ensure_ascii=False), encoding="utf-8")
+            cmd = build_runner_cmd(
+                job.spec,
+                out_path_tmp,
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=max_steps,
+                orb_model_override=job.orb_model_override,
+                env_salt=env_salt,
+                profile=profile,
+                only_recipes=list(reuse_map.keys()),
+                runner_pin_cores=ctrl_cores,
+                reuse_macro_from=map_path,
+                reused_macro_meta=meta_path,
+            )
+            proc = subprocess.run(cmd, cwd=str(BASE), env=base_env, capture_output=True, text=True)
+            if proc.returncode != 0 or not out_path_tmp.is_file():
+                err = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+                with st["lock"]:
+                    st["failed"] = True
+                return (gkey, False, f"macro replay rc={proc.returncode}: {' | '.join(err)}")
+            data = json.loads(out_path_tmp.read_text(encoding="utf-8"))
+            with st["lock"]:
+                if st["base_meta"] is None:
+                    st["base_meta"] = data.get("meta")
+                st["total_wall_ms"] += float((data.get("meta") or {}).get("total_wall_ms") or 0.0)
+                for row in data.get("per_recipe") or []:
+                    rid = row["id"]
+                    st["chunks_by_recipe"].setdefault(rid, []).append(row)
+                    rng_key = (
+                        0,
+                        episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else episodes_normal,
+                    )
+                    h = st["chunk_hashes"].get((rid, rng_key))
+                    if h is not None and not no_cache:
+                        cache.put(
+                            "single_chunk",
+                            job.spec.solver_id,
+                            h,
+                            row,
+                            cache_meta={
+                                "solver_id": job.spec.solver_id,
+                                "recipe_id": rid,
+                                "ep_range": list(rng_key),
+                                "meta": data.get("meta"),
+                                "reused_macro": True,
+                            },
+                        )
+            return (gkey, True, f"replayed {len(reuse_map)} static macro recipe(s) [0-cold-start]")
+        finally:
+            map_path.unlink(missing_ok=True)
+            out_path_tmp.unlink(missing_ok=True)
+            if meta_path is not None:
+                meta_path.unlink(missing_ok=True)
+
+    def build_calibration_unit(
+        solver_id: str,
+        solver_units: list[WorkUnit],
+        calib_episodes: int,
+        calib_recipe: str,
+    ) -> WorkUnit | None:
+        # Pick highest-difficulty recipe (max_progress * max_quality, preferring expert)
+        candidate_rids: list[tuple[PlannedJob, str]] = []
+        seen_r: set[str] = set()
+        for u in solver_units:
+            if not isinstance(u.payload, dict) or "job" not in u.payload:
+                continue
+            job_u: PlannedJob = u.payload["job"]
+            for rid in u.payload.get("recipes") or []:
+                if rid not in seen_r and rid in RECIPE_BY_ID:
+                    seen_r.add(rid)
+                    candidate_rids.append((job_u, rid))
+        if not candidate_rids:
+            return None
+        chosen_pair: tuple[PlannedJob, str] | None = None
+        if calib_recipe and calib_recipe != "auto":
+            for pair in candidate_rids:
+                if pair[1] == calib_recipe:
+                    chosen_pair = pair
+                    break
+        if chosen_pair is None:
+            chosen_pair = max(
+                candidate_rids,
+                key=lambda p: (
+                    1 if RECIPE_BY_ID[p[1]].get("is_expert") else 0,
+                    int(RECIPE_BY_ID[p[1]].get("max_progress") or 0)
+                    * int(RECIPE_BY_ID[p[1]].get("max_quality") or 0),
+                    p[1],
+                ),
+            )
+        job_c, rid_c = chosen_pair
+        is_exp = bool(RECIPE_BY_ID[rid_c].get("is_expert"))
+        ep_end = min(calib_episodes, episodes_expert if is_exp else episodes_normal)
+        sched_prof = ScheduleProfile.from_hello(probed_hello.get(solver_id))
+        return WorkUnit(
+            unit_id=f"calib1p::{suite}::{job_c.job_key}#{rid_c}[0..{ep_end}]",
+            group_key=f"{suite}::{job_c.job_key}",
+            solver_id=solver_id,
+            profile=profile,
+            case_keys=[f"{rid_c}:0..{ep_end}"],
+            req_cores=1 if job_c.spec.threads == 1 else min(job_c.spec.threads, max_cores),
+            est_ram_gib=max(estimate_single_unit_ram_gib(job_c.spec), sched_prof.ram_floor_gib),
+            est_wall_s=max(1.0, estimate_single_chunk_wall_s(job_c.spec, [rid_c], ep_end)),
+            exclusive_rss=True,
+            schedule_profile=sched_prof,
+            is_calibration=True,
+            calibration_meta={
+                "target_kind": "single_recipe",
+                "target_id": rid_c,
+                "episode_range": [0, ep_end],
+            },
+            suite=suite,
+            payload={
+                "job": job_c,
+                "recipes": [rid_c],
+                "ep_range": (0, ep_end),
+                "is_calibration": True,
+            },
+        )
+
+    def execute_lpt_unit(
+        unit: WorkUnit,
+        pinned_cores: list[int],
+        stage: Any = None,
+        worker_pool: PersistentWorkerPool | None = None,
+        ctrl_cores: list[int] | None = None,
+    ) -> tuple[bool, str, Any]:
         job: PlannedJob = unit.payload["job"]
         r_list: list[str] = unit.payload["recipes"]
         ep_range: tuple[int, int] | None = unit.payload["ep_range"]
@@ -2315,37 +2318,103 @@ def main(argv: list[str] | None = None) -> int:
             prefix=f"bench_unit_{job.spec.solver_id}_", suffix=".json", delete=False
         ) as tf:
             tmp_out = Path(tf.name)
-        safe_tag = unit.unit_id.replace("/", "_").replace("#", "_").replace("[", "_").replace("]", "").replace("..", "-")
+        safe_tag = (
+            unit.unit_id.replace("/", "_")
+            .replace("::", "_")
+            .replace("#", "_")
+            .replace("[", "_")
+            .replace("]", "")
+            .replace("..", "-")
+        )
         lp = log_dir / f"{safe_tag}.log"
 
+        # Exclusive 1P latency calibration execution (never uses worker_pool, never mutates chunks_by_recipe)
+        if unit.is_calibration:
+            try:
+                cmd = build_runner_cmd(
+                    job.spec,
+                    tmp_out,
+                    episodes_normal=episodes_normal,
+                    episodes_expert=episodes_expert,
+                    max_steps=max_steps,
+                    orb_model_override=job.orb_model_override,
+                    env_salt=env_salt,
+                    profile=profile,
+                    only_recipes=r_list,
+                    episode_range=ep_range,
+                    pin_cores=None if no_pin else pinned_cores,
+                    runner_pin_cores=None if no_pin else ctrl_cores,
+                )
+                _, rc, _dt = run_runner(cmd, unit.unit_id, lp)
+                if rc != 0 or not tmp_out.is_file():
+                    return (False, f"calib rc={rc} ({lp})", None)
+                data = json.loads(tmp_out.read_text(encoding="utf-8"))
+                rows = data.get("per_recipe") or []
+                if not rows:
+                    return (False, "calib empty per_recipe", None)
+                row = rows[0]
+                rid = row["id"]
+                main_payload: dict[str, Any] | None = None
+                with st["lock"]:
+                    main_chunks = list(st["chunks_by_recipe"].get(rid) or [])
+                if main_chunks:
+                    main_payload = merge_recipe_chunks(main_chunks)
+                calib_data = {
+                    "target_kind": "single_recipe",
+                    "target_id": rid,
+                    "episode_range": list(ep_range) if ep_range else [0, int(row.get("episodes_run") or 0)],
+                    "isolated_step_ms_p50": float(row.get("runner_step_ms_p50") or row.get("step_ms_p50") or 0.0),
+                    "isolated_step_ms_p95": float(row.get("runner_step_ms_p95") or row.get("step_ms_p95") or 0.0),
+                    "isolated_runner_mean_step_ms": float(row.get("runner_mean_step_ms") or row.get("step_ms_mean") or 0.0),
+                    "episode_target_success": list(row.get("episode_target_success") or []),
+                    "mean_steps": float(row.get("mean_steps") or 0.0),
+                    "mean_quality_ratio": float(row.get("mean_quality_ratio") or 0.0),
+                    "main_target_payload": main_payload,
+                }
+                return (
+                    True,
+                    f"calib1p {rid} ep={ep_range} p50={calib_data['isolated_step_ms_p50']:.2f}ms cores={format_core_list(pinned_cores)}",
+                    calib_data,
+                )
+            finally:
+                tmp_out.unlink(missing_ok=True)
+
+        eff_isolate = bool(job.spec.isolate_per_recipe or unit.schedule_profile.prefers_isolated_process)
         use_pool = (
-            worker_pool is not None
+            (not no_worker_pool)
+            and worker_pool is not None
             and should_use_persistent_worker(
-                isolate_per_unit=job.spec.isolate_per_recipe,
+                isolate_per_unit=eff_isolate,
                 est_ram_gib=unit.est_ram_gib,
                 unit_count=units_per_solver.get(job.spec.solver_id, 1),
+                schedule_profile=unit.schedule_profile,
             )
         )
+        grace_ms = (
+            max(job.spec.step_timeout_grace_ms, 5000)
+            if (stage is not None and getattr(stage, "latency_contaminated", False))
+            else job.spec.step_timeout_grace_ms
+        )
         try:
-            if use_pool:
+            if use_pool and worker_pool is not None:
                 task_payload = {
                     "kind": "recipe_chunk",
                     "task_id": unit.unit_id,
                     "dataset": str(DATASET),
-                    "profile": args.profile,
+                    "profile": profile,
                     "solver_id": job.spec.solver_id,
                     "solver_label": job.spec.solver_label,
-                    "episodes_normal": args.episodes_normal,
+                    "episodes_normal": episodes_normal,
                     "episodes_expert": episodes_expert,
                     "only_recipes": r_list if is_subset else None,
                     "episode_range": list(ep_range) if ep_range is not None else None,
-                    "max_steps": args.max_steps,
+                    "max_steps": max_steps,
                     "orb_model_override": job.orb_model_override,
-                    "env_salt": args.env_salt if args.env_salt != DEFAULT_ENV_SALT else None,
+                    "env_salt": env_salt if env_salt != DEFAULT_ENV_SALT else None,
                     "budget_ms": job.spec.budget_ms,
                     "macro_budget_ms": job.spec.macro_budget_ms,
                     "prepare_timeout_ms": job.spec.prepare_timeout_ms,
-                    "step_timeout_grace_ms": job.spec.step_timeout_grace_ms,
+                    "step_timeout_grace_ms": grace_ms,
                     "out": str(tmp_out),
                 }
                 ok_w, msg_w = worker_pool.run_task(
@@ -2356,7 +2425,7 @@ def main(argv: list[str] | None = None) -> int:
                     macro_budget_ms=job.spec.macro_budget_ms,
                     max_sims=job.spec.max_sims,
                     seed=42,
-                    pinned_cores=None if args.no_pin else pinned_cores,
+                    pinned_cores=None if no_pin else pinned_cores,
                     task_payload=task_payload,
                 )
                 if not ok_w or not tmp_out.is_file():
@@ -2364,21 +2433,24 @@ def main(argv: list[str] | None = None) -> int:
                         st["failed"] = True
                     return (False, f"worker-loop failed: {msg_w}", None)
             else:
+                spec_eff = job.spec
+                if grace_ms != job.spec.step_timeout_grace_ms:
+                    spec_eff = SolverSpec(**{**job.spec.__dict__, "step_timeout_grace_ms": grace_ms})
                 cmd = build_runner_cmd(
-                    job.spec,
+                    spec_eff,
                     tmp_out,
-                    episodes_normal=args.episodes_normal,
+                    episodes_normal=episodes_normal,
                     episodes_expert=episodes_expert,
-                    max_steps=args.max_steps,
+                    max_steps=max_steps,
                     orb_model_override=job.orb_model_override,
-                    env_salt=args.env_salt,
-                    profile=args.profile,
+                    env_salt=env_salt,
+                    profile=profile,
                     only_recipes=r_list if is_subset else None,
                     episode_range=ep_range,
-                    pin_cores=None if args.no_pin else pinned_cores,
-                    runner_pin_cores=ctrl_cores,
+                    pin_cores=None if no_pin else pinned_cores,
+                    runner_pin_cores=None if no_pin else ctrl_cores,
                 )
-                _, rc, dt = run_runner(cmd, unit.unit_id, lp)
+                _, rc, _dt = run_runner(cmd, unit.unit_id, lp)
                 if rc != 0 or not tmp_out.is_file():
                     with st["lock"]:
                         st["failed"] = True
@@ -2392,12 +2464,13 @@ def main(argv: list[str] | None = None) -> int:
                 for row in data.get("per_recipe") or []:
                     rid = row["id"]
                     st["chunks_by_recipe"].setdefault(rid, []).append(row)
-                    rng_key = ep_range if ep_range is not None else (
-                        0,
-                        episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else args.episodes_normal,
+                    rng_key = (
+                        ep_range
+                        if ep_range is not None
+                        else (0, episodes_expert if RECIPE_BY_ID[rid].get("is_expert") else episodes_normal)
                     )
                     h = st["chunk_hashes"].get((rid, rng_key))
-                    if h is not None and not args.no_cache:
+                    if h is not None and not no_cache:
                         cache.put(
                             "single_chunk",
                             job.spec.solver_id,
@@ -2410,8 +2483,7 @@ def main(argv: list[str] | None = None) -> int:
                                 "meta": data.get("meta"),
                             },
                         )
-                    # Persist solved static macros to standalone macro_solve cache
-                    if not args.no_cache and (data.get("meta") or {}).get("solver_mode") == "macro":
+                    if not no_cache and (data.get("meta") or {}).get("solver_mode") == "macro":
                         mhash = st["macro_hashes"].get(rid)
                         if mhash is not None:
                             macro_cache.put(
@@ -2419,41 +2491,45 @@ def main(argv: list[str] | None = None) -> int:
                                 mhash,
                                 make_single_reused_macro_entry(row),
                                 solver_hello=probed_hello.get(job.spec.solver_id),
-                                cache_meta={"recipe_id": rid, "profile": args.profile},
+                                cache_meta={"recipe_id": rid, "profile": profile},
                             )
             pool_tag = " [pool]" if use_pool else ""
-            return (True, f"recipes={len(r_list)} range={ep_range} cores={format_core_list(pinned_cores)}{pool_tag}", None)
+            return (
+                True,
+                f"recipes={len(r_list)} range={ep_range} cores={format_core_list(pinned_cores)}{pool_tag}",
+                None,
+            )
         finally:
             tmp_out.unlink(missing_ok=True)
 
-    try:
-        if lpt_units:
-            scheduler = LptScheduler(
-                core_pool=core_pool,
-                max_ram_gib=args.max_ram_gib,
-                worker_pool=worker_pool,
-            )
-
-            def on_done(res, done_n: int, tot_n: int) -> None:
-                mark = "OK" if res.ok else "FAIL"
-                print(
-                    f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:52s} "
-                    f"({res.elapsed_s:6.1f}s) {res.message}",
-                    flush=True,
-                )
-                if not res.ok:
-                    failures.append((res.unit.unit_id, res.message))
-
-            scheduler.run_all(lpt_units, execute_lpt_unit, on_complete=on_done)
-    finally:
-        if worker_pool is not None:
-            worker_pool.close_all()
-
-    # Assemble every job's final report (merging 4x50 expert chunks + cached/reused rows, stripping aux keys)
-    for jkey, st in job_states.items():
+    def assemble_one_job(
+        gkey: str,
+        scheduler_meta: dict[str, Any] | None = None,
+        *,
+        elapsed_ref_t0: float | None = None,
+    ) -> tuple[bool, str]:
+        st = job_states[gkey]
         if st["failed"]:
-            continue
-        job = st["job"]
+            return (False, "chunk failure")
+        job: PlannedJob = st["job"]
+
+        # Pull deferred 30 unchanged rows from main output when community runs after main in unified DAG
+        if st["deferred_unchanged_ids"]:
+            final_src = _load_matching_single_report(
+                eff_final_dir / f"{job.spec.solver_id}.json",
+                episodes_normal=episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=max_steps,
+                profile=profile,
+                required_ids=st["deferred_unchanged_ids"],
+            )
+            if final_src is not None:
+                need = set(st["deferred_unchanged_ids"])
+                with st["lock"]:
+                    for row_f in final_src["per_recipe"]:
+                        if row_f["id"] in need and not st["chunks_by_recipe"].get(row_f["id"]):
+                            st["chunks_by_recipe"][row_f["id"]] = [dict(row_f)]
+
         merged_rows: list[dict[str, Any]] = []
         missing_r: list[str] = []
         for rid in job.recipe_ids:
@@ -2464,12 +2540,10 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             merged_rows.append(merge_recipe_chunks(chunks))
         if missing_r:
-            failures.append((jkey, f"incomplete chunks: {', '.join(missing_r[:5])}"))
-            continue
+            return (False, f"incomplete chunks: {', '.join(missing_r[:5])}")
 
         base_meta = st["base_meta"]
         if base_meta is None:
-            # 100% cache hit: recover meta from first cache entry
             for (rid, rng_k), h in st["chunk_hashes"].items():
                 cpath = cache.entry_path("single_chunk", job.spec.solver_id, h)
                 try:
@@ -2491,12 +2565,12 @@ def main(argv: list[str] | None = None) -> int:
                 "solver_version": "cached",
                 "solver_cmd": job.spec.solver_cmd,
                 "dataset_path": str(DATASET),
-                "profile": args.profile,
-                "episodes_normal": args.episodes_normal,
+                "profile": profile,
+                "episodes_normal": episodes_normal,
                 "episodes_expert": episodes_expert,
-                "max_steps": args.max_steps,
+                "max_steps": max_steps,
                 "seed_isolation": "sha256_domain_separated_v2",
-                "env_salt_mode": "fixed" if args.env_salt == DEFAULT_ENV_SALT else "custom",
+                "env_salt_mode": "fixed" if env_salt == DEFAULT_ENV_SALT else "custom",
                 "orb_model_override": job.orb_model_override,
                 "duty_charge_cap": None,
                 "budget_ms": job.spec.budget_ms,
@@ -2520,8 +2594,297 @@ def main(argv: list[str] | None = None) -> int:
             float(r.get("cpu_core_ms_per_recipe") or 0.0) for r in merged_rows
         )
         base_meta["total_cpu_core_hours"] = base_meta["total_cpu_core_ms"] / 3_600_000.0
+        if scheduler_meta:
+            base_meta.update(scheduler_meta)
         assemble_single_report(base_meta, merged_rows, job.recipe_ids, job.out_path)
-        print(format_done_line(jkey, time.monotonic() - t0, job.out_path), flush=True)
+        dt_now = (time.monotonic() - elapsed_ref_t0) if elapsed_ref_t0 is not None else 0.0
+        return (True, format_done_line(job.job_key, dt_now, job.out_path))
+
+    def finalize_all(
+        report_meta_by_solver: dict[str, dict[str, Any]],
+        failures: list[tuple[str, str]],
+        *,
+        t0_ref: float | None = None,
+    ) -> int:
+        assembled = 0
+        for gkey, st in job_states.items():
+            sid = st["job"].spec.solver_id
+            ok_a, msg_a = assemble_one_job(
+                gkey, report_meta_by_solver.get(sid), elapsed_ref_t0=t0_ref
+            )
+            if ok_a:
+                assembled += 1
+                print(msg_a, flush=True)
+            else:
+                if not st["failed"]:
+                    failures.append((gkey, msg_a))
+        return assembled
+
+    return SuiteDagPlan(
+        suite=suite,
+        units=lpt_units,
+        execute_fn=execute_lpt_unit,
+        calibration_factory=build_calibration_unit,
+        finalize_fn=finalize_all,
+        meta={
+            "out_dir": out_dir,
+            "shard_dir": shard_dir,
+            "log_dir": log_dir,
+            "waves": waves,
+            "all_jobs": all_jobs,
+            "skipped_jobs": skipped_jobs,
+            "waterway_slice_jobs": waterway_slice_jobs,
+            "job_states": job_states,
+            "macro_replay_jobs": macro_replay_jobs,
+            "deferred_macro_replays": deferred_macro_replays,
+            "run_single_macro_replay": run_single_macro_replay,
+            "assemble_one_job": assemble_one_job,
+            "cached_chunks_total": cached_chunks_total,
+            "macro_cached_recipes_total": macro_cached_recipes_total,
+            "planned_chunks_total": planned_chunks_total,
+            "episodes_normal": episodes_normal,
+            "episodes_expert": episodes_expert,
+            "max_steps": max_steps,
+            "profile": profile,
+            "eff_final_dir": eff_final_dir,
+            "eff_community_dir": eff_community_dir,
+            "base_env": base_env,
+        },
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    if args.max_cores < 1:
+        raise SystemExit("--max-cores must be >= 1")
+    if args.max_ram_gib <= 0:
+        raise SystemExit("--max-ram-gib must be > 0")
+
+    if args.list_solvers:
+        if args.suite == "main":
+            ids = list(SOLVER_CATALOG.keys())
+        elif args.suite == "community":
+            ids = list(COMMUNITY_SOLVERS)
+        else:
+            ids = list(WATERWAY200_SOLVERS)
+        print(f"Suite '{args.suite}' ({len(ids)} solvers): {', '.join(ids)}")
+        return 0
+
+    policy = get_policy(args.scheduler, args.scheduler_opt)
+    only_filter = (
+        {tok.strip() for tok in args.only.split(",") if tok.strip()}
+        if args.only
+        else None
+    )
+    episodes_expert = args.episodes_expert if args.episodes_expert is not None else 200
+
+    out_dir, shard_dir, log_dir, waves = build_suite_waves(
+        args.suite,
+        only_filter,
+        args.orb_model,
+        max_cores=args.max_cores,
+        max_ram_gib=args.max_ram_gib,
+        raphael_memory_limit_mib=args.raphael_memory_limit_mib,
+        out_dir_override=args.out_dir,
+    )
+    all_jobs: list[PlannedJob] = [job for _, _, jobs in waves for job in jobs]
+    total_jobs = len(all_jobs)
+    if total_jobs == 0:
+        print(f"No jobs selected for suite '{args.suite}' (only={args.only}).", flush=True)
+        return 0
+
+    print(
+        f"=== Suite '{args.suite}' | jobs={total_jobs} | recipes={len(ALL_IDS)} "
+        f"| episodes={args.episodes_normal}/{episodes_expert} | max_steps={args.max_steps} "
+        f"| scheduler={policy.name} | budget={args.max_cores}C/{args.max_ram_gib:.1f}GiB "
+        f"| ep_chunk={args.episode_chunk_size} | cache={'OFF' if args.no_cache else str(args.cache_dir)} "
+        f"| env_salt={args.env_salt} (0x{args.env_salt:016x}) | out={out_dir} "
+        f"{'| DRY-RUN' if args.dry_run else ''} ===",
+        flush=True,
+    )
+
+    if not args.dry_run:
+        preflight_check_executables(waves)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shard_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)
+
+    topo = HostCpuTopology.detect()
+    cache = CaseCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    macro_cache = MacroSolveCache(cache_root=args.cache_dir, enabled=(not args.no_cache))
+    if args.prune_cache_days is not None:
+        removed = cache.prune_older_than_days(args.prune_cache_days)
+        print(f"[cache] pruned {removed} cache file(s) older than {args.prune_cache_days} days", flush=True)
+
+    hasher = ContentHasher(BASE)
+    base_env = os.environ.copy()
+    for k in ("NIX_LDFLAGS", "NIX_CFLAGS_LINK", "NIX_CFLAGS_COMPILE"):
+        base_env.pop(k, None)
+    base_env["BENCH_ROOT"] = str(BASE)
+
+    probed_hello: dict[str, dict[str, Any]] = {}
+    if RUNNER.is_file():
+        unique_specs: dict[str, SolverSpec] = {}
+        for job in all_jobs:
+            if not (job.out_path.exists() and not args.force):
+                unique_specs.setdefault(job.spec.solver_id, job.spec)
+        if unique_specs:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(unique_specs))) as pex:
+                fmap = {
+                    pex.submit(
+                        probe_single_solver_hello,
+                        sp,
+                        base_env=base_env,
+                    ): sid
+                    for sid, sp in unique_specs.items()
+                }
+                for fut, sid in fmap.items():
+                    h_res = fut.result()
+                    if h_res is not None:
+                        probed_hello[sid] = h_res
+
+    t0 = time.monotonic()
+    plan = plan_single_suite_dag(
+        args,
+        probed_hello,
+        cache,
+        hasher,
+        macro_cache=macro_cache,
+        base_env=base_env,
+    )
+    pm = plan.meta
+    for sk in pm["skipped_jobs"]:
+        print(f"[SKIP] {sk.job_key} -> {sk.out_path} (already exists; pass --force to rerun)", flush=True)
+    for wj in pm["waterway_slice_jobs"]:
+        if args.dry_run:
+            src_dir = pm["eff_final_dir"] if wj.orb_model_override == "dataset" else pm["eff_community_dir"]
+            print(f"  [DRY-RUN SLICE] {wj.job_key} <- {src_dir / (wj.spec.solver_id + '.json')} -> {wj.out_path}", flush=True)
+        else:
+            ts = time.monotonic()
+            if try_slice_waterway200_from_existing(
+                wj,
+                episodes_normal=args.episodes_normal,
+                episodes_expert=episodes_expert,
+                max_steps=args.max_steps,
+                profile=args.profile,
+                final_dir=pm["eff_final_dir"],
+                community_dir=pm["eff_community_dir"],
+            ):
+                print(f"[SLICE] {format_done_line(wj.job_key, time.monotonic() - ts, wj.out_path)}", flush=True)
+
+    lpt_units = plan.units
+    print(
+        f"[SCHED:{policy.name}] unified_units={len(lpt_units)} | chunks={pm['planned_chunks_total']} "
+        f"(L3 cached={pm['cached_chunks_total']}, macro_cached={pm['macro_cached_recipes_total']})",
+        flush=True,
+    )
+
+    if args.dry_run:
+        stages = policy.plan_pools(
+            lpt_units,
+            topo,
+            max_cores=args.max_cores,
+            max_ram_gib=args.max_ram_gib,
+            enable_calibration=not args.no_latency_calibration,
+            calibration_factory=plan.calibration_factory,
+        )
+        for st in stages:
+            print(
+                f"  [STAGE] {st.stage_id:20s} units={len(st.units):3d} slots={st.pool_spec.target_slots} "
+                f"smt={st.pool_spec.allow_smt} excl={st.exclusive_stage}",
+                flush=True,
+            )
+            ordered = sorted(st.units, key=lambda x: policy.sort_key(x, st))
+            for i, u in enumerate(ordered[:40], 1):
+                ex = " [EXCL-RSS]" if u.exclusive_rss else ""
+                print(
+                    f"    [{i:3d}] {u.unit_id:54s} cores={u.req_cores} ram={u.est_ram_gib:4.2f}GiB "
+                    f"est={u.est_wall_s:6.1f}s{ex}",
+                    flush=True,
+                )
+            if len(ordered) > 40:
+                print(f"    ... ({len(ordered) - 40} more work units)", flush=True)
+        print(f"\n=== DRY-RUN COMPLETE ({len(lpt_units)} units planned for suite '{args.suite}') ===", flush=True)
+        return 0
+
+    failures: list[tuple[str, str]] = []
+    macro_replay_jobs = pm["macro_replay_jobs"]
+    if macro_replay_jobs:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(8, max(1, len(macro_replay_jobs)))
+        ) as rex:
+            futs = [
+                rex.submit(pm["run_single_macro_replay"], jk, rmap, hmeta)
+                for jk, rmap, hmeta in macro_replay_jobs
+            ]
+            for fut in concurrent.futures.as_completed(futs):
+                jk, ok_r, msg_r = fut.result()
+                if not ok_r:
+                    failures.append((jk, msg_r))
+                    print(f"  [MACRO-REPLAY FAIL] {jk}: {msg_r}", file=sys.stderr, flush=True)
+                else:
+                    print(f"  [MACRO-REPLAY OK]   {jk:42s} {msg_r}", flush=True)
+
+    report_meta_by_solver: dict[str, dict[str, Any]] = {}
+    if lpt_units:
+        def on_done(res, done_n: int, tot_n: int) -> None:
+            mark = "OK" if res.ok else "FAIL"
+            print(
+                f"  [{done_n:3d}/{tot_n}] [{mark}] {res.unit.unit_id:52s} "
+                f"({res.elapsed_s:6.1f}s) {res.message}",
+                flush=True,
+            )
+            if not res.ok:
+                failures.append((res.unit.unit_id, res.message))
+
+        def on_stage_start(st, cp) -> None:
+            print(
+                f"[STAGE] {st.stage_id} | units={len(st.units)} | slots={cp.capacity} "
+                f"(smt={cp.allow_smt}, cores={cp.managed_cores}, control={cp.control_cores})",
+                flush=True,
+            )
+
+        def wp_factory(cp, ctrl) -> PersistentWorkerPool | None:
+            if args.no_worker_pool:
+                return None
+            return PersistentWorkerPool(
+                RUNNER,
+                BASE,
+                base_env,
+                runner_pin_cores=ctrl,
+                max_idle_workers=max(4, min(12, cp.capacity)),
+            )
+
+        summary = run_with_policy(
+            policy=policy,
+            units=lpt_units,
+            topo=topo,
+            execute_fn=plan.execute_fn,
+            max_cores=args.max_cores,
+            max_ram_gib=args.max_ram_gib,
+            enable_calibration=not args.no_latency_calibration,
+            calibration_factory=plan.calibration_factory,
+            on_complete=on_done,
+            on_stage_start=on_stage_start,
+            worker_pool_factory=wp_factory,
+            no_pin=args.no_pin,
+        )
+        report_meta_by_solver = summary.report_meta_by_solver
+        if not summary.calibration.ok:
+            for mm in summary.calibration.bit_mismatches:
+                print(f"[CALIB-MISMATCH] {mm}", file=sys.stderr, flush=True)
+                failures.append(("calibration", mm))
+
+    for gkey, st in pm["job_states"].items():
+        sid = st["job"].spec.solver_id
+        ok_a, msg_a = pm["assemble_one_job"](
+            gkey, report_meta_by_solver.get(sid), elapsed_ref_t0=t0
+        )
+        if ok_a:
+            print(msg_a, flush=True)
+        elif not st["failed"]:
+            failures.append((gkey, msg_a))
 
     if failures:
         for k, msg in failures:

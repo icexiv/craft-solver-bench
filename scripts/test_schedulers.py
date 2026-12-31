@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""L0 unit tests and L1 full-4-suite discrete-event simulation for scripts/schedulers/."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS_DIR.parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from bench_scheduler import (  # noqa: E402
+    CorePoolAllocator,
+    CorePoolSpec,
+    ExecutionStage,
+    HostCpuTopology,
+    ScheduleProfile,
+    WorkResult,
+    WorkUnit,
+    add_scheduler_args,
+    get_policy,
+    parse_scheduler_opts,
+    should_use_persistent_worker,
+    simulate_policy,
+)
+from run_cosmic_mission_suite import (  # noqa: E402
+    PROFILE_SET_CORE4,
+    PROFILE_SET_DOPT_12,
+    PROFILE_SET_FULL16,
+    PROFILE_SET_RES4_8,
+    PROFILE_SETS,
+)
+
+FORBIDDEN_SOLVER_TOKENS = (
+    "craftzero",
+    "icexiv",
+    "raphael",
+    "craftimizer",
+    "sirencraft",
+    "artisan",
+    "bestcraft",
+    "ruri",
+    "crafty",
+    "fco",
+    "teamcraft",
+    "advancedtouch",
+    "ffxiv-python-craft",
+)
+
+
+def make_9950x3d2_topo(*, with_prefcore: bool = True) -> HostCpuTopology:
+    ccds = [list(range(0, 8)), list(range(8, 16))]
+    siblings = {c: [c, c + 16] for c in range(16)}
+    prefcore = (
+        {
+            0: 216, 1: 236, 2: 231, 3: 221, 4: 236, 5: 226, 6: 211, 7: 206,
+            8: 196, 9: 186, 10: 191, 11: 176, 12: 201, 13: 181, 14: 171, 15: 166,
+        }
+        if with_prefcore
+        else {}
+    )
+    return HostCpuTopology(
+        ccds=ccds,
+        all_physical_cores=list(range(16)),
+        total_logical_cpus=32,
+        siblings_by_phys=siblings,
+        prefcore_ranking=prefcore,
+    )
+
+
+class TestZeroHardcodingStaticScan(unittest.TestCase):
+    def test_no_solver_id_hardcoding_in_schedulers_and_unified_runner(self) -> None:
+        targets = sorted((SCRIPTS_DIR / "schedulers").glob("*.py"))
+        unified = SCRIPTS_DIR / "run_unified_suite.py"
+        if unified.is_file():
+            targets.append(unified)
+        self.assertGreaterEqual(len(targets), 6)
+
+        pattern = re.compile(
+            r"\b(" + "|".join(re.escape(tok) for tok in FORBIDDEN_SOLVER_TOKENS) + r")\b",
+            re.IGNORECASE,
+        )
+        hits: list[str] = []
+        for path in targets:
+            text = path.read_text(encoding="utf-8")
+            for lineno, line in enumerate(text.splitlines(), 1):
+                for m in pattern.finditer(line):
+                    hits.append(f"{path.relative_to(REPO_ROOT)}:{lineno}: {m.group(0)}")
+        self.assertEqual(hits, [], f"Forbidden solver ID literal(s) found: {hits}")
+
+
+class TestScheduleProfileAndRegistry(unittest.TestCase):
+    def test_from_hello_defaults_and_full(self) -> None:
+        p_none = ScheduleProfile.from_hello(None)
+        self.assertEqual(p_none.mode, "step")
+        self.assertTrue(p_none.timing_sensitive)
+        self.assertEqual(p_none.compute_profile, "standard")
+        self.assertEqual(p_none.memory_profile, "low")
+        self.assertFalse(p_none.prefers_isolated_process)
+
+        p_legacy = ScheduleProfile.from_hello({"mode": "macro", "capabilities": {"macro_reads_good_bonus": False}})
+        self.assertEqual(p_legacy.mode, "macro")
+        self.assertTrue(p_legacy.timing_sensitive)
+        self.assertEqual(p_legacy.compute_profile, "standard")
+        self.assertEqual(p_legacy.memory_profile, "low")
+        self.assertFalse(p_legacy.prefers_isolated_process)
+
+        p_full = ScheduleProfile.from_hello(
+            {
+                "mode": "step",
+                "capabilities": {
+                    "timing_sensitive": False,
+                    "compute_profile": "heavy_simd",
+                    "memory_profile": "high",
+                    "prefers_isolated_process": True,
+                },
+            }
+        )
+        self.assertFalse(p_full.timing_sensitive)
+        self.assertEqual(p_full.compute_profile, "heavy_simd")
+        self.assertEqual(p_full.memory_profile, "high")
+        self.assertTrue(p_full.prefers_isolated_process)
+        self.assertEqual(p_full.ram_floor_gib, 1.0)
+        self.assertFalse(p_full.allows_persistent_worker)
+
+        # Invalid enum gracefully falls back to conservative default
+        p_bad = ScheduleProfile.from_hello(
+            {"mode": "step", "capabilities": {"compute_profile": "bogus", "memory_profile": "huge"}}
+        )
+        self.assertEqual(p_bad.compute_profile, "standard")
+        self.assertEqual(p_bad.memory_profile, "low")
+
+    def test_registry_and_cli_args(self) -> None:
+        ap = argparse.ArgumentParser()
+        add_scheduler_args(ap)
+        ns = ap.parse_args(
+            ["--scheduler", "hetero-14p", "--scheduler-opt", "max_heavy_simd_cores=8", "--no-latency-calibration"]
+        )
+        self.assertEqual(ns.scheduler, "hetero-14p")
+        self.assertEqual(parse_scheduler_opts(ns.scheduler_opt), {"max_heavy_simd_cores": "8"})
+        self.assertTrue(ns.no_latency_calibration)
+        pol = get_policy(ns.scheduler, ns.scheduler_opt)
+        self.assertEqual(pol.option_int("max_heavy_simd_cores", 10), 8)
+
+        with self.assertRaises(ValueError):
+            parse_scheduler_opts(["malformed_opt"])
+        with self.assertRaises(ValueError):
+            get_policy("nonexistent-policy")
+
+    def test_profile_sets_res4_8_and_dopt_12(self) -> None:
+        self.assertEqual(len(PROFILE_SET_RES4_8), 8)
+        self.assertEqual(len(set(PROFILE_SET_RES4_8)), 8)
+        self.assertTrue(set(PROFILE_SET_RES4_8).issubset(set(PROFILE_SET_FULL16)))
+        # Verify exact Resolution IV defining relation I = +MFST
+        for p in PROFILE_SET_RES4_8:
+            m = 1 if p.startswith("pen_") else -1
+            f = 1 if "_fp_" in p else -1
+            s = 1 if "_sp_" in p else -1
+            t = 1 if p.endswith("_175") else -1
+            self.assertEqual(m * f * s * t, 1, f"{p} violates I=+MFST")
+        # Verify dopt_12 is 12 unique profiles and strict superset of CORE4
+        self.assertEqual(len(PROFILE_SET_DOPT_12), 12)
+        self.assertEqual(len(set(PROFILE_SET_DOPT_12)), 12)
+        self.assertTrue(set(PROFILE_SET_CORE4).issubset(set(PROFILE_SET_DOPT_12)))
+        self.assertIn("res4_8", PROFILE_SETS)
+        self.assertIn("dopt_12", PROFILE_SETS)
+
+    def test_persistent_worker_eligibility_uses_schedule_profile(self) -> None:
+        p_ok = ScheduleProfile(memory_profile="low", prefers_isolated_process=False)
+        p_iso = ScheduleProfile(memory_profile="low", prefers_isolated_process=True)
+        p_hi = ScheduleProfile(memory_profile="high", prefers_isolated_process=False)
+        self.assertTrue(should_use_persistent_worker(unit_count=4, schedule_profile=p_ok))
+        self.assertFalse(should_use_persistent_worker(unit_count=1, schedule_profile=p_ok))
+        self.assertFalse(should_use_persistent_worker(unit_count=4, schedule_profile=p_iso))
+        self.assertFalse(should_use_persistent_worker(unit_count=4, schedule_profile=p_hi))
+
+
+class TestTopologyAndCorePool(unittest.TestCase):
+    def test_prefcore_and_fallback_physical_modes(self) -> None:
+        topo = make_9950x3d2_topo(with_prefcore=True)
+        p12 = CorePoolAllocator(max_cores=12, topo=topo)
+        self.assertEqual(p12.capacity, 12)
+        self.assertFalse(p12.allow_smt)
+        self.assertEqual(p12.smt_cores, [])
+        # Golden cores cpu1(236) and cpu4(236) must be in worker pool, not control
+        self.assertIn(1, p12.managed_cores)
+        self.assertIn(4, p12.managed_cores)
+        self.assertEqual(len(p12.ccd_pools[0]), 6)
+        self.assertEqual(len(p12.ccd_pools[1]), 6)
+        self.assertEqual(p12.highest_prefcore_core(0), 1)
+
+        p14 = CorePoolAllocator(max_cores=14, topo=topo)
+        self.assertEqual(p14.capacity, 14)
+        self.assertEqual(sorted(len(c) for c in p14.ccd_pools), [6, 8])
+
+        p16 = CorePoolAllocator(max_cores=16, topo=topo)
+        self.assertEqual(p16.capacity, 16)
+        self.assertEqual(p16.control_cores, [])
+
+        # Fallback without prefcore
+        topo_no_pc = make_9950x3d2_topo(with_prefcore=False)
+        p12_fb = CorePoolAllocator(max_cores=12, topo=topo_no_pc)
+        self.assertEqual(p12_fb.ccd_pools, [[2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13]])
+
+        # Fallback without /sys
+        topo_missing = HostCpuTopology.detect(sys_cpu_root=Path("/nonexistent/sys/cpu"))
+        self.assertGreaterEqual(len(topo_missing.all_physical_cores), 1)
+
+    def test_smt24_topology_tiered_allocation_and_zero_sibling_pairs(self) -> None:
+        topo = make_9950x3d2_topo(with_prefcore=True)
+        pool = CorePoolAllocator.from_spec(
+            CorePoolSpec(target_slots=24, allow_smt=True, reserve_control_cores=False),
+            topo=topo,
+        )
+        self.assertEqual(pool.capacity, 24)
+        self.assertEqual(pool.primary_capacity, 16)
+        self.assertEqual(len(pool.smt_cores), 8)
+        # Top-4 prefcore per CCD: CCD0={1,4,2,5}->[17,18,20,21]; CCD1={12,8,10,9}->[24,25,26,28]
+        self.assertEqual(pool.smt_ccd_pools[0], [17, 18, 20, 21])
+        self.assertEqual(pool.smt_ccd_pools[1], [24, 25, 26, 28])
+
+        # First 16 1T allocations MUST all come from primary physical cores
+        allocs_1t: list[list[int]] = []
+        for _ in range(16):
+            c = pool.try_allocate(1)
+            self.assertIsNotNone(c)
+            assert c is not None
+            self.assertFalse(pool.is_smt_sibling(c[0]))
+            allocs_1t.append(c)
+        # Next 8 1T allocations come from SMT siblings
+        for _ in range(8):
+            c = pool.try_allocate(1)
+            self.assertIsNotNone(c)
+            assert c is not None
+            self.assertTrue(pool.is_smt_sibling(c[0]))
+            allocs_1t.append(c)
+        self.assertIsNone(pool.try_allocate(1))
+        for c in allocs_1t:
+            pool.release(c)
+
+        # Multi-thread allocations (req=2 and req=4) under partial primary saturation MUST NEVER
+        # receive two SMT siblings of the same physical core!
+        for req in (2, 4):
+            held: list[list[int]] = []
+            # Occupy 6 primary cores on CCD0 & 6 on CCD1 first to force mixed primary+SMT allocations
+            for _ in range(12):
+                c = pool.try_allocate(1)
+                assert c is not None
+                held.append(c)
+            while True:
+                blk = pool.try_allocate(req)
+                if blk is None:
+                    break
+                phys_ids = [pool.phys_of_core(x) for x in blk]
+                self.assertEqual(
+                    len(set(phys_ids)),
+                    len(blk),
+                    f"Same-physical-core sibling pair leaked into {req}T allocation: {blk}",
+                )
+                held.append(blk)
+            for h in held:
+                pool.release(h)
+
+
+class TestCalibrationBitIdentity(unittest.TestCase):
+    def test_smt24_post_calibrate_match_and_mismatch_detection(self) -> None:
+        policy = get_policy("dual-pool-smt24")
+        prof = ScheduleProfile(mode="step", timing_sensitive=False, compute_profile="memory_heavy")
+        u_main = WorkUnit(
+            unit_id="u_main",
+            group_key="g1",
+            solver_id="solver_a",
+            profile="era_bis",
+            case_keys=["rec1"],
+            req_cores=1,
+            est_ram_gib=0.3,
+            est_wall_s=10.0,
+            schedule_profile=prof,
+        )
+        u_calib = WorkUnit(
+            unit_id="u_calib",
+            group_key="g1",
+            solver_id="solver_a",
+            profile="era_bis",
+            case_keys=["rec1"],
+            req_cores=1,
+            est_ram_gib=0.3,
+            est_wall_s=2.0,
+            exclusive_rss=True,
+            schedule_profile=prof,
+            is_calibration=True,
+            calibration_meta={"target_kind": "single_recipe", "target_id": "rec1", "episode_range": [0, 5]},
+        )
+        stage_map = {
+            "pool_d_smt24": ExecutionStage(
+                stage_id="pool_d_smt24",
+                units=[u_main],
+                pool_spec=CorePoolSpec(target_slots=24, allow_smt=True),
+                max_ram_gib=14.0,
+                latency_contaminated=True,
+            )
+        }
+        main_res = WorkResult(
+            unit=u_main,
+            ok=True,
+            elapsed_s=10.0,
+            pinned_cores=[17],
+            message="ok",
+            stage_id="pool_d_smt24",
+            data={
+                "target_id": "rec1",
+                "step_ms_p50": 55.0,
+                "episode_target_success": [1, 1, 0, 1, 1, 0, 1],
+            },
+        )
+        # Case 1: 0-bit identical
+        calib_ok = WorkResult(
+            unit=u_calib,
+            ok=True,
+            elapsed_s=2.0,
+            pinned_cores=[1],
+            message="ok",
+            stage_id="calib_1p",
+            data={
+                "target_kind": "single_recipe",
+                "target_id": "rec1",
+                "episode_range": [0, 5],
+                "isolated_step_ms_p50": 40.0,
+                "isolated_step_ms_p95": 60.0,
+                "isolated_runner_mean_step_ms": 41.2,
+                "episode_target_success": [1, 1, 0, 1, 1],
+            },
+        )
+        sink_ok: dict[str, dict] = {}
+        summary_ok = policy.post_calibrate([main_res], [calib_ok], sink_ok, stage_map=stage_map)
+        self.assertTrue(summary_ok.ok)
+        self.assertTrue(sink_ok["solver_a"]["latency_contaminated_by_smt"])
+        cal_rec = sink_ok["solver_a"]["isolated_latency_calibration"]
+        self.assertTrue(cal_rec["decision_bit_identical"])
+        self.assertEqual(cal_rec["bit_mismatch_episodes"], [])
+        self.assertAlmostEqual(cal_rec["pool_slowdown_ratio_p50"], 55.0 / 40.0, places=3)
+
+        # Case 2: 1 episode diverges -> MUST flag bit mismatch!
+        calib_bad = WorkResult(
+            unit=u_calib,
+            ok=True,
+            elapsed_s=2.0,
+            pinned_cores=[1],
+            message="ok",
+            stage_id="calib_1p",
+            data={
+                "target_kind": "single_recipe",
+                "target_id": "rec1",
+                "episode_range": [0, 5],
+                "isolated_step_ms_p50": 40.0,
+                "isolated_step_ms_p95": 60.0,
+                "isolated_runner_mean_step_ms": 41.2,
+                "episode_target_success": [1, 0, 0, 1, 1],  # ep 1 differs!
+            },
+        )
+        sink_bad: dict[str, dict] = {}
+        summary_bad = policy.post_calibrate([main_res], [calib_bad], sink_bad, stage_map=stage_map)
+        self.assertFalse(summary_bad.ok)
+        self.assertFalse(sink_bad["solver_a"]["isolated_latency_calibration"]["decision_bit_identical"])
+        self.assertEqual(sink_bad["solver_a"]["isolated_latency_calibration"]["bit_mismatch_episodes"], [1])
+
+
+class TestL1FullFourSuiteDiscreteSimulation(unittest.TestCase):
+    """L1 full 4-suite discrete-event simulation (~4,230.92 core-min on 9950X3D2)."""
+
+    @staticmethod
+    def _build_synthetic_four_suite_workload() -> list[WorkUnit]:
+        """Construct a realistic 4-suite workload matching measured 4,230.92 core-min mix.
+
+        Mix breakdown (core-minutes, total = 4,230.92):
+          - Pool T heavy_simd (1T, ~2,060 core-min across main/community/sweep/pass2)
+          - Pool T heap_managed (2T/4T, ~760 core-min)
+          - Pool T memory_heavy (4T, ~330 core-min, including 1 exclusive_rss unit)
+          - Pool T standard (1T, ~160 core-min)
+          - Pool D memory_heavy (1T, ~690 core-min, step mode)
+          - Pool D heap_managed (1T/4T, ~180 core-min, step & macro)
+          - Pool D standard/heavy_simd (1T, ~50.92 core-min, step & macro)
+        """
+        units: list[WorkUnit] = []
+        uid = 0
+
+        def add_batch(
+            solver_id: str,
+            count: int,
+            total_core_min: float,
+            req_cores: int,
+            ram_gib: float,
+            prof: ScheduleProfile,
+            *,
+            exclusive_first: bool = False,
+        ) -> None:
+            nonlocal uid
+            per_unit_wall_s = (total_core_min * 60.0) / (count * req_cores)
+            for i in range(count):
+                uid += 1
+                units.append(
+                    WorkUnit(
+                        unit_id=f"sim_{uid:04d}_{solver_id}_{i}",
+                        group_key=f"grp_{solver_id}",
+                        solver_id=solver_id,
+                        profile="p0",
+                        case_keys=[f"c{i}"],
+                        req_cores=req_cores,
+                        est_ram_gib=ram_gib,
+                        est_wall_s=per_unit_wall_s,
+                        exclusive_rss=(exclusive_first and i == 0),
+                        schedule_profile=prof,
+                    )
+                )
+
+        # Pool T (timing_sensitive=True): 3,310.00 core-min total
+        add_batch(
+            "s_t_simd_a", 160, 1180.0, 1, 0.25,
+            ScheduleProfile("step", True, "heavy_simd", "low", False),
+        )
+        add_batch(
+            "s_t_simd_b", 120, 880.0, 1, 0.25,
+            ScheduleProfile("step", True, "heavy_simd", "low", False),
+        )
+        add_batch(
+            "s_t_heap_2t", 80, 560.0, 2, 0.40,
+            ScheduleProfile("step", True, "heap_managed", "low", False),
+        )
+        add_batch(
+            "s_t_heap_4t", 16, 120.0, 4, 0.50,
+            ScheduleProfile("macro", True, "heap_managed", "low", True),
+        )
+        add_batch(
+            "s_t_heap_1t", 20, 80.0, 1, 0.35,
+            ScheduleProfile("step", True, "heap_managed", "low", False),
+        )
+        add_batch(
+            "s_t_mem_opt", 12, 165.0, 4, 4.0,
+            ScheduleProfile("macro", True, "memory_heavy", "high", True),
+            exclusive_first=True,
+        )
+        add_batch(
+            "s_t_mem_bl", 12, 125.0, 4, 3.5,
+            ScheduleProfile("macro", True, "memory_heavy", "high", True),
+        )
+        add_batch(
+            "s_t_mem_dp", 6, 40.0, 1, 1.2,
+            ScheduleProfile("macro", True, "memory_heavy", "high", True),
+        )
+        add_batch(
+            "s_t_std", 40, 160.0, 1, 0.20,
+            ScheduleProfile("step", True, "standard", "low", False),
+        )
+
+        # Pool D (timing_sensitive=False): 920.92 core-min total
+        add_batch(
+            "s_d_mem_512", 140, 620.0, 1, 0.30,
+            ScheduleProfile("step", False, "memory_heavy", "low", False),
+        )
+        add_batch(
+            "s_d_mem_0", 40, 70.0, 1, 0.20,
+            ScheduleProfile("step", False, "memory_heavy", "low", False),
+        )
+        add_batch(
+            "s_d_heap_1t", 30, 85.0, 1, 0.25,
+            ScheduleProfile("step", False, "heap_managed", "low", False),
+        )
+        add_batch(
+            "s_d_heap_4t_a", 16, 55.0, 4, 0.25,
+            ScheduleProfile("step", False, "heap_managed", "low", False),
+        )
+        add_batch(
+            "s_d_heap_4t_b", 12, 40.0, 4, 0.25,
+            ScheduleProfile("step", False, "heap_managed", "low", False),
+        )
+        add_batch(
+            "s_d_simd_fast", 16, 25.0, 1, 0.20,
+            ScheduleProfile("step", False, "heavy_simd", "low", False),
+        )
+        add_batch(
+            "s_d_std_fast", 16, 25.92, 1, 0.20,
+            ScheduleProfile("step", False, "standard", "low", False),
+        )
+
+        total_cm = sum(u.est_wall_s * u.req_cores for u in units) / 60.0
+        assert abs(total_cm - 4230.92) < 1e-3, f"expected 4230.92 core-min, got {total_cm}"
+        return units
+
+    def test_l1_all_four_policies_on_9950x3d2(self) -> None:
+        topo = make_9950x3d2_topo(with_prefcore=True)
+        units = self._build_synthetic_four_suite_workload()
+
+        # 1) strict-12p
+        r_strict = simulate_policy(policy=get_policy("strict-12p"), units=units, topo=topo, max_cores=12)
+        self.assertEqual(r_strict.invariant_violations, [])
+        self.assertLess(r_strict.total_allocation_rejections, 50)
+        self.assertLessEqual(r_strict.total_wall_s / 60.0, 356.0)
+        self.assertEqual(r_strict.stage_reports[0]["exclusive_start_times"], [0.0])
+        self.assertLessEqual(r_strict.stage_reports[0]["max_active_slots"], 12)
+
+        # 2) dual-pool-16p
+        r_dp16 = simulate_policy(policy=get_policy("dual-pool-16p"), units=units, topo=topo, max_cores=12)
+        self.assertEqual(r_dp16.invariant_violations, [])
+        self.assertLess(r_dp16.total_allocation_rejections, 50)
+        self.assertLessEqual(r_dp16.total_wall_s / 60.0, 342.0)
+        self.assertEqual(r_dp16.stage_reports[0]["max_active_slots"], 12)
+        self.assertEqual(r_dp16.stage_reports[1]["max_active_slots"], 16)
+
+        # 3) dual-pool-smt24
+        r_smt24 = simulate_policy(policy=get_policy("dual-pool-smt24"), units=units, topo=topo, max_cores=12)
+        self.assertEqual(r_smt24.invariant_violations, [])
+        self.assertLess(r_smt24.total_allocation_rejections, 50)
+        self.assertLessEqual(r_smt24.total_wall_s / 60.0, 335.0)
+        # Must emit 3 stages: pool_t_12p, pool_d_smt24, calib_1p (covering all 7 Pool D step solvers!)
+        self.assertEqual([s["stage_id"] for s in r_smt24.stage_reports], ["pool_t_12p", "pool_d_smt24", "calib_1p"])
+        self.assertFalse(r_smt24.stage_reports[0]["allow_smt"])
+        self.assertTrue(r_smt24.stage_reports[1]["allow_smt"])
+        self.assertLessEqual(r_smt24.stage_reports[1]["max_active_slots"], 24)
+        self.assertEqual(r_smt24.stage_reports[2]["units"], 7)
+
+        # 4) hetero-14p (pool_d=16p)
+        r_het16 = simulate_policy(
+            policy=get_policy("hetero-14p", {"pool_d_mode": "16p"}),
+            units=units,
+            topo=topo,
+            max_cores=14,
+        )
+        self.assertEqual(r_het16.invariant_violations, [])
+        self.assertLess(r_het16.total_allocation_rejections, 50)
+        self.assertLessEqual(r_het16.total_wall_s / 60.0, 305.0)
+        st0 = r_het16.stage_reports[0]
+        self.assertLessEqual(st0["max_active_heavy_simd"], 10)
+        self.assertLessEqual(st0["max_active_heavy_simd_per_ccd"], 5)
+        self.assertLessEqual(st0["max_active_slots"], 14)
+
+        # 5) hetero-14p (pool_d=smt24)
+        r_het24 = simulate_policy(
+            policy=get_policy("hetero-14p", {"pool_d_mode": "smt24"}),
+            units=units,
+            topo=topo,
+            max_cores=14,
+        )
+        self.assertEqual(r_het24.invariant_violations, [])
+        self.assertLess(r_het24.total_wall_s, r_het16.total_wall_s)
+
+        summary = {
+            r.policy_name if r is not r_het24 else "hetero-14p(smt24)": {
+                "wall_min": round(r.total_wall_s / 60.0, 2),
+                "rejections": r.total_allocation_rejections,
+                "stages": [(s["stage_id"], round(s["wall_s"] / 60.0, 2), s["max_active_slots"]) for s in r.stage_reports],
+            }
+            for r in (r_strict, r_dp16, r_smt24, r_het16, r_het24)
+        }
+        print("\n[L1 Simulation Summary]", json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
