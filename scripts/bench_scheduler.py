@@ -255,7 +255,7 @@ class ContentHasher:
                 if env_w and Path(env_w).is_file():
                     weights_path = Path(env_w)
                 else:
-                    cand = self.base_dir / "solvers/icexiv-craft/weights/craft-rl-v1.icxv"
+                    cand = self.base_dir / "solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv"
                     if cand.is_file():
                         weights_path = cand
             elif "craftzero" in exe_s:

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use craft_rl::{
-    CollectibleGoalMode, ExpertOnlineSolver, ExpertSolverConfig, ExpertSolverEngine,
-    MlpPolicyValueEvaluator, SpeedPreferenceMode, action_canonical_name,
+    CollectibleGoalMode, DualBoxSolverPool, ExpertOnlineSolver, ExpertSolverConfig,
+    ExpertSolverEngine, MlpPolicyValueEvaluator, SpeedPreferenceMode, action_canonical_name,
 };
 use craft_sim::ExpertAction;
 use serde::Serialize;
@@ -20,9 +20,8 @@ use serde_json::Value;
 
 use crate::mapping::{MappedEpisode, check_and_map_case, map_step_state};
 use crate::mission_planner::{
-    ActiveMissionState, CraftExecutionPlan, MappedMissionRecipe, MissionPlannerConfig,
-    MissionStrategy, SlotSolverPool, SolverCapabilitiesOutput, StepMissionTimingInput,
-    infer_scoring_class_from_case, solve_native_step,
+    ActiveMissionState, CraftExecutionPlan, MissionPlannerConfig, MissionStrategy,
+    SolverCapabilitiesOutput, solve_native_step,
 };
 use crate::protocol::{
     EpisodeStartResponse, ErrorResponse, HelloResponse, IncomingMessage, MissionStartResponse,
@@ -33,7 +32,7 @@ use crate::solver_bridge::{
     solve_step,
 };
 
-const DEFAULT_ICXV_WEIGHTS_REL: &str = "solvers/icexiv-craft/weights/craft-rl-v1.icxv";
+const DEFAULT_ICXV_WEIGHTS_REL: &str = "solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv";
 const LEGACY_WEIGHTS_REL: &str = "artifacts/v1/craft-rl-v1.bin";
 const ADAPTER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -58,7 +57,7 @@ fn resolve_default_weights_path() -> PathBuf {
         && !dir.is_empty()
     {
         let dir_path = PathBuf::from(dir);
-        candidates.push(dir_path.join("craft-rl-v1.icxv"));
+        candidates.push(dir_path.join("craft-rl-v1-1231.icxv"));
         candidates.push(dir_path.join(LEGACY_WEIGHTS_REL));
     }
 
@@ -107,9 +106,6 @@ struct CliConfig {
     fix_step_seed: bool,
     mission_planner: MissionPlannerConfig,
     mission_strategy_explicit: bool,
-    dualbox_tau_explicit: bool,
-    dualbox_save_ratio_explicit: bool,
-    timed_speed_u_explicit: bool,
 }
 
 fn print_usage() {
@@ -118,7 +114,7 @@ fn print_usage() {
          \n\
          Options:\n\
          \x20 --engine <pure-rl|sh-det|puct|heuristic>   Solver engine (default: sh-det)\n\
-         \x20 --weights <path>                           ICXV/EXPV weights path (default: $ICEXIV_CRAFT_WEIGHTS or solvers/icexiv-craft/weights/craft-rl-v1.icxv)\n\
+         \x20 --weights <path>                           ICXV/EXPV weights path (default: $ICEXIV_CRAFT_WEIGHTS or solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv)\n\
          \x20 --budget-ms <N>                            Default per-step time budget in ms\n\
          \x20 --max-sims <N>                             Default max simulations per step\n\
          \x20 --threads <N>                              Default search threads (default: 1)\n\
@@ -127,13 +123,8 @@ fn print_usage() {
          \x20 --no-adaptive-time                         Disable adaptive time management (ATM)\n\
          \x20 --c-scale <f32>                            Override SH-Det c_scale (default: auto 0.30 for ICXV / 1.0 for legacy)\n\
          \x20 --fix-step-seed                            Keep fixed episode seed across steps in non-native mode (preserves search tree)\n\
-         \x20 --mission-context, --native-mission        Enable Protocol v2 native Cosmic mission planning (advertises capabilities.mission_context=true)\n\
-         \x20 --time-budget-aware                        Enable mission time-horizon max_steps_limit & speed preference control\n\
-         \x20 --no-time-budget-aware                     Disable mission time-budget awareness\n\
-         \x20 --mission-strategy <dualbox|bellman|even_cap>  Native mission charge policy (default: dualbox)\n\
-         \x20 --dualbox-tau <f32>                        DualBox value-gain threshold tau (default: 0.12)\n\
-         \x20 --dualbox-save-ratio <f32>                 DualBox budget ratio for save tree (default: 0.35)\n\
-         \x20 --timed-speed-u <f32>                      SpeedPreference manual u when timed speed-up unlocks an extra craft (default: 0.72)\n\
+         \x20 --mission-context, --native-mission        Enable Protocol v2 Cosmic mission mode (advertises capabilities.mission_context=true)\n\
+         \x20 --mission-strategy <dualbox|cap1-litas1>   Upstream Cosmic strategy (default: dualbox; alias: --cosmic-mode)\n\
          \x20 -h, --help                                 Show this help"
     );
 }
@@ -168,9 +159,6 @@ fn parse_cli() -> Result<CliConfig, String> {
         fix_step_seed: false,
         mission_planner: MissionPlannerConfig::default(),
         mission_strategy_explicit: false,
-        dualbox_tau_explicit: false,
-        dualbox_save_ratio_explicit: false,
-        timed_speed_u_explicit: false,
     };
 
     let mut args = std::env::args().skip(1);
@@ -235,42 +223,12 @@ fn parse_cli() -> Result<CliConfig, String> {
             }
             "--mission-context" | "--native-mission" => {
                 cfg.mission_planner.enabled = true;
-                cfg.mission_planner.time_budget_aware = true;
             }
-            "--time-budget-aware" => {
-                cfg.mission_planner.time_budget_aware = true;
-            }
-            "--no-time-budget-aware" => {
-                cfg.mission_planner.time_budget_aware = false;
-            }
-            "--mission-strategy" => {
+            "--mission-strategy" | "--cosmic-mode" => {
                 let val = args.next().ok_or("--mission-strategy requires a value")?;
                 cfg.mission_planner.strategy = MissionStrategy::parse(&val)?;
+                cfg.mission_planner.enabled = true;
                 cfg.mission_strategy_explicit = true;
-            }
-            "--dualbox-tau" => {
-                let val = args.next().ok_or("--dualbox-tau requires a value")?;
-                let v: f32 = val
-                    .parse()
-                    .map_err(|_| format!("invalid --dualbox-tau '{val}'"))?;
-                cfg.mission_planner.dualbox_tau = v.clamp(0.0, 1.0);
-                cfg.dualbox_tau_explicit = true;
-            }
-            "--dualbox-save-ratio" => {
-                let val = args.next().ok_or("--dualbox-save-ratio requires a value")?;
-                let v: f32 = val
-                    .parse()
-                    .map_err(|_| format!("invalid --dualbox-save-ratio '{val}'"))?;
-                cfg.mission_planner.dualbox_save_ratio = v.clamp(0.15, 0.70);
-                cfg.dualbox_save_ratio_explicit = true;
-            }
-            "--timed-speed-u" => {
-                let val = args.next().ok_or("--timed-speed-u requires a value")?;
-                let v: f32 = val
-                    .parse()
-                    .map_err(|_| format!("invalid --timed-speed-u '{val}'"))?;
-                cfg.mission_planner.timed_speed_u = v.clamp(0.0, 1.0);
-                cfg.timed_speed_u_explicit = true;
             }
             other => {
                 if let Some(v) = other.strip_prefix("--engine=") {
@@ -303,27 +261,13 @@ fn parse_cli() -> Result<CliConfig, String> {
                     cfg.collectible_goal_explicit = true;
                 } else if let Some(v) = other.strip_prefix("--c-scale=") {
                     cfg.sh_det_c_scale = Some(parse_c_scale(v)?);
-                } else if let Some(v) = other.strip_prefix("--mission-strategy=") {
+                } else if let Some(v) = other
+                    .strip_prefix("--mission-strategy=")
+                    .or_else(|| other.strip_prefix("--cosmic-mode="))
+                {
                     cfg.mission_planner.strategy = MissionStrategy::parse(v)?;
+                    cfg.mission_planner.enabled = true;
                     cfg.mission_strategy_explicit = true;
-                } else if let Some(v) = other.strip_prefix("--dualbox-tau=") {
-                    let x: f32 = v
-                        .parse()
-                        .map_err(|_| format!("invalid --dualbox-tau '{v}'"))?;
-                    cfg.mission_planner.dualbox_tau = x.clamp(0.0, 1.0);
-                    cfg.dualbox_tau_explicit = true;
-                } else if let Some(v) = other.strip_prefix("--dualbox-save-ratio=") {
-                    let x: f32 = v
-                        .parse()
-                        .map_err(|_| format!("invalid --dualbox-save-ratio '{v}'"))?;
-                    cfg.mission_planner.dualbox_save_ratio = x.clamp(0.15, 0.70);
-                    cfg.dualbox_save_ratio_explicit = true;
-                } else if let Some(v) = other.strip_prefix("--timed-speed-u=") {
-                    let x: f32 = v
-                        .parse()
-                        .map_err(|_| format!("invalid --timed-speed-u '{v}'"))?;
-                    cfg.mission_planner.timed_speed_u = x.clamp(0.0, 1.0);
-                    cfg.timed_speed_u_explicit = true;
                 } else {
                     return Err(format!("unknown argument: {other}"));
                 }
@@ -349,31 +293,6 @@ struct ActiveEpisode {
     step_counter: u64,
     solver: Option<CachedSolver>,
     native_plan: Option<CraftExecutionPlan>,
-    last_mission_elapsed_sec: f64,
-    last_action_duration_sec: f64,
-}
-
-fn action_duration_sec_from_name(action: &str, timing: &StepMissionTimingInput) -> f64 {
-    match action {
-        "Veneration"
-        | "Innovation"
-        | "GreatStrides"
-        | "Manipulation"
-        | "WasteNot"
-        | "WasteNot2"
-        | "MasterMend"
-        | "ImmaculateMend"
-        | "Observe"
-        | "TricksOfTheTrade"
-        | "HeartAndSoul"
-        | "CarefulObservation"
-        | "TrainedPerfection"
-        | "QuickInnovation"
-        | "StellarSteadyHand"
-        | "FinalAppraisal"
-        | "MaterialMiracle" => timing.buff_sec,
-        _ => timing.action_sec,
-    }
 }
 
 fn write_json_line<W: Write, T: Serialize>(out: &mut W, msg: &T) -> io::Result<()> {
@@ -452,7 +371,7 @@ fn main() {
             Err(e) => {
                 eprintln!(
                     "[adapter-icexiv] fatal: failed to load weights {}: {e}\n\
-                     hint: pass --weights <path> or set ICEXIV_CRAFT_WEIGHTS=/path/to/craft-rl-v1.icxv",
+                     hint: pass --weights <path> or set ICEXIV_CRAFT_WEIGHTS=/path/to/craft-rl-v1-1231.icxv",
                     weights_path.display()
                 );
                 process::exit(1);
@@ -465,7 +384,7 @@ fn main() {
     let mut episodes: HashMap<String, ActiveEpisode> = HashMap::new();
     let mut recycled_solver: Option<CachedSolver> = None;
     let mut active_mission: Option<ActiveMissionState> = None;
-    let mut slot_pool = SlotSolverPool::new(session_seed);
+    let mut dualbox_pool = DualBoxSolverPool::new(session_seed);
     let mut warned_puct_max_sims = false;
 
     let stdin = io::stdin();
@@ -623,49 +542,16 @@ fn main() {
                     .and_then(|v| v.as_bool())
                 {
                     planner_cfg.enabled = v;
-                    if v {
-                        planner_cfg.time_budget_aware = true;
-                    }
-                }
-                if let Some(v) = req
-                    .solver_args
-                    .get("time_budget_aware")
-                    .and_then(|v| v.as_bool())
-                {
-                    planner_cfg.time_budget_aware = v;
                 }
                 if !cli.mission_strategy_explicit
                     && let Some(v) = req
                         .solver_args
                         .get("mission_strategy")
+                        .or_else(|| req.solver_args.get("cosmic_mode"))
                         .and_then(|v| v.as_str())
                     && let Ok(st) = MissionStrategy::parse(v)
                 {
                     planner_cfg.strategy = st;
-                }
-                if !cli.dualbox_tau_explicit
-                    && let Some(v) = req.solver_args.get("dualbox_tau").and_then(|v| v.as_f64())
-                    && v.is_finite()
-                {
-                    planner_cfg.dualbox_tau = (v as f32).clamp(0.0, 1.0);
-                }
-                if !cli.dualbox_save_ratio_explicit
-                    && let Some(v) = req
-                        .solver_args
-                        .get("dualbox_save_ratio")
-                        .and_then(|v| v.as_f64())
-                    && v.is_finite()
-                {
-                    planner_cfg.dualbox_save_ratio = (v as f32).clamp(0.15, 0.70);
-                }
-                if !cli.timed_speed_u_explicit
-                    && let Some(v) = req
-                        .solver_args
-                        .get("timed_speed_u")
-                        .and_then(|v| v.as_f64())
-                    && v.is_finite()
-                {
-                    planner_cfg.timed_speed_u = (v as f32).clamp(0.0, 1.0);
                 }
 
                 let supported_actions: Vec<&'static str> = ExpertAction::ALL
@@ -673,9 +559,11 @@ fn main() {
                     .map(|&a| action_canonical_name(a))
                     .collect();
 
+                // Upstream `craft-rl::DualBoxSolverPool` and `craft-session::CosmicMissionMachine`
+                // are strictly timeless (zero countdown / zero time-budget awareness).
                 let capabilities = Some(SolverCapabilitiesOutput {
                     mission_context: planner_cfg.enabled,
-                    time_budget_aware: planner_cfg.enabled && planner_cfg.time_budget_aware,
+                    time_budget_aware: false,
                     supports_stellar_steady_hand: true,
                     supports_material_miracle: "full",
                     macro_reads_good_bonus: true,
@@ -709,27 +597,16 @@ fn main() {
                 let req = *req;
                 let t0 = Instant::now();
                 let spec = req.mission_spec;
-                let mut mapped_recipes = Vec::with_capacity(spec.recipes.len());
+                let mut recipe_specs = HashMap::with_capacity(spec.recipes.len());
                 let mut err_reason: Option<String> = None;
 
                 for entry in &spec.recipes {
                     match check_and_map_case(&entry.case) {
                         Ok(mapped) => {
-                            let scoring_class = infer_scoring_class_from_case(
-                                entry.case.recipe.is_collectable,
-                                entry.case.recipe.can_hq,
-                                entry.case.recipe.required_quality,
-                                &mapped.spec,
-                                &entry.role,
-                            );
                             let rid = entry.case.recipe_id.unwrap_or(0);
-                            mapped_recipes.push(MappedMissionRecipe {
-                                recipe_id: rid,
-                                role: entry.role.clone(),
-                                ingredients: entry.ingredients.clone(),
-                                scoring_class,
-                                base_spec: mapped.spec,
-                            });
+                            if rid > 0 {
+                                recipe_specs.insert(rid, mapped.spec);
+                            }
                         }
                         Err(reason) => {
                             err_reason = Some(reason);
@@ -748,32 +625,12 @@ fn main() {
                         reason: Some(reason),
                     }
                 } else {
-                    let prev_calib = active_mission
-                        .take()
-                        .map(|m| m.calib_cache)
-                        .unwrap_or_default();
-                    let mut st = ActiveMissionState::new(
-                        spec.id,
-                        spec.mission_id,
-                        &spec.mission_type,
+                    active_mission = Some(ActiveMissionState::new(
                         &spec.duty_action,
-                        spec.total_duty_charges,
-                        spec.time_limit_sec,
-                        spec.bronze_score,
-                        spec.silver_score,
-                        spec.gold_score,
-                        spec.stages.unwrap_or_default(),
-                        spec.timing_model,
-                        mapped_recipes,
-                        neural.as_ref(),
-                    );
-                    if !prev_calib.is_empty() {
-                        for (k, v) in prev_calib {
-                            st.calib_cache.entry(k).or_insert(v);
-                        }
-                    }
-                    active_mission = Some(st);
-                    slot_pool.clear_trees();
+                        recipe_specs,
+                        planner_cfg.strategy,
+                    ));
+                    dualbox_pool.reset_search_cache();
                     MissionStartResponse {
                         req_id: req.req_id,
                         ok: true,
@@ -788,8 +645,16 @@ fn main() {
                 }
             }
             IncomingMessage::MissionEnd(req) => {
-                let _ = (req.mission_episode_id, req.mission_id, req.outcome, req.summary);
-                slot_pool.clear_trees();
+                let _ = (
+                    req.mission_episode_id,
+                    req.mission_id,
+                    req.outcome,
+                    req.summary,
+                );
+                if let Some(m) = active_mission.as_mut() {
+                    m.end_mission();
+                }
+                dualbox_pool.reset_search_cache();
                 let resp = SimpleOkResponse {
                     req_id: Some(req.req_id),
                     ok: true,
@@ -819,21 +684,17 @@ fn main() {
                             && let Some(ctx) = req.mission_context.as_ref()
                             && let Some(mission_st) = active_mission.as_mut()
                         {
-                            slot_pool.begin_episode(ep_seed);
-                            Some(mission_st.plan_episode_start(
+                            Some(mission_st.begin_craft(
                                 &mapped.spec,
                                 ctx,
-                                &planner_cfg,
+                                planner_cfg.strategy,
                                 neural.as_ref(),
+                                &mut dualbox_pool,
+                                ep_seed,
                             ))
                         } else {
                             None
                         };
-                        let last_mission_elapsed_sec = req
-                            .mission_context
-                            .as_ref()
-                            .map(|c| c.mission_elapsed_sec)
-                            .unwrap_or(0.0);
                         let mut solver = if native_plan.is_some() {
                             None
                         } else {
@@ -851,8 +712,6 @@ fn main() {
                                 step_counter: 0,
                                 solver,
                                 native_plan,
-                                last_mission_elapsed_sec,
-                                last_action_duration_sec: 0.0,
                             },
                         );
                         EpisodeStartResponse {
@@ -935,19 +794,12 @@ fn main() {
                     warned_puct_max_sims = true;
                 }
 
-                if let Some(ctx) = req.mission_context.as_ref() {
-                    ep.last_mission_elapsed_sec = ctx.mission_elapsed_sec;
-                }
-
-                // Native Protocol v2 mission-aware path (slot-isolated search trees, zero mid-craft set_seed reset).
+                // Protocol v2 upstream-aligned Cosmic path (`dualbox` or `cap1-litas1`).
                 if planner_cfg.enabled
                     && let Some(ctx) = req.mission_context.as_ref()
                     && let Some(plan) = ep.native_plan.as_mut()
+                    && let Some(mission_st) = active_mission.as_mut()
                 {
-                    let duty_action = active_mission
-                        .as_ref()
-                        .map(|m| m.duty_action)
-                        .unwrap_or(ctx.duty_action);
                     let zero_budget = (effective_budget_ms == 0 && effective_max_sims.is_none())
                         || effective_max_sims == Some(0);
                     let eff_engine = if zero_budget && engine.requires_weights() {
@@ -959,23 +811,18 @@ fn main() {
                         &state,
                         ctx,
                         plan,
-                        &planner_cfg,
-                        duty_action,
+                        mission_st,
                         eff_engine,
                         effective_budget_ms,
-                        effective_max_sims,
-                        sh_det_c_scale,
                         effective_threads,
-                        enable_tree_reuse,
-                        enable_adaptive_time,
+                        speed_pref,
+                        collectible_goal,
                         &req.legal_actions,
                         parse_action_name,
                         neural.as_ref(),
-                        &mut slot_pool,
+                        &mut dualbox_pool,
                     ) {
                         Ok(dec) => {
-                            ep.last_action_duration_sec =
-                                action_duration_sec_from_name(&dec.action, &ctx.timing_model);
                             let resp = StepResponse {
                                 req_id: req.req_id,
                                 ok: true,
@@ -1051,15 +898,17 @@ fn main() {
                 }
             }
             IncomingMessage::EpisodeEnd(req) => {
-                let _ = (req.outcome, req.final_progress, req.final_quality);
+                let _ = req.final_progress;
                 if let Some(ep) = episodes.remove(&req.episode_id) {
-                    if ep.native_plan.is_some() {
+                    if let Some(plan) = ep.native_plan {
                         if let Some(m) = active_mission.as_mut() {
-                            m.record_craft_finished(
-                                ep.last_mission_elapsed_sec + ep.last_action_duration_sec,
+                            m.finish_craft(
+                                &plan,
+                                req.outcome.as_deref(),
+                                req.final_quality.unwrap_or(0),
                             );
                         }
-                        slot_pool.clear_trees();
+                        dualbox_pool.reset_search_cache();
                     }
                     if let Some(solver) = ep.solver {
                         solver.solver.reset_search_cache();
@@ -1078,13 +927,16 @@ fn main() {
             IncomingMessage::Shutdown(req) => {
                 episodes.clear();
                 let _ = active_mission.take();
-                slot_pool.clear_trees();
+                dualbox_pool.reset_search_cache();
                 drop(recycled_solver.take());
                 let resp = SimpleOkResponse {
                     req_id: req.req_id,
                     ok: true,
                 };
-                let _ = write_json_line(&mut out, &resp);
+                if let Err(e) = write_json_line(&mut out, &resp) {
+                    eprintln!("[adapter-icexiv] stdout write error: {e}");
+                    break;
+                }
                 break;
             }
         }

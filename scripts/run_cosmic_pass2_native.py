@@ -409,19 +409,20 @@ class NativeSolverSpec:
 
 def build_native_v2_catalog(
     *,
-    mission_strategy: str = "dualbox",
-    time_budget_aware: bool = True,
+    mission_strategy: str = "all",
+    time_budget_aware: bool = False,
 ) -> dict[str, NativeSolverSpec]:
+    _ = time_budget_aware  # upstream icexiv-craft Cosmic scheduling is strictly timeless
     adapter_bin = qpath("adapters/icexiv-craft/target/release/adapter-icexiv")
-    weights = qpath("solvers/icexiv-craft/weights/craft-rl-v1.icxv")
-    tb_flag = "--time-budget-aware" if time_budget_aware else "--no-time-budget-aware"
-    common = f"--mission-context {tb_flag} --mission-strategy {shlex.quote(mission_strategy)}"
+    weights = qpath("solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv")
+    dualbox_flags = "--mission-context --mission-strategy dualbox"
+    cap1_flags = "--mission-context --mission-strategy cap1-litas1"
 
-    specs = [
+    dualbox_specs = [
         NativeSolverSpec(
             solver_id="icexiv-pure-rl-native-v2",
-            solver_label="icexiv craft-rl-v1 (Pure RL · Native v2)",
-            solver_cmd=f"{adapter_bin} --engine pure-rl --weights {weights} {common}",
+            solver_label="icexiv craft-rl-v1-1231 (Pure RL · DualBox)",
+            solver_cmd=f"{adapter_bin} --engine pure-rl --weights {weights} {dualbox_flags}",
             budget_ms=10,
             threads=1,
             est_ram_gib=0.20,
@@ -429,8 +430,8 @@ def build_native_v2_catalog(
         ),
         NativeSolverSpec(
             solver_id="icexiv-puct-20ms-native-v2",
-            solver_label="icexiv craft-rl-v1 (PUCT 20ms · Native v2)",
-            solver_cmd=f"{adapter_bin} --engine puct --budget-ms 20 --weights {weights} {common}",
+            solver_label="icexiv craft-rl-v1-1231 (PUCT 20ms · DualBox)",
+            solver_cmd=f"{adapter_bin} --engine puct --budget-ms 20 --weights {weights} {dualbox_flags}",
             budget_ms=20,
             threads=1,
             est_ram_gib=0.25,
@@ -438,8 +439,8 @@ def build_native_v2_catalog(
         ),
         NativeSolverSpec(
             solver_id="icexiv-sh-det-20ms-native-v2",
-            solver_label="icexiv craft-rl-v1 (SH-Det 20ms · Native v2)",
-            solver_cmd=f"{adapter_bin} --engine sh-det --budget-ms 20 --weights {weights} {common}",
+            solver_label="icexiv craft-rl-v1-1231 (SH-Det 20ms · DualBox)",
+            solver_cmd=f"{adapter_bin} --engine sh-det --budget-ms 20 --weights {weights} {dualbox_flags}",
             budget_ms=20,
             threads=1,
             est_ram_gib=0.25,
@@ -447,14 +448,41 @@ def build_native_v2_catalog(
         ),
         NativeSolverSpec(
             solver_id="icexiv-sh-det-50ms-native-v2",
-            solver_label="icexiv craft-rl-v1 (SH-Det 50ms · Native v2)",
-            solver_cmd=f"{adapter_bin} --engine sh-det --budget-ms 50 --weights {weights} {common}",
+            solver_label="icexiv craft-rl-v1-1231 (SH-Det 50ms · DualBox)",
+            solver_cmd=f"{adapter_bin} --engine sh-det --budget-ms 50 --weights {weights} {dualbox_flags}",
             budget_ms=50,
             threads=1,
             est_ram_gib=0.25,
             est_unit_sec_per_ep=11.0,
         ),
     ]
+    cap1_specs = [
+        NativeSolverSpec(
+            solver_id="icexiv-puct-20ms-cap1-litas1",
+            solver_label="icexiv craft-rl-v1-1231 (PUCT 20ms · cap1-litas1)",
+            solver_cmd=f"{adapter_bin} --engine puct --budget-ms 20 --weights {weights} {cap1_flags}",
+            budget_ms=20,
+            threads=1,
+            est_ram_gib=0.25,
+            est_unit_sec_per_ep=5.0,
+        ),
+        NativeSolverSpec(
+            solver_id="icexiv-pure-rl-cap1-litas1",
+            solver_label="icexiv craft-rl-v1-1231 (Pure RL · cap1-litas1)",
+            solver_cmd=f"{adapter_bin} --engine pure-rl --weights {weights} {cap1_flags}",
+            budget_ms=10,
+            threads=1,
+            est_ram_gib=0.20,
+            est_unit_sec_per_ep=0.5,
+        ),
+    ]
+
+    if mission_strategy == "dualbox":
+        specs = dualbox_specs
+    elif mission_strategy == "cap1-litas1":
+        specs = cap1_specs
+    else:
+        specs = dualbox_specs + cap1_specs
     return {s.solver_id: s for s in specs}
 
 
@@ -468,7 +496,7 @@ def parse_args() -> argparse.Namespace:
         "--only-solvers",
         dest="solvers",
         default=None,
-        help="Comma-separated native solver IDs (default: all 4 native v2 icexiv configs)",
+        help="Comma-separated native solver IDs (default: all 6 upstream DualBox + cap1-litas1 configs)",
     )
     p.add_argument("--list-solvers", action="store_true", help="List available native v2 solver IDs and exit")
     p.add_argument(
@@ -508,14 +536,14 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--mission-strategy",
-        default="dualbox",
-        choices=("dualbox", "bellman", "even_cap"),
-        help="Native mission planner strategy passed to adapter-icexiv (default: dualbox)",
+        default="all",
+        choices=("all", "dualbox", "cap1-litas1"),
+        help="Subset of upstream Cosmic modes to include: all (4 DualBox + 2 cap1-litas1), dualbox, or cap1-litas1 (default: all)",
     )
     p.add_argument(
         "--no-time-budget-aware",
         action="store_true",
-        help="Disable time-budget-aware horizon capping on 3-stage timed missions",
+        help="Deprecated no-op retained for CLI compatibility (upstream icexiv-craft Cosmic scheduling is timeless)",
     )
     p.add_argument(
         "--out-dir",
@@ -692,8 +720,8 @@ def plan_pass2_native_dag(
     """Pure planner returning a SuiteDagPlan for Pass 2 Native (shared with run_unified_suite.py)."""
     if catalog is None:
         catalog = build_native_v2_catalog(
-            mission_strategy=getattr(cfg, "mission_strategy", "dualbox"),
-            time_budget_aware=not getattr(cfg, "no_time_budget_aware", False),
+            mission_strategy=getattr(cfg, "mission_strategy", "all"),
+            time_budget_aware=False,
         )
     if profiles is None:
         if getattr(cfg, "profiles", None):

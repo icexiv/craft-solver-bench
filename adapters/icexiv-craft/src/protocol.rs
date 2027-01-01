@@ -795,7 +795,10 @@ mod tests {
                 assert_eq!(req.req_id, ReqId::U64(42));
                 let mc = req.mission_context.expect("step mission_context present");
                 assert_eq!(mc.remaining_duty_charges, 1);
-                assert_eq!(mc.duty_action, crate::mission_planner::DutyActionKind::MaterialMiracle);
+                assert_eq!(
+                    mc.duty_action,
+                    Some(craft_session::CosmicDutyActionKind::MaterialMiracle)
+                );
                 assert!((mc.mission_elapsed_sec - 8.2).abs() < 1e-9);
                 assert_eq!(mc.time_remaining_sec, Some(411.8));
             }

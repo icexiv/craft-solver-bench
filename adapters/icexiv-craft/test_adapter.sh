@@ -18,7 +18,7 @@ if [[ -z "${ICEXIV_CRAFT_DIR:-}" ]]; then
     ICEXIV_CRAFT_DIR="$BENCH_ROOT/../icexiv-craft"
   fi
 fi
-WEIGHTS_PATH="${WEIGHTS_PATH:-$BENCH_ROOT/solvers/icexiv-craft/weights/craft-rl-v1.icxv}"
+WEIGHTS_PATH="${WEIGHTS_PATH:-$BENCH_ROOT/solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv}"
 DATASET_PATH="${DATASET_PATH:-$BENCH_ROOT/dataset/recipes_2x_to_7x.json}"
 TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
 BIN="$TARGET_DIR/release/adapter-icexiv"
@@ -266,7 +266,7 @@ test_cases = [
     ("normal_7x", build_case("dt_7_0_normal_lv100", "era_bis_7_0")),
     ("waterway_755", build_case("dt_7_55_aqueduct_5star", "era_bis_7_3")),
     ("lv50_2x", build_case("arr_2_0_normal_lv50", "era_bis_2_0")),
-    ("cosmic_ssh_741", build_case("dt_7_41_cosmic_oizys_explus_iii", "era_bis_7_3")),
+    ("ishgard_541", build_case("shb_5_41_ishgard_p4_expert", "era_bis_5_3")),
 ]
 
 engines = [
@@ -299,7 +299,7 @@ for eng_name, cli_args, hello_budget, hello_max_sims, hello_threads in engines:
         assert hello_resp["ok"] is True, f"{eng_name} hello failed: {hello_resp}"
         assert hello_resp["mode"] == "step"
         assert hello_resp["device"] == "cpu"
-        assert hello_resp["version"] == "0.3.0", f"unexpected version: {hello_resp['version']}"
+        assert hello_resp["version"] == "0.4.0", f"unexpected version: {hello_resp['version']}"
         assert len(hello_resp["supported_actions"]) == 38, f"expected 38 actions, got {len(hello_resp['supported_actions'])}"
         assert set(hello_resp["supported_actions"]) == ALL_38
 

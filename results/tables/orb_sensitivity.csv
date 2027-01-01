@@ -1,14 +1,14 @@
 ﻿section,solver_id,solver_label,scope,n_items,dataset_pct,community_pct,delta_comm_minus_ds_pp,ci_lo,ci_hi,verdict_or_note,dataset_steps,community_steps,max_steps_hits
-orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),expert,11,93.05,92.91,-0.14,-0.95,0.77,无显著差异,,,
-orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),overall,45,97.56,98.27,0.71,0.04,1.51,社区更高（显著）,,,
-orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),expert,11,92.86,92.59,-0.27,-0.86,0.32,无显著差异,,,
-orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),overall,45,97.51,98.11,0.60,0.02,1.36,社区更高（显著）,,,
-orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),expert,11,91.68,92.27,0.59,-0.14,1.68,无显著差异,,,
-orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),overall,45,97.15,98.04,0.89,0.24,1.67,社区更高（显著）,,,
-orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),expert,11,86.05,85.73,-0.32,-0.95,0.00,无显著差异,,,
-orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),overall,45,94.29,96.07,1.77,0.52,3.33,社区更高（显著）,,,
-orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,expert,11,59.59,59.50,-0.09,-3.09,2.41,无显著差异,,,
-orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,overall,45,85.46,88.91,3.46,0.99,6.61,社区更高（显著）,,,
+orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1-1231 (SH-Det 50ms),expert,11,93.77,92.91,-0.86,-1.95,0.14,无显著差异,,,
+orb_sensitivity,icexiv-sh-det-50ms,icexiv craft-rl-v1-1231 (SH-Det 50ms),overall,45,97.89,98.19,0.31,-0.21,0.89,无显著差异,,,
+orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1-1231 (SH-Det 20ms),expert,11,93.41,92.91,-0.50,-1.82,0.55,无显著差异,,,
+orb_sensitivity,icexiv-sh-det-20ms,icexiv craft-rl-v1-1231 (SH-Det 20ms),overall,45,97.57,98.19,0.62,-0.06,1.43,无显著差异,,,
+orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1-1231 (PUCT 20ms),expert,11,92.86,91.91,-0.95,-2.32,0.27,无显著差异,,,
+orb_sensitivity,icexiv-puct-20ms,icexiv craft-rl-v1-1231 (PUCT 20ms),overall,45,97.37,98.02,0.66,-0.09,1.48,无显著差异,,,
+orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1-1231 (Pure RL),expert,11,86.36,85.91,-0.45,-1.68,0.68,无显著差异,,,
+orb_sensitivity,icexiv-pure-rl,icexiv craft-rl-v1-1231 (Pure RL),overall,45,94.37,96.19,1.81,0.51,3.34,社区更高（显著）,,,
+orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,expert,11,63.36,59.55,-3.82,-5.77,-2.14,校准更高（显著）,,,
+orb_sensitivity,icexiv-heuristic-20ms,icexiv Heuristic 20ms,overall,45,86.08,88.85,2.77,0.03,6.06,社区更高（显著）,,,
 orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,expert,11,96.23,96.32,0.09,0.00,0.27,无显著差异,,,
 orb_sensitivity,sirencraft-2ply,SirenCraft 2-ply,overall,45,97.89,98.95,1.06,0.24,2.15,社区更高（显著）,,,
 orb_sensitivity,craftzero-v2-512,CraftZero v2 512,expert,11,95.59,95.55,-0.05,-0.14,0.00,无显著差异,,,
@@ -26,13 +26,13 @@ waterway_200ep,craftzero-v2-0,CraftZero v2 Pure Net,dt_7_55_aqueduct_5star:datas
 waterway_200ep,craftzero-v2-0,CraftZero v2 Pure Net,dt_7_55_aqueduct_5star:community,200,,97.50,,94.28,98.93,Wilson 95% CI (comp=100.0%),,60.83,0
 waterway_200ep,craftzero-v2-512,CraftZero v2 512,dt_7_55_aqueduct_5star:dataset,200,99.00,,,96.43,99.73,Wilson 95% CI (comp=100.0%),60.22,,0
 waterway_200ep,craftzero-v2-512,CraftZero v2 512,dt_7_55_aqueduct_5star:community,200,,98.50,,95.68,99.49,Wilson 95% CI (comp=100.0%),,62.20,0
-waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:dataset,200,96.00,,,92.31,97.96,Wilson 95% CI (comp=99.5%),63.34,,0
-waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1 (PUCT 20ms),dt_7_55_aqueduct_5star:community,200,,95.00,,91.04,97.26,Wilson 95% CI (comp=100.0%),,65.95,0
-waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),63.85,,0
-waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1 (Pure RL),dt_7_55_aqueduct_5star:community,200,,94.00,,89.81,96.53,Wilson 95% CI (comp=100.0%),,65.86,0
-waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),64.52,,0
-waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1 (SH-Det 20ms),dt_7_55_aqueduct_5star:community,200,,97.50,,94.28,98.93,Wilson 95% CI (comp=100.0%),,68.38,0
-waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),65.25,,0
-waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1 (SH-Det 50ms),dt_7_55_aqueduct_5star:community,200,,97.00,,93.61,98.62,Wilson 95% CI (comp=100.0%),,67.81,0
+waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1-1231 (PUCT 20ms),dt_7_55_aqueduct_5star:dataset,200,96.50,,,92.95,98.29,Wilson 95% CI (comp=99.5%),60.76,,0
+waterway_200ep,icexiv-puct-20ms,icexiv craft-rl-v1-1231 (PUCT 20ms),dt_7_55_aqueduct_5star:community,200,,98.50,,95.68,99.49,Wilson 95% CI (comp=100.0%),,62.31,0
+waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1-1231 (Pure RL),dt_7_55_aqueduct_5star:dataset,200,94.50,,,90.42,96.90,Wilson 95% CI (comp=96.0%),62.90,,0
+waterway_200ep,icexiv-pure-rl,icexiv craft-rl-v1-1231 (Pure RL),dt_7_55_aqueduct_5star:community,200,,96.00,,92.31,97.96,Wilson 95% CI (comp=97.0%),,63.97,0
+waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1-1231 (SH-Det 20ms),dt_7_55_aqueduct_5star:dataset,200,98.50,,,95.68,99.49,Wilson 95% CI (comp=99.5%),63.55,,0
+waterway_200ep,icexiv-sh-det-20ms,icexiv craft-rl-v1-1231 (SH-Det 20ms),dt_7_55_aqueduct_5star:community,200,,98.00,,94.97,99.22,Wilson 95% CI (comp=100.0%),,65.56,0
+waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1-1231 (SH-Det 50ms),dt_7_55_aqueduct_5star:dataset,200,97.50,,,94.28,98.93,Wilson 95% CI (comp=100.0%),63.20,,0
+waterway_200ep,icexiv-sh-det-50ms,icexiv craft-rl-v1-1231 (SH-Det 50ms),dt_7_55_aqueduct_5star:community,200,,96.00,,92.31,97.96,Wilson 95% CI (comp=100.0%),,65.28,0
 waterway_200ep,sirencraft-2ply,SirenCraft 2-ply,dt_7_55_aqueduct_5star:dataset,200,98.50,,,95.68,99.49,Wilson 95% CI (comp=98.5%),59.66,,0
 waterway_200ep,sirencraft-2ply,SirenCraft 2-ply,dt_7_55_aqueduct_5star:community,200,,99.50,,97.22,99.91,Wilson 95% CI (comp=99.5%),,60.66,0

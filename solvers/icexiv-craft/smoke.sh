@@ -13,7 +13,7 @@ if [[ -z "${ICEXIV_CRAFT_DIR:-}" ]]; then
     ICEXIV_CRAFT_DIR="$BENCH_ROOT/../icexiv-craft"
   fi
 fi
-WEIGHTS_PATH="${WEIGHTS_PATH:-$BENCH_ROOT/solvers/icexiv-craft/weights/craft-rl-v1.icxv}"
+WEIGHTS_PATH="${WEIGHTS_PATH:-$BENCH_ROOT/solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv}"
 TARGET_DIR="${CARGO_TARGET_DIR:-$SCRIPT_DIR/target}"
 OUT_DIR="$SCRIPT_DIR/out"
 THREADS="${THREADS:-8}"

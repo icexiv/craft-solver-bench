@@ -577,7 +577,7 @@ mod tests {
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../solvers/icexiv-craft/weights/craft-rl-v1.icxv")
+                    .join("../../solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv")
             });
         if !model_path.is_file() {
             return;

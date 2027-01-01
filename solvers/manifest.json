@@ -7,11 +7,11 @@
       "url": "https://github.com/icexiv/icexiv-craft",
       "path": "solvers/icexiv-craft/repo",
       "env_var": "ICEXIV_CRAFT_DIR",
-      "commit": "6b0e8f1140324e664f636beb4e23e4dc4817a7ad",
+      "commit": "dba1c2c4a4322192c5274c3aa917d4ac4e8cc64e",
       "branch": "main",
       "license": "MIT",
       "adapter": "adapters/icexiv-craft",
-      "coupling": "Rust Cargo path dependency on crates/craft-sim and crates/craft-rl (also runner dev-dependency)"
+      "coupling": "Rust Cargo path dependency on crates/craft-sim, crates/craft-rl, and crates/craft-session (default-features=false)"
     },
     {
       "id": "artisan",
@@ -180,11 +180,11 @@
   ],
   "weights": [
     {
-      "id": "icexiv-craft-rl-v1",
+      "id": "icexiv-craft-rl-v1-1231",
       "solver": "icexiv-craft",
-      "path": "solvers/icexiv-craft/weights/craft-rl-v1.icxv",
-      "url": "https://github.com/icexiv/icexiv-craft/releases/download/model-v1/craft-rl-v1.icxv",
-      "sha256": "89c2706bff044cdb38f8a70aff5123ea63cb18fae8145d5271f05e482261bf3a",
+      "path": "solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv",
+      "url": "https://github.com/icexiv/icexiv-craft/releases/download/model-v1-1231/craft-rl-v1-1231.icxv",
+      "sha256": "609ab4ae67c7cbeb361bc010d4bcb33fe4b1e76573232878f16b5dc8a2526882",
       "size_bytes": 522032,
       "license": "MIT"
     },

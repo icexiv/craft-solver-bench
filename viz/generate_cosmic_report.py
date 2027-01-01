@@ -172,6 +172,14 @@ def canonical_base_solver_id(solver_id: str) -> str:
     return VIZ_THEME.canonical_base_solver_id(solver_id)
 
 
+def pass2_variant_kind(solver_id: str) -> str:
+    return VIZ_THEME.pass2_variant_kind(solver_id)
+
+
+def pass2_variant_label(solver_id: str) -> str:
+    return VIZ_THEME.pass2_variant_label(solver_id)
+
+
 def solver_display_label(solver_id: str, fallback: str | None = None) -> str:
     return VIZ_THEME.solver_display_label(solver_id, fallback)
 
@@ -774,6 +782,27 @@ def write_csv(path: Path, headers: list[str], rows: list[list[Any]]) -> None:
 # -----------------------------------------------------------------------------
 
 
+def index_pass2_by_variant(
+    pass2_runs: list[SolverPolicyRun],
+    profile: str,
+    timing: str,
+) -> dict[str, dict[str, SolverPolicyRun]]:
+    """Group Pass 2 runs by `base_solver_id -> variant_kind ('dualbox' | 'cap1_litas1')`."""
+    out: dict[str, dict[str, SolverPolicyRun]] = {}
+    for r in pass2_runs:
+        if r.profile == profile and r.timing == timing and r.policy == "native":
+            vk = pass2_variant_kind(r.solver_id)
+            slot = out.setdefault(r.base_solver_id, {})
+            if vk in slot:
+                print(
+                    f"[WARN] duplicate Pass 2 {vk} run for ({profile}, {timing}, {r.base_solver_id}): "
+                    f"overwriting {slot[vk].source_path} with {r.source_path}",
+                    file=sys.stderr,
+                )
+            slot[vk] = r
+    return out
+
+
 def build_two_pass_rows(
     pass1_runs: list[SolverPolicyRun],
     pass2_runs: list[SolverPolicyRun],
@@ -781,8 +810,9 @@ def build_two_pass_rows(
     timing: str,
 ) -> list[tuple[str, SolverPolicyRun | None, SolverPolicyRun | None]]:
     """
-    Pair Pass 1 (`dp_optimal`) runs with Pass 2 (`native`) runs on the same `(profile, timing)`.
-    Returns list of `(base_solver_id, pass1_dp_optimal, pass2_native)` sorted by performance.
+    Pair Pass 1 (`dp_optimal`) runs with primary Pass 2 (`dualbox`, fallback `cap1_litas1`)
+    runs on the same `(profile, timing)`.
+    Returns list of `(base_solver_id, pass1_dp_optimal, pass2_primary)` sorted by performance.
     """
     p1_map: dict[str, SolverPolicyRun] = {}
     for r in pass1_runs:
@@ -795,16 +825,12 @@ def build_two_pass_rows(
                 )
             p1_map[r.base_solver_id] = r
 
-    p2_map: dict[str, SolverPolicyRun] = {}
-    for r in pass2_runs:
-        if r.profile == profile and r.timing == timing and r.policy == "native":
-            if r.base_solver_id in p2_map:
-                print(
-                    f"[WARN] duplicate Pass 2 native run for ({profile}, {timing}, {r.base_solver_id}): "
-                    f"overwriting {p2_map[r.base_solver_id].source_path} with {r.source_path}",
-                    file=sys.stderr,
-                )
-            p2_map[r.base_solver_id] = r
+    p2_by_var = index_pass2_by_variant(pass2_runs, profile, timing)
+    p2_map: dict[str, SolverPolicyRun] = {
+        sid: (vmap.get("dualbox") or vmap.get("cap1_litas1"))
+        for sid, vmap in p2_by_var.items()
+        if (vmap.get("dualbox") or vmap.get("cap1_litas1")) is not None
+    }
 
     all_ids = sorted(set(p1_map.keys()) | set(p2_map.keys()), key=solver_sort_order)
     return [(sid, p1_map.get(sid), p2_map.get(sid)) for sid in all_ids]
@@ -852,53 +878,60 @@ def generate_csv_tables(
     # 1. cosmic_two_pass_overview.csv
     rows_overview: list[list[Any]] = []
     for prof in profiles:
+        p2_vars = index_pass2_by_variant(pass2_runs, prof, "standard_live")
         pairs = sort_paired_by_score(
             build_two_pass_rows(pass1_runs, pass2_runs, prof, "standard_live"),
             std_missions,
             timed_missions,
         )
         for sid, r1, r2 in pairs:
-            s7_1 = aggregate_standard_7(r1, std_missions) if r1 else None
-            t3_1 = aggregate_timed_3(r1, timed_missions) if r1 else None
-            s7_2 = aggregate_standard_7(r2, std_missions) if r2 else None
-            t3_2 = aggregate_timed_3(r2, timed_missions) if r2 else None
-            ref_run = r1 or r2
-            row = [
-                prof,
-                sid,
-                solver_display_label(sid, ref_run.solver_label if ref_run else sid),
-                r1.solver_mode if r1 else (r2.solver_mode if r2 else ""),
-                f"{s7_1.supported}/{s7_1.total}" if s7_1 else "",
-                csv_val(s7_1.gold_rate, 100.0, 2) if s7_1 else "",
-                csv_val(s7_1.silver_or_better_rate, 100.0, 2) if s7_1 else "",
-                csv_val(s7_1.expected_score, 1.0, 1) if s7_1 else "",
-                f"{t3_1.supported}/{t3_1.total}" if t3_1 else "",
-                csv_val(t3_1.expected_score, 1.0, 1) if t3_1 else "",
-                csv_val(t3_1.shadow_score, 1.0, 1) if t3_1 else "",
-                csv_val(t3_1.stage2_rate, 100.0, 2) if t3_1 else "",
-                csv_val(t3_1.avg_completed_crafts, 1.0, 2) if t3_1 else "",
-                r2.solver_id if r2 else "",
-                f"{s7_2.supported}/{s7_2.total}" if s7_2 else "",
-                csv_val(s7_2.gold_rate, 100.0, 2) if s7_2 else "",
-                csv_val(s7_2.silver_or_better_rate, 100.0, 2) if s7_2 else "",
-                csv_val(s7_2.expected_score, 1.0, 1) if s7_2 else "",
-                csv_val(s7_2.first_round_gold_rate, 100.0, 2) if s7_2 else "",
-                csv_val(s7_2.spare_recovery_gold_rate, 100.0, 2) if s7_2 else "",
-                f"{t3_2.supported}/{t3_2.total}" if t3_2 else "",
-                csv_val(t3_2.expected_score, 1.0, 1) if t3_2 else "",
-                csv_val(t3_2.shadow_score, 1.0, 1) if t3_2 else "",
-                csv_val(t3_2.stage2_rate, 100.0, 2) if t3_2 else "",
-                csv_val(t3_2.avg_completed_crafts, 1.0, 2) if t3_2 else "",
-            ]
-            if has_perf:
-                row.extend(
-                    [
-                        csv_val(ref_run.step_ms_mean, 1.0, 3) if (ref_run and ref_run.step_ms_mean is not None) else "",
-                        csv_val(ref_run.peak_rss_mib, 1.0, 2) if (ref_run and ref_run.peak_rss_mib > 0) else "",
-                        ref_run.perf_source if ref_run else "full_run",
-                    ]
-                )
-            rows_overview.append(row)
+            vmap = p2_vars.get(sid, {})
+            extra_p2 = vmap.get("cap1_litas1") if (r2 is not None and vmap.get("cap1_litas1") is not r2) else None
+            entries = [(sid, r1, r2)]
+            if extra_p2 is not None:
+                entries.append((extra_p2.solver_id, None, extra_p2))
+            for row_sid, row_r1, row_r2 in entries:
+                s7_1 = aggregate_standard_7(row_r1, std_missions) if row_r1 else None
+                t3_1 = aggregate_timed_3(row_r1, timed_missions) if row_r1 else None
+                s7_2 = aggregate_standard_7(row_r2, std_missions) if row_r2 else None
+                t3_2 = aggregate_timed_3(row_r2, timed_missions) if row_r2 else None
+                ref_run = row_r1 or row_r2
+                row = [
+                    prof,
+                    row_sid,
+                    solver_display_label(row_sid, ref_run.solver_label if ref_run else row_sid),
+                    row_r1.solver_mode if row_r1 else (row_r2.solver_mode if row_r2 else ""),
+                    f"{s7_1.supported}/{s7_1.total}" if s7_1 else "",
+                    csv_val(s7_1.gold_rate, 100.0, 2) if s7_1 else "",
+                    csv_val(s7_1.silver_or_better_rate, 100.0, 2) if s7_1 else "",
+                    csv_val(s7_1.expected_score, 1.0, 1) if s7_1 else "",
+                    f"{t3_1.supported}/{t3_1.total}" if t3_1 else "",
+                    csv_val(t3_1.expected_score, 1.0, 1) if t3_1 else "",
+                    csv_val(t3_1.shadow_score, 1.0, 1) if t3_1 else "",
+                    csv_val(t3_1.stage2_rate, 100.0, 2) if t3_1 else "",
+                    csv_val(t3_1.avg_completed_crafts, 1.0, 2) if t3_1 else "",
+                    row_r2.solver_id if row_r2 else "",
+                    f"{s7_2.supported}/{s7_2.total}" if s7_2 else "",
+                    csv_val(s7_2.gold_rate, 100.0, 2) if s7_2 else "",
+                    csv_val(s7_2.silver_or_better_rate, 100.0, 2) if s7_2 else "",
+                    csv_val(s7_2.expected_score, 1.0, 1) if s7_2 else "",
+                    csv_val(s7_2.first_round_gold_rate, 100.0, 2) if s7_2 else "",
+                    csv_val(s7_2.spare_recovery_gold_rate, 100.0, 2) if s7_2 else "",
+                    f"{t3_2.supported}/{t3_2.total}" if t3_2 else "",
+                    csv_val(t3_2.expected_score, 1.0, 1) if t3_2 else "",
+                    csv_val(t3_2.shadow_score, 1.0, 1) if t3_2 else "",
+                    csv_val(t3_2.stage2_rate, 100.0, 2) if t3_2 else "",
+                    csv_val(t3_2.avg_completed_crafts, 1.0, 2) if t3_2 else "",
+                ]
+                if has_perf:
+                    row.extend(
+                        [
+                            csv_val(ref_run.step_ms_mean, 1.0, 3) if (ref_run and ref_run.step_ms_mean is not None) else "",
+                            csv_val(ref_run.peak_rss_mib, 1.0, 2) if (ref_run and ref_run.peak_rss_mib > 0) else "",
+                            ref_run.perf_source if ref_run else "full_run",
+                        ]
+                    )
+                rows_overview.append(row)
     p1 = tables_dir / "cosmic_two_pass_overview.csv"
     overview_headers = [
         "profile",
@@ -1201,128 +1234,112 @@ def plot_fig_c1_two_pass_comparison(
     std_missions: list[MissionMeta],
     timed_missions: list[MissionMeta],
     perf_info: dict[str, Any] | None = None,
+    p2_variants: dict[str, dict[str, SolverPolicyRun]] | None = None,
 ) -> bool:
     if not pairs:
         return False
 
     ordered = list(reversed(pairs))
     n = len(ordered)
-    fig_h = max(6.4, 0.54 * n + 2.4)
-    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(15.5, fig_h), sharey=True)
+    p2_variants = p2_variants or {}
+    has_cap1 = any("cap1_litas1" in p2_variants.get(sid, {}) for sid, _, _ in ordered)
+    has_dualbox = any(
+        ("dualbox" in p2_variants.get(sid, {})) or (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox")
+        for sid, _, r2 in ordered
+    )
+
+    fig_h = max(6.8, (0.64 if has_cap1 else 0.54) * n + 2.4)
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(15.8, fig_h), sharey=True)
     VIZ_THEME.style_axes(ax_l, grid_axis="x")
     VIZ_THEME.style_axes(ax_r, grid_axis="x")
 
     y = list(range(n))
-    bar_h = 0.36
-    has_p2 = any(r2 is not None for _, _, r2 in ordered)
-
     y_labels: list[str] = []
     for idx, (sid, r1, r2) in enumerate(ordered):
-        ref = r1 or r2
-        s7_1 = aggregate_standard_7(r1, std_missions) if r1 else None
-        t3_1 = aggregate_timed_3(r1, timed_missions) if r1 else None
-        s7_2 = aggregate_standard_7(r2, std_missions) if r2 else None
-        t3_2 = aggregate_timed_3(r2, timed_missions) if r2 else None
+        vmap = p2_variants.get(sid, {})
+        r2_db = vmap.get("dualbox") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox") else None)
+        r2_c1 = vmap.get("cap1_litas1") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "cap1_litas1") else None)
+        ref = r1 or r2_db or r2_c1
 
-        cov_note = ""
-        if s7_1 and s7_1.supported < s7_1.total:
-            cov_note = f" [{s7_1.supported}/{s7_1.total}]"
+        bars: list[tuple[str, SolverPolicyRun]] = []
+        if r1 is not None:
+            bars.append(("dp", r1))
+        if r2_db is not None:
+            bars.append(("dualbox", r2_db))
+        if r2_c1 is not None:
+            bars.append(("cap1_litas1", r2_c1))
+
+        s7_1 = aggregate_standard_7(r1, std_missions) if r1 else None
+        cov_note = f" [{s7_1.supported}/{s7_1.total}]" if (s7_1 and s7_1.supported < s7_1.total) else ""
         y_labels.append(f"{solver_display_label(sid, ref.solver_label if ref else sid)}{cov_note}")
         col = solver_color(sid)
 
-        # Left panel: 7 Standard Missions Gold Rate (%)
-        if s7_1 and s7_1.gold_rate is not None:
-            v1 = s7_1.gold_rate * 100.0
-            yy = idx + (bar_h / 2 if (has_p2 and r2 is not None) else 0.0)
-            ax_l.barh(yy, v1, height=bar_h, color=col, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, linewidth=0.45)
-            ax_l.text(v1 + 1.2, yy, f"{v1:.1f}%", va="center", ha="left", fontsize=8.4, color=VIZ_THEME.C_TEXT)
-        if s7_2 and s7_2.gold_rate is not None:
-            v2 = s7_2.gold_rate * 100.0
-            yy = idx - bar_h / 2
-            ax_l.barh(
-                yy,
-                v2,
-                height=bar_h,
-                color=col,
-                alpha=0.42,
-                hatch="///",
-                edgecolor=col,
-                linewidth=1.1,
-            )
-            ax_l.text(v2 + 1.2, yy, f"{v2:.1f}% (v2)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
+        k = len(bars)
+        bar_h = 0.25 if k >= 3 else (0.36 if k == 2 else 0.44)
+        offsets = [((k - 1) / 2.0 - b_idx) * bar_h for b_idx in range(k)]
 
-        # Right panel: 3 Timed 3-Stage Missions Score & Shadow Score
-        if t3_1 and t3_1.expected_score is not None:
-            v1 = t3_1.expected_score
-            yy = idx + (bar_h / 2 if (has_p2 and r2 is not None) else 0.0)
-            ax_r.barh(yy, v1, height=bar_h, color=col, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, linewidth=0.45)
-            if t3_1.shadow_score is not None and (v1 - t3_1.shadow_score) > 25.0:
-                ax_r.plot(
-                    t3_1.shadow_score,
-                    yy,
-                    marker="v",
-                    markersize=6.2,
-                    color=VIZ_THEME.C_ACCENT_ROSE,
-                    zorder=5,
-                )
-                ax_r.text(
-                    v1 + 180,
-                    yy,
-                    f"{v1:.0f} (影子 {t3_1.shadow_score:.0f})",
-                    va="center",
-                    ha="left",
-                    fontsize=8.2,
-                    color=VIZ_THEME.C_BROKEN_TEXT,
-                )
+        for (b_kind, run), dy in zip(bars, offsets):
+            yy = idx + dy
+            s7 = aggregate_standard_7(run, std_missions)
+            t3 = aggregate_timed_3(run, timed_missions)
+            if b_kind == "dp":
+                alpha, hatch, ec, lw, tag_txt, fw = 0.90, None, VIZ_THEME.C_TEXT, 0.45, "", "normal"
+                txt_col = VIZ_THEME.C_TEXT
+            elif b_kind == "dualbox":
+                alpha, hatch, ec, lw, tag_txt, fw = 0.42, "///", col, 1.1, " (DualBox)", "bold"
+                txt_col = col
             else:
-                ax_r.text(v1 + 180, yy, f"{v1:.0f}", va="center", ha="left", fontsize=8.4, color=VIZ_THEME.C_TEXT)
-        if t3_2 and t3_2.expected_score is not None:
-            v2 = t3_2.expected_score
-            yy = idx - bar_h / 2
-            ax_r.barh(
-                yy,
-                v2,
-                height=bar_h,
-                color=col,
-                alpha=0.42,
-                hatch="///",
-                edgecolor=col,
-                linewidth=1.1,
-            )
-            ax_r.text(v2 + 180, yy, f"{v2:.0f} (v2)", va="center", ha="left", fontsize=8.2, color=col, fontweight="bold")
+                alpha, hatch, ec, lw, tag_txt, fw = 0.24, "...", col, 1.1, " (cap1-litas1)", "normal"
+                txt_col = VIZ_THEME.C_SUBTEXT
+
+            if s7.gold_rate is not None:
+                v = s7.gold_rate * 100.0
+                ax_l.barh(yy, v, height=bar_h, color=col, alpha=alpha, hatch=hatch, edgecolor=ec, linewidth=lw)
+                ax_l.text(v + 1.2, yy, f"{v:.1f}%{tag_txt}", va="center", ha="left", fontsize=7.9 if k >= 3 else 8.2, color=txt_col, fontweight=fw)
+
+            if t3.expected_score is not None:
+                v = t3.expected_score
+                ax_r.barh(yy, v, height=bar_h, color=col, alpha=alpha, hatch=hatch, edgecolor=ec, linewidth=lw)
+                if b_kind == "dp" and t3.shadow_score is not None and (v - t3.shadow_score) > 25.0:
+                    ax_r.plot(t3.shadow_score, yy, marker="v", markersize=6.0, color=VIZ_THEME.C_ACCENT_ROSE, zorder=5)
+                    ax_r.text(v + 180, yy, f"{v:.0f} (影子 {t3.shadow_score:.0f})", va="center", ha="left", fontsize=7.9 if k >= 3 else 8.2, color=VIZ_THEME.C_BROKEN_TEXT)
+                else:
+                    ax_r.text(v + 180, yy, f"{v:.0f}{tag_txt}", va="center", ha="left", fontsize=7.9 if k >= 3 else 8.2, color=txt_col, fontweight=fw)
 
     ax_l.set_yticks(y)
     ax_l.set_yticklabels(y_labels, fontsize=9.2)
-    ax_l.set_xlim(0, 118)
+    ax_l.set_xlim(0, 128 if has_cap1 else 118)
     ax_l.set_xlabel("平均金星率 (%)", fontsize=9.5)
     ax_l.set_title("7 个标准任务：金星率对比", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
-    max_score = max(
-        [
-            x
-            for _, r1, r2 in ordered
-            for r in (r1, r2)
-            if r is not None
-            for x in [aggregate_timed_3(r, timed_missions).expected_score]
-            if x is not None
-        ]
-        or [10000.0]
-    )
-    ax_r.set_xlim(0, max_score * 1.26)
+    all_score_vals = []
+    for sid, r1, r2 in ordered:
+        vmap = p2_variants.get(sid, {})
+        for r in (r1, r2, vmap.get("dualbox"), vmap.get("cap1_litas1")):
+            if r is not None:
+                sc = aggregate_timed_3(r, timed_missions).expected_score
+                if sc is not None:
+                    all_score_vals.append(sc)
+    max_score = max(all_score_vals or [10000.0])
+    ax_r.set_xlim(0, max_score * (1.36 if has_cap1 else 1.26))
     ax_r.set_xlabel("平均总分（含 1.0× / 1.5× / 2.0× 阶段倍率）", fontsize=9.5)
     ax_r.set_title("3 个三阶段超难：均总分与影子时钟对比", fontsize=11.0, fontweight="bold", loc="left", pad=8)
 
     legend_handles = [
         Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优 (DP)"),
     ]
-    if has_p2:
+    if has_dualbox:
         legend_handles.append(
-            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生调度 (v2)")
+            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · DualBox (任务级)")
+        )
+    if has_cap1:
+        legend_handles.append(
+            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.24, hatch="...", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · cap1-litas1 (单炉默认)")
         )
     fig.legend(
         handles=legend_handles,
         loc="upper left",
-        ncol=2,
+        ncol=len(legend_handles),
         frameon=False,
         bbox_to_anchor=(0.015, 0.905),
         fontsize=9.2,
@@ -1335,8 +1352,8 @@ def plot_fig_c1_two_pass_comparison(
     VIZ_THEME.add_header_and_footer(
         fig,
         title=f"图 C1  宇宙探索两回核心对比（{PROFILE_LABELS.get(profile, profile)}）",
-        subtitle="主计时档 standard_live · 国服 7.55 实测计分（official_cn_755_v1）· 理论最优 (DP) vs 原生调度 (v2)，[k/n] 为支持任务分母",
-        footer=f"注：两回均为离线模拟器评测（非游戏服实机）；DP 为单炉扫测后离线理想充能分配上限，v2 为求解器接入 Protocol v2 任务上下文自主跨炉调度的端到端模拟结果；红三角标出影子时钟折损 > 25 分。{perf_footer_c1}",
+        subtitle="主计时档 standard_live · 国服 7.55 实测计分（official_cn_755_v1）· 理论最优 (DP) vs 在线模拟 (DualBox / cap1-litas1)，[k/n] 为支持任务分母",
+        footer=f"注：两回均为离线模拟器评测（非游戏服实机）；DP 为单炉扫测后离线理想充能分配上限，DualBox 与 cap1-litas1 分别对应上游任务级调度与单炉默认上限 1 + LitAs1 投影；红三角标出影子时钟折损 > 25 分。{perf_footer_c1}",
         left_x=0.02,
         title_y=0.985,
         subtitle_y=0.943,
@@ -1354,16 +1371,23 @@ def plot_fig_c2_standard7_breakdown(
     profile: str,
     pairs: list[tuple[str, SolverPolicyRun | None, SolverPolicyRun | None]],
     std_missions: list[MissionMeta],
+    p2_variants: dict[str, dict[str, SolverPolicyRun]] | None = None,
 ) -> bool:
     if not pairs or not std_missions:
         return False
 
+    p2_variants = p2_variants or {}
     display_runs: list[tuple[str, SolverPolicyRun]] = []
     for sid, r1, r2 in pairs:
         if r1 is not None:
             display_runs.append((f"{solver_display_label(sid, r1.solver_label)} [回1·DP]", r1))
-        if r2 is not None:
-            display_runs.append((f"{solver_display_label(sid, r2.solver_label)} [回2·原生]", r2))
+        vmap = p2_variants.get(sid, {})
+        r2_db = vmap.get("dualbox") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox") else None)
+        r2_c1 = vmap.get("cap1_litas1") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "cap1_litas1") else None)
+        if r2_db is not None:
+            display_runs.append((f"{solver_display_label(sid, r2_db.solver_label)} [回2·DualBox]", r2_db))
+        if r2_c1 is not None:
+            display_runs.append((f"{solver_display_label(sid, r2_c1.solver_label)} [回2·cap1-litas1]", r2_c1))
 
     n_rows = len(display_runs)
     n_cols = len(std_missions)
@@ -1430,20 +1454,31 @@ def plot_fig_c3_timed3_stages_shadow(
     profile: str,
     pairs: list[tuple[str, SolverPolicyRun | None, SolverPolicyRun | None]],
     timed_missions: list[MissionMeta],
+    p2_variants: dict[str, dict[str, SolverPolicyRun]] | None = None,
 ) -> bool:
     if not pairs or not timed_missions:
         return False
 
+    p2_variants = p2_variants or {}
     display_runs: list[tuple[str, str, SolverPolicyRun]] = []
     for sid, r1, r2 in pairs:
         if r1 is not None and aggregate_timed_3(r1, timed_missions).supported > 0:
             display_runs.append((sid, f"{solver_display_label(sid, r1.solver_label)} (回1·DP)", r1))
-        if r2 is not None and aggregate_timed_3(r2, timed_missions).supported > 0:
-            display_runs.append((sid, f"{solver_display_label(sid, r2.solver_label)} (回2·原生)", r2))
+        vmap = p2_variants.get(sid, {})
+        r2_db = vmap.get("dualbox") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox") else None)
+        r2_c1 = vmap.get("cap1_litas1") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "cap1_litas1") else None)
+        if r2_db is not None and aggregate_timed_3(r2_db, timed_missions).supported > 0:
+            display_runs.append((sid, f"{solver_display_label(sid, r2_db.solver_label)} (回2·DualBox)", r2_db))
+        if r2_c1 is not None and aggregate_timed_3(r2_c1, timed_missions).supported > 0:
+            display_runs.append((sid, f"{solver_display_label(sid, r2_c1.solver_label)} (回2·cap1-litas1)", r2_c1))
 
     if not display_runs:
         return False
 
+    has_cap1 = any(
+        run.pass_name == "pass2_online" and pass2_variant_kind(run.solver_id) == "cap1_litas1"
+        for _, _, run in display_runs
+    )
     display_runs = list(reversed(display_runs))
     n = len(display_runs)
     fig_h = max(6.2, 0.48 * n + 2.5)
@@ -1464,14 +1499,15 @@ def plot_fig_c3_timed3_stages_shadow(
             sh = pm.shadow_score if pm.shadow_score is not None else sc
             max_v = max(max_v, sc)
             is_p2 = run.pass_name == "pass2_online"
+            is_cap1 = is_p2 and pass2_variant_kind(run.solver_id) == "cap1_litas1"
             col = solver_color(sid)
             ax.barh(
                 row_idx,
                 sc,
                 height=0.62,
                 color=col,
-                alpha=0.42 if is_p2 else 0.90,
-                hatch="///" if is_p2 else None,
+                alpha=(0.24 if is_cap1 else 0.42) if is_p2 else 0.90,
+                hatch=("..." if is_cap1 else "///") if is_p2 else None,
                 edgecolor=col if is_p2 else VIZ_THEME.C_TEXT,
                 linewidth=1.0 if is_p2 else 0.45,
             )
@@ -1498,10 +1534,16 @@ def plot_fig_c3_timed3_stages_shadow(
 
     legend_handles = [
         Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.90, edgecolor=VIZ_THEME.C_TEXT, label="第 1 回 · 理论最优 (DP)"),
-        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · 原生调度 (v2)"),
-        plt.Line2D([0], [0], marker="v", color="w", markerfacecolor=VIZ_THEME.C_ACCENT_ROSE, markersize=7.5, label="影子时钟折损点（Δ > 25 分）"),
+        Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.42, hatch="///", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · DualBox (任务级)"),
     ]
-    fig.legend(handles=legend_handles, loc="upper left", ncol=3, frameon=False, bbox_to_anchor=(0.015, 0.905), fontsize=9.0)
+    if has_cap1:
+        legend_handles.append(
+            Patch(facecolor=VIZ_THEME.C_ACCENT_BLUE, alpha=0.24, hatch="...", edgecolor=VIZ_THEME.C_ACCENT_BLUE, label="第 2 回 · cap1-litas1 (单炉默认)")
+        )
+    legend_handles.append(
+        plt.Line2D([0], [0], marker="v", color="w", markerfacecolor=VIZ_THEME.C_ACCENT_ROSE, markersize=7.5, label="影子时钟折损点（Δ > 25 分）")
+    )
+    fig.legend(handles=legend_handles, loc="upper left", ncol=len(legend_handles), frameon=False, bbox_to_anchor=(0.015, 0.905), fontsize=9.0)
     VIZ_THEME.add_header_and_footer(
         fig,
         title=f"图 C3  3 个三阶段超难任务均总分、影子时钟与过段率（{PROFILE_LABELS.get(profile, profile)}）",
@@ -2358,8 +2400,8 @@ def generate_markdown_report(
         for r in pass1_runs
         if r.timing == "standard_live" and r.policy == "dp_optimal"
     }
-    p2_index_top = {
-        (r.profile, r.base_solver_id): r
+    p2_index_top: dict[tuple[str, str, str], SolverPolicyRun] = {
+        (r.profile, r.base_solver_id, pass2_variant_kind(r.solver_id)): r
         for r in pass2_runs
         if r.timing == "standard_live" and r.policy == "native"
     }
@@ -2388,23 +2430,39 @@ def generate_markdown_report(
             f"在第 1 回离线最优分配（`dp_optimal`）下，各代表求解器表现为：{'；'.join(top_p1_items)}。"
         )
 
-    # 2) Pass 1 vs Pass 2 gap
+    # 2) Pass 1 vs Pass 2 gap (DualBox and cap1-litas1 objectively side-by-side)
     if has_pass2:
         gap_notes: list[str] = []
         for check_prof, tag_zh in (("pen_fp_sp_175", "顶配 `pen_fp_sp_175`"), (primary_profile, f"主档 `{primary_profile}`")):
             r1 = p1_index_top.get((check_prof, "icexiv-puct-20ms"))
-            r2 = p2_index_top.get((check_prof, "icexiv-puct-20ms"))
-            if r1 is not None and r2 is not None:
+            r2_db = p2_index_top.get((check_prof, "icexiv-puct-20ms", "dualbox"))
+            r2_c1 = p2_index_top.get((check_prof, "icexiv-puct-20ms", "cap1_litas1"))
+            if r1 is not None and (r2_db is not None or r2_c1 is not None):
                 s7_1, t3_1 = aggregate_standard_7(r1, std_missions), aggregate_timed_3(r1, timed_missions)
-                s7_2, t3_2 = aggregate_standard_7(r2, std_missions), aggregate_timed_3(r2, timed_missions)
-                if t3_1.expected_score and t3_2.expected_score:
-                    ratio = t3_2.expected_score / t3_1.expected_score * 100.0
-                    gap_notes.append(
-                        f"{tag_zh}上 `icexiv PUCT 20ms` 原生调度标准 {fmt_pct(s7_2.gold_rate)}（理论最优 {fmt_pct(s7_1.gold_rate)}）、超难 {fmt_num(t3_2.expected_score, 0)} 分（达理论上限 {fmt_num(t3_1.expected_score, 0)} 的 {ratio:.1f}%）"
+                parts: list[str] = []
+                if r2_db is not None:
+                    s7_2, t3_2 = aggregate_standard_7(r2_db, std_missions), aggregate_timed_3(r2_db, timed_missions)
+                    ratio_s = (
+                        f"（占 DP 上限 {t3_2.expected_score / t3_1.expected_score * 100.0:.1f}%）"
+                        if (t3_1.expected_score and t3_2.expected_score)
+                        else ""
                     )
+                    parts.append(f"`DualBox` 标准 {fmt_pct(s7_2.gold_rate)} / 超难 {fmt_num(t3_2.expected_score, 0)} 分{ratio_s}")
+                if r2_c1 is not None:
+                    s7_c, t3_c = aggregate_standard_7(r2_c1, std_missions), aggregate_timed_3(r2_c1, timed_missions)
+                    ratio_c = (
+                        f"（占 DP 上限 {t3_c.expected_score / t3_1.expected_score * 100.0:.1f}%）"
+                        if (t3_1.expected_score and t3_c.expected_score)
+                        else ""
+                    )
+                    parts.append(f"`cap1-litas1` 标准 {fmt_pct(s7_c.gold_rate)} / 超难 {fmt_num(t3_c.expected_score, 0)} 分{ratio_c}")
+                gap_notes.append(
+                    f"{tag_zh}上 `icexiv PUCT 20ms`（DP 上限：标准 {fmt_pct(s7_1.gold_rate)} / 超难 {fmt_num(t3_1.expected_score, 0)} 分）：{'，'.join(parts)}"
+                )
         if gap_notes:
+            n_p2_sids = len({r.solver_id for r in pass2_runs if r.policy == "native"})
             lines.append(
-                f"- **第 2 回原生调度 (v2) 逼近度**：{'；'.join(gap_notes)}，且 4 组原生配置在全部 {len(profiles)} 档上保持 `0.000s` 超 GCD 折损。"
+                f"- **第 2 回在线任务模拟（DualBox 任务级 / cap1-litas1 单炉默认，共 {n_p2_sids} 组配置）**：{'；'.join(gap_notes)}。"
             )
 
     # 3) Cross-craft charge policy value
@@ -2451,7 +2509,9 @@ def generate_markdown_report(
         "- **第 1 回 · 理论最优 (DP)（全员同尺）**：对全部参评求解器按 `(配方, 初始品质, 充能档位 c)` 扫测单炉分布，再由 Rust 离线动态规划引擎直接调用同一套 7.55 计分模块算出每个任务的理论最优跨炉分配成绩（`dp_optimal`），同时输出 `even_cap`、`passthrough`、`zero_duty` 对照。"
     )
     lines.append(
-        "- **第 2 回 · 原生调度 (v2)（原生任务调度·端到端模拟）**：对支持 Protocol v2 `mission_context` 的求解器（如 `icexiv-*-native-v2`），在离线任务状态机模拟器上端到端运行，检验动态补分门槛、跨炉充能决策与限时步数护栏的实际效果。"
+        "- **第 2 回 · 在线任务模拟（Protocol v2）**：在离线任务状态机模拟器上端到端运行 `icexiv-craft` 上游两套宇宙策略实现（均无倒计时逻辑）："
+        "（a）`DualBox`（`*-native-v2`）：调用上游 `CosmicMissionMachine` 与 `DualBoxSolverPool`，执行多档补分目标与双槽反事实充能分配；"
+        "（b）`cap1-litas1`（`*-cap1-litas1`）：调用上游 `CosmicDutyCraftState::apply_lit_as_1_to_solver_state`，执行单炉默认上限 1 与二值 `0/1` 充能边界投影。"
     )
     lines.append("")
     lines.append("### 任务列表")
@@ -2495,6 +2555,7 @@ def generate_markdown_report(
         display_profiles = profiles
 
     for d_idx, prof in enumerate(display_profiles, 1):
+        p2_vars = index_pass2_by_variant(pass2_runs, prof, "standard_live")
         pairs = sort_paired_by_score(
             build_two_pass_rows(pass1_runs, pass2_runs, prof, "standard_live"),
             std_missions,
@@ -2505,11 +2566,40 @@ def generate_markdown_report(
         lines.append(f"### 2.{d_idx} 装备档位：`{prof}`（{PROFILE_LABELS.get(prof, prof)}）")
         lines.append("")
         lines.append(
-            "| 求解器 | 列 1：第 1 回·理论最优 (DP) — 7 标准金星 / 银星 / 均分 | 列 1：第 1 回·理论最优 (DP) — 3 超难均分（影子） / S2 率 | 列 2：第 2 回·原生调度 (v2) — 7 标准金星 / 银星 / 均分 | 列 2：第 2 回·原生调度 (v2) — 3 超难均分（影子） / S2 率 |"
+            "| 求解器 | 列 1：第 1 回·理论最优 (DP) — 7 标准金星 / 银星 / 均分 | 列 1：第 1 回·理论最优 (DP) — 3 超难均分（影子） / S2 率 | 列 2：第 2 回·在线模拟 — 7 标准金星 / 银星 / 均分 | 列 2：第 2 回·在线模拟 — 3 超难均分（影子） / S2 率 |"
         )
         lines.append("| :--- | :---: | :---: | :---: | :---: |")
+
+        def _fmt_p2_cells(run_p2: SolverPolicyRun | None) -> tuple[str, str]:
+            if run_p2 is None:
+                return ("—", "—")
+            s7_2 = aggregate_standard_7(run_p2, std_missions)
+            t3_2 = aggregate_timed_3(run_p2, timed_missions)
+            c2_std = (
+                f"{fmt_pct(s7_2.gold_rate)} / {fmt_pct(s7_2.silver_or_better_rate)} / {fmt_num(s7_2.expected_score, 0)}"
+                + (f" ({s7_2.supported}/{s7_2.total})" if s7_2.supported < s7_2.total else "")
+            )
+            c2_t3 = (
+                "—"
+                if t3_2.supported == 0
+                else (
+                    f"{fmt_num(t3_2.expected_score, 0)} ({fmt_num(t3_2.shadow_score, 0)}) / {fmt_pct(t3_2.stage2_rate)}"
+                    + (f" ({t3_2.supported}/{t3_2.total})" if t3_2.supported < t3_2.total else "")
+                )
+            )
+            return (c2_std, c2_t3)
+
         for sid, r1, r2 in pairs:
-            lbl = solver_display_label(sid, (r1 or r2).solver_label if (r1 or r2) else sid)
+            vmap = p2_vars.get(sid, {})
+            r2_db = vmap.get("dualbox") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox") else None)
+            r2_c1 = vmap.get("cap1_litas1") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "cap1_litas1") else None)
+            primary_r2 = r2_db or r2_c1
+
+            lbl = solver_display_label(sid, (r1 or primary_r2).solver_label if (r1 or primary_r2) else sid)
+            if primary_r2 is not None:
+                lbl_with_mode = f"{lbl}（回2：`{pass2_variant_label(primary_r2.solver_id)}`）"
+            else:
+                lbl_with_mode = lbl
             if r1 is not None:
                 s7 = aggregate_standard_7(r1, std_missions)
                 t3 = aggregate_timed_3(r1, timed_missions)
@@ -2528,25 +2618,11 @@ def generate_markdown_report(
             else:
                 c1_std, c1_t3 = "—", "—"
 
-            if r2 is not None:
-                s7_2 = aggregate_standard_7(r2, std_missions)
-                t3_2 = aggregate_timed_3(r2, timed_missions)
-                c2_std = (
-                    f"{fmt_pct(s7_2.gold_rate)} / {fmt_pct(s7_2.silver_or_better_rate)} / {fmt_num(s7_2.expected_score, 0)}"
-                    + (f" ({s7_2.supported}/{s7_2.total})" if s7_2.supported < s7_2.total else "")
-                )
-                c2_t3 = (
-                    "—"
-                    if t3_2.supported == 0
-                    else (
-                        f"{fmt_num(t3_2.expected_score, 0)} ({fmt_num(t3_2.shadow_score, 0)}) / {fmt_pct(t3_2.stage2_rate)}"
-                        + (f" ({t3_2.supported}/{t3_2.total})" if t3_2.supported < t3_2.total else "")
-                    )
-                )
-            else:
-                c2_std, c2_t3 = "—", "—"
-
-            lines.append(f"| {lbl} | {c1_std} | {c1_t3} | {c2_std} | {c2_t3} |")
+            c2_std, c2_t3 = _fmt_p2_cells(primary_r2)
+            lines.append(f"| {lbl_with_mode} | {c1_std} | {c1_t3} | {c2_std} | {c2_t3} |")
+            if r2_db is not None and r2_c1 is not None:
+                c2_std_c1, c2_t3_c1 = _fmt_p2_cells(r2_c1)
+                lines.append(f"| {lbl}（回2：`cap1-litas1`） | — | — | {c2_std_c1} | {c2_t3_c1} |")
         lines.append("")
 
     if generated_charts.get("c1"):
@@ -2556,6 +2632,7 @@ def generate_markdown_report(
     # Section 3: 7 Standard Missions
     lines.append(f"## 3. 7 个标准任务专项汇总（主档位：`{primary_profile}`）")
     lines.append("")
+    prim_p2_vars = index_pass2_by_variant(pass2_runs, primary_profile, "standard_live")
     prim_pairs = sort_paired_by_score(
         build_two_pass_rows(pass1_runs, pass2_runs, primary_profile, "standard_live"),
         std_missions,
@@ -2564,7 +2641,10 @@ def generate_markdown_report(
     lines.append("| 求解器 | 回次 / 策略 | 支持数 | 金星率 | 银星及以上率 | 铜星及以上率 | 均分 | 1 发金星率 | 备箱翻盘率 (7题均摊贡献) | 均炉数 |")
     lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for sid, r1, r2 in prim_pairs:
-        for tag, run in (("第 1 回 · dp_optimal", r1), ("第 2 回 · native", r2)):
+        vmap = prim_p2_vars.get(sid, {})
+        r2_db = vmap.get("dualbox") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox") else None)
+        r2_c1 = vmap.get("cap1_litas1") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "cap1_litas1") else None)
+        for tag, run in (("第 1 回 · dp_optimal", r1), ("第 2 回 · DualBox", r2_db), ("第 2 回 · cap1-litas1", r2_c1)):
             if run is None:
                 continue
             s7 = aggregate_standard_7(run, std_missions)
@@ -2585,7 +2665,10 @@ def generate_markdown_report(
     lines.append("| 求解器 | 回次 / 策略 | 支持数 | 均总分 | 影子时钟均总分 | 影子折损 | 过 Stage 1 率 | 过 Stage 2 率 | 均完成炉数 | 均耗充能 |")
     lines.append("| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
     for sid, r1, r2 in prim_pairs:
-        for tag, run in (("第 1 回 · dp_optimal", r1), ("第 2 回 · native", r2)):
+        vmap = prim_p2_vars.get(sid, {})
+        r2_db = vmap.get("dualbox") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "dualbox") else None)
+        r2_c1 = vmap.get("cap1_litas1") if vmap else (r2 if (r2 is not None and pass2_variant_kind(r2.solver_id) == "cap1_litas1") else None)
+        for tag, run in (("第 1 回 · dp_optimal", r1), ("第 2 回 · DualBox", r2_db), ("第 2 回 · cap1-litas1", r2_c1)):
             if run is None:
                 continue
             t3 = aggregate_timed_3(run, timed_missions)
@@ -2933,6 +3016,7 @@ def main() -> int:
     timed_missions = [m for m in missions if m.is_timed_3stage]
     factor_data = compute_16tier_factor_effects(pass1_runs, std_missions, timed_missions)
 
+    prim_p2_vars = index_pass2_by_variant(pass2_runs, primary_profile, "standard_live")
     prim_pairs = sort_paired_by_score(
         build_two_pass_rows(pass1_runs, pass2_runs, primary_profile, "standard_live"),
         std_missions,
@@ -2949,6 +3033,7 @@ def main() -> int:
                 std_missions,
                 timed_missions,
                 perf_info,
+                prim_p2_vars,
             ),
         ),
         (
@@ -2958,6 +3043,7 @@ def main() -> int:
                 primary_profile,
                 prim_pairs,
                 std_missions,
+                prim_p2_vars,
             ),
         ),
         (
@@ -2967,6 +3053,7 @@ def main() -> int:
                 primary_profile,
                 prim_pairs,
                 timed_missions,
+                prim_p2_vars,
             ),
         ),
         (

@@ -188,10 +188,10 @@ def build_solver_catalog(
         # Wave A: Fast & Low-RAM solvers (9)
         SolverSpec(
             solver_id="icexiv-pure-rl",
-            solver_label="icexiv craft-rl-v1 (Pure RL)",
+            solver_label="icexiv craft-rl-v1-1231 (Pure RL)",
             solver_cmd=(
                 f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
-                f"--engine pure-rl --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+                f"--engine pure-rl --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv')}"
             ),
             wave="A",
             budget_ms=10,
@@ -322,10 +322,10 @@ def build_solver_catalog(
         # Wave C1: Low-RAM sharded search pair 1
         SolverSpec(
             solver_id="icexiv-sh-det-20ms",
-            solver_label="icexiv craft-rl-v1 (SH-Det 20ms)",
+            solver_label="icexiv craft-rl-v1-1231 (SH-Det 20ms)",
             solver_cmd=(
                 f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
-                f"--engine sh-det --budget-ms 20 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+                f"--engine sh-det --budget-ms 20 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv')}"
             ),
             wave="C1",
             budget_ms=20,
@@ -346,10 +346,10 @@ def build_solver_catalog(
         # Wave C2: Low-RAM sharded search pair 2
         SolverSpec(
             solver_id="icexiv-sh-det-50ms",
-            solver_label="icexiv craft-rl-v1 (SH-Det 50ms)",
+            solver_label="icexiv craft-rl-v1-1231 (SH-Det 50ms)",
             solver_cmd=(
                 f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
-                f"--engine sh-det --budget-ms 50 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+                f"--engine sh-det --budget-ms 50 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv')}"
             ),
             wave="C2",
             budget_ms=50,
@@ -359,10 +359,10 @@ def build_solver_catalog(
         ),
         SolverSpec(
             solver_id="icexiv-puct-20ms",
-            solver_label="icexiv craft-rl-v1 (PUCT 20ms)",
+            solver_label="icexiv craft-rl-v1-1231 (PUCT 20ms)",
             solver_cmd=(
                 f"{qpath('adapters/icexiv-craft/target/release/adapter-icexiv')} "
-                f"--engine puct --budget-ms 20 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1.icxv')}"
+                f"--engine puct --budget-ms 20 --weights {qpath('solvers/icexiv-craft/weights/craft-rl-v1-1231.icxv')}"
             ),
             wave="C2",
             budget_ms=20,

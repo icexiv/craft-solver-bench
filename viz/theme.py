@@ -81,7 +81,7 @@ FAMILY_COLORS: dict[int, str] = {
 SOLVER_PALETTE: dict[str, dict[str, Any]] = {
     "icexiv-sh-det-50ms": {
         "label": "icexiv SH-Det 50ms",
-        "full_label": "icexiv craft-rl-v1 (SH-Det 50ms)",
+        "full_label": "icexiv craft-rl-v1-1231 (SH-Det 50ms)",
         "compact": "icexiv SH-Det 50ms",
         "family": 1,
         "order": 10,
@@ -91,7 +91,7 @@ SOLVER_PALETTE: dict[str, dict[str, Any]] = {
     },
     "icexiv-sh-det-20ms": {
         "label": "icexiv SH-Det 20ms",
-        "full_label": "icexiv craft-rl-v1 (SH-Det 20ms)",
+        "full_label": "icexiv craft-rl-v1-1231 (SH-Det 20ms)",
         "compact": "icexiv SH-Det 20ms",
         "family": 1,
         "order": 11,
@@ -101,7 +101,7 @@ SOLVER_PALETTE: dict[str, dict[str, Any]] = {
     },
     "icexiv-puct-20ms": {
         "label": "icexiv PUCT 20ms",
-        "full_label": "icexiv craft-rl-v1 (PUCT 20ms)",
+        "full_label": "icexiv craft-rl-v1-1231 (PUCT 20ms)",
         "compact": "icexiv PUCT 20ms",
         "family": 1,
         "order": 12,
@@ -111,7 +111,7 @@ SOLVER_PALETTE: dict[str, dict[str, Any]] = {
     },
     "icexiv-pure-rl": {
         "label": "icexiv Pure RL",
-        "full_label": "icexiv craft-rl-v1 (Pure RL)",
+        "full_label": "icexiv craft-rl-v1-1231 (Pure RL)",
         "compact": "icexiv Pure RL",
         "family": 1,
         "order": 13,
@@ -312,8 +312,25 @@ FALLBACK_COLORS: tuple[str, ...] = (
 
 
 def canonical_base_solver_id(solver_id: str) -> str:
-    """Strip native suffix (e.g. `icexiv-puct-20ms-native-v2` -> `icexiv-puct-20ms`)."""
-    return re.sub(r"-(native(?:-[a-z0-9_]+)?)$", "", solver_id, flags=re.IGNORECASE)
+    """Strip Pass 2 suffix (`-native-v2`, `-cap1-litas1`) to get the base solver ID."""
+    return re.sub(
+        r"-(?:native(?:-[a-z0-9_]+)?|cap1-litas1)$",
+        "",
+        solver_id,
+        flags=re.IGNORECASE,
+    )
+
+
+def pass2_variant_kind(solver_id: str) -> str:
+    """Classify a Pass 2 solver ID as `'cap1_litas1'` or `'dualbox'`."""
+    if re.search(r"-cap1-litas1$", solver_id, flags=re.IGNORECASE):
+        return "cap1_litas1"
+    return "dualbox"
+
+
+def pass2_variant_label(solver_id: str) -> str:
+    """Human-readable neutral Pass 2 mode tag."""
+    return "cap1-litas1" if pass2_variant_kind(solver_id) == "cap1_litas1" else "DualBox"
 
 
 def solver_color(solver_id: str) -> str:
@@ -330,7 +347,8 @@ def solver_display_label(solver_id: str, fallback: str | None = None) -> str:
         return str(SOLVER_PALETTE[solver_id]["label"])
     base = canonical_base_solver_id(solver_id)
     if base != solver_id and base in SOLVER_PALETTE:
-        return f"{SOLVER_PALETTE[base]['label']} (Native)"
+        tag = pass2_variant_label(solver_id)
+        return f"{SOLVER_PALETTE[base]['label']} ({tag})"
     return fallback or solver_id
 
 
